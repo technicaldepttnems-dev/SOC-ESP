@@ -3,6 +3,8 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -31,11 +33,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.GpsOff
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Settings
@@ -54,6 +59,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,17 +79,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.GoogleMapsShareParser
 import com.example.model.CydTouchPage
 import com.example.model.DestinationTarget
 import com.example.model.EspConnectionState
+import com.example.model.HudLayoutMode
 import com.example.model.HudThemePreset
 import com.example.model.ManeuverType
+import com.example.model.RoadSignType
+import com.example.service.NavigationNotificationHub
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.CydDisplayPreview
 import com.example.ui.components.ManeuverArrowCanvas
+import com.example.ui.components.RepinavHudContent
+import com.example.ui.components.RoadSignCanvas
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMonoFont
@@ -103,9 +117,23 @@ fun HudScreen(
   val bleState by viewModel.bleConnectionState.collectAsStateWithLifecycle()
   val wifiState by viewModel.wifiConnectionState.collectAsStateWithLifecycle()
   val touchPage by viewModel.touchPreviewPage.collectAsStateWithLifecycle()
+  val listenerStatus by viewModel.listenerStatus.collectAsStateWithLifecycle()
+  val appSettings by viewModel.settings.collectAsStateWithLifecycle()
 
   val bleConnected = bleState is EspConnectionState.Connected
   val wifiConnected = wifiState is EspConnectionState.Connected
+
+  val lifecycleOwner = LocalLifecycleOwner.current
+  var hasNotifAccess by remember { mutableStateOf(NavigationNotificationHub.isPermissionGranted(context)) }
+  DisposableEffect(lifecycleOwner, context) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        hasNotifAccess = NavigationNotificationHub.isPermissionGranted(context)
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
 
   var hasLocationPerm by remember {
     mutableStateOf(
@@ -127,6 +155,43 @@ fun HudScreen(
 
   var streetInput by remember(hud.streetLabel) { mutableStateOf(hud.streetLabel) }
   var distInput by remember { mutableStateOf(if (hud.distanceValue > 0) hud.distanceValue.toString() else "450") }
+  var showRepinavFullScreen by remember { mutableStateOf(false) }
+
+  val openGoogleMaps = {
+    val target = destination ?: DestinationTarget(label = streetInput)
+    val uri = GoogleMapsShareParser.buildGoogleMapsLaunchUri(target)
+    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+      setPackage("com.google.android.apps.maps")
+    }
+    val fallback = Intent(Intent.ACTION_VIEW, uri)
+    runCatching { context.startActivity(intent) }
+      .onFailure { runCatching { context.startActivity(fallback) } }
+  }
+
+  if (showRepinavFullScreen) {
+    BackHandler { showRepinavFullScreen = false }
+    RepinavHudContent(
+      hud = hud,
+      bleConnected = bleConnected,
+      wifiConnected = wifiConnected,
+      landscape = false,
+      fullScreen = true,
+      onToggleLayout = {
+        showRepinavFullScreen = false
+        viewModel.toggleHudLayoutMode()
+      },
+      onToggleMute = viewModel::toggleVoiceMuted,
+      onOpenMaps = { openGoogleMaps() },
+      onOpenSettings = {
+        showRepinavFullScreen = false
+        viewModel.setTouchPreviewPage(CydTouchPage.SETTINGS)
+      },
+      modifier = Modifier
+        .fillMaxSize()
+        .testTag("repinav_fullscreen_view"),
+    )
+    return
+  }
 
   Box(
     modifier = Modifier
@@ -162,7 +227,7 @@ fun HudScreen(
               color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
-              text = "ESP32-2432S028 • Phản chiếu GPS & La bàn số",
+              text = "ESP32-2432S028 • Biển báo & Tốc độ tối đa",
               style = MaterialTheme.typography.bodyMedium,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -202,7 +267,53 @@ fun HudScreen(
           onAdjustBrightness = viewModel::setHudBrightness,
           onToggleAutoDim = { viewModel.setAutoDimLdr(!hud.autoDimLdr) },
           onRotate = viewModel::setHudRotation,
+          onToggleLayout = viewModel::toggleHudLayoutMode,
+          onToggleMute = viewModel::toggleVoiceMuted,
+          onOpenMaps = { openGoogleMaps() },
         )
+        Spacer(Modifier.height(10.dp))
+        // Prominent UI Style Switcher button (Classic Cockpit <-> REPINAV)
+        val isRepinav = hud.layoutMode == HudLayoutMode.REPINAV
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        ) {
+          Button(
+            onClick = viewModel::toggleHudLayoutMode,
+            colors = ButtonDefaults.buttonColors(
+              containerColor = if (isRepinav) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color(0xFF0F8A4D),
+              contentColor = if (isRepinav) MaterialTheme.colorScheme.onSecondaryContainer else androidx.compose.ui.graphics.Color.White,
+            ),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("toggle_repinav_ui_btn"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Layers,
+              contentDescription = null,
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+              text = if (isRepinav) "Về Classic HUD" else "Chuyển giao diện REPINAV",
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+          FilledTonalButton(
+            onClick = {
+              if (!isRepinav) viewModel.setHudLayoutMode(HudLayoutMode.REPINAV)
+              showRepinavFullScreen = true
+            },
+            modifier = Modifier.testTag("open_repinav_fullscreen_btn"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Fullscreen,
+              contentDescription = "Mở REPINAV toàn màn hình",
+              modifier = Modifier.size(18.dp),
+            )
+          }
+        }
         Spacer(Modifier.height(8.dp))
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -239,7 +350,7 @@ fun HudScreen(
         }
       }
 
-      // Live Telemetry Row (Speed / Heading / GPS Accuracy)
+      // Live Telemetry Row (Speed / Max Speed Limit / GPS Accuracy)
       item {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -253,9 +364,9 @@ fun HudScreen(
             modifier = Modifier.weight(1f),
           )
           TelemetryTile(
-            label = "La bàn số",
-            value = "${hud.headingDeg.roundToInt()}°",
-            unit = cardinalLabel(hud.headingDeg),
+            label = "Tối đa",
+            value = if (hud.speedLimit > 0) "${hud.speedLimit}" else "--",
+            unit = hud.speedUnit,
             icon = Icons.Rounded.Explore,
             modifier = Modifier.weight(1f),
           )
@@ -266,6 +377,179 @@ fun HudScreen(
             icon = if (gps.hasFix) Icons.Rounded.GpsFixed else Icons.Rounded.GpsOff,
             modifier = Modifier.weight(1f),
           )
+        }
+      }
+
+      // Speed Limit & Traffic Sign Control Card
+      item {
+        CockpitCard {
+          SectionHeader(title = "Biển báo & Tốc độ tối đa cho phép", icon = Icons.Rounded.Speed)
+          Spacer(Modifier.height(10.dp))
+          Text(
+            text = "Chọn giới hạn tốc độ (${hud.speedUnit})",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Spacer(Modifier.height(6.dp))
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            listOf(30, 40, 50, 60, 70, 80, 90, 100, 120, 0).forEach { limit ->
+              val sel = hud.speedLimit == limit
+              Surface(
+                modifier = Modifier
+                  .testTag("speed_limit_chip_$limit")
+                  .clip(RoundedCornerShape(12.dp))
+                  .clickable { viewModel.setSpeedLimit(limit) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (sel) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(
+                  1.dp,
+                  if (sel) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
+                ),
+              ) {
+                Text(
+                  text = if (limit > 0) "$limit" else "Tắt",
+                  fontFamily = SpaceGroteskFont,
+                  fontWeight = FontWeight.Bold,
+                  color = if (sel) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                )
+              }
+            }
+          }
+          Spacer(Modifier.height(12.dp))
+          Text(
+            text = "Biển báo giao thông / Cảnh báo",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Spacer(Modifier.height(6.dp))
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            RoadSignType.entries.forEach { sign ->
+              val sel = hud.roadSign == sign
+              Surface(
+                modifier = Modifier
+                  .testTag("road_sign_chip_${sign.code}")
+                  .clip(RoundedCornerShape(14.dp))
+                  .clickable { viewModel.setRoadSign(sign, if (sign == RoadSignType.NONE) 0 else 300) },
+                shape = RoundedCornerShape(14.dp),
+                color = if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(
+                  1.dp,
+                  if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                ),
+              ) {
+                Column(
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                  RoadSignCanvas(
+                    sign = sign,
+                    primary = MaterialTheme.colorScheme.primary,
+                    secondary = MaterialTheme.colorScheme.secondary,
+                    surfaceAlt = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    size = 28.dp,
+                  )
+                  Spacer(Modifier.height(4.dp))
+                  Text(
+                    text = sign.shortLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Auto-read Google Maps & Gofa Notifications Card (Personal Use)
+      item {
+        CockpitCard {
+          SectionHeader(
+            title = "Tự động đọc Google Maps & Gofa",
+            icon = Icons.Rounded.NotificationsActive,
+            trailing = {
+              StatusPill(
+                text = if (hasNotifAccess) "Đã cấp quyền" else "Chưa cấp quyền",
+                color = if (hasNotifAccess) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
+                backgroundColor = if (hasNotifAccess) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
+                contentDesc = "Trạng thái quyền đọc thông báo dẫn đường",
+              )
+            },
+          )
+          Spacer(Modifier.height(10.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "Tự động đẩy lên ESP32",
+                style = MaterialTheme.typography.bodyMedium,
+              )
+              Text(
+                text = "Chỉ đọc thông báo từ Google Maps và Gofa/VietMap trên máy",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Switch(
+              checked = appSettings.autoReadNotifications,
+              onCheckedChange = viewModel::updateAutoReadNotifications,
+              modifier = Modifier.testTag("auto_read_notifs_switch"),
+            )
+          }
+          Spacer(Modifier.height(10.dp))
+          Button(
+            onClick = {
+              runCatching {
+                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+              }
+            },
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("open_notif_listener_settings_btn"),
+          ) {
+            Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(if (hasNotifAccess) "Quản lý quyền đọc thông báo" else "Cấp quyền đọc thông báo")
+          }
+          Spacer(Modifier.height(10.dp))
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.padding(10.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              LiveNotifRow(
+                badge = "MAPS",
+                content = listenerStatus.lastMapsUpdate?.let { "${it.timestamp} • ${it.rawSummary}" }
+                  ?: "Đang chờ chỉ đường từ Google Maps...",
+                active = listenerStatus.lastMapsUpdate != null,
+              )
+              LiveNotifRow(
+                badge = "GOFA",
+                content = listenerStatus.lastGofaUpdate?.let { "${it.timestamp} • ${it.rawSummary}" }
+                  ?: "Đang chờ biển báo / tốc độ từ Gofa hoặc VietMap...",
+                active = listenerStatus.lastGofaUpdate != null,
+              )
+            }
+          }
         }
       }
 
@@ -534,7 +818,7 @@ fun HudScreen(
             )
             Spacer(Modifier.width(10.dp))
             Text(
-              text = "Chế độ tương thích chính sách Google Play: nhận địa điểm qua Chia sẻ từ Google Maps, định vị GPS trực tiếp & truyền khung hình HUD tới ESP32 qua BLE/Wi-Fi mà không chặn thông báo hệ thống.",
+              text = "Bản dùng cá nhân: ứng dụng đã bật đọc thông báo chỉ từ Google Maps và Gofa/VietMap ngay trên máy để đẩy sang ESP32-2432S028 (không gửi dữ liệu ra ngoài). Do sử dụng quyền đọc thông báo, bản APK này không đủ điều kiện đăng Google Play Creator Program.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -592,6 +876,41 @@ private fun TelemetryTile(
         )
       }
     }
+  }
+}
+
+@Composable
+private fun LiveNotifRow(
+  badge: String,
+  content: String,
+  active: Boolean,
+) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+  ) {
+    Surface(
+      shape = RoundedCornerShape(6.dp),
+      color = if (active) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+      Text(
+        text = badge,
+        fontFamily = JetBrainsMonoFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = 10.sp,
+        color = if (active) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+      )
+    }
+    Text(
+      text = content,
+      style = MaterialTheme.typography.bodySmall,
+      color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+      maxLines = 2,
+      overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.weight(1f),
+    )
   }
 }
 

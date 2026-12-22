@@ -18,12 +18,16 @@ import com.example.model.DestinationTarget
 import com.example.model.EspConnectionState
 import com.example.model.FirmwareFileInfo
 import com.example.model.GpsTelemetry
+import com.example.model.HudLayoutMode
 import com.example.model.HudState
 import com.example.model.HudThemePreset
 import com.example.model.ManeuverType
 import com.example.model.PacketLogEntry
 import com.example.model.PinoutRow
+import com.example.model.RoadSignType
 import com.example.model.TransportMode
+import com.example.service.ListenerStatus
+import com.example.service.NavigationNotificationHub
 import com.example.ui.theme.AppThemeMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -43,7 +47,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private val firmwareRepo = FirmwareAssetsRepository(application)
   val gpsEngine = GpsTelemetryEngine(application)
   val bleClient = Esp32BleClient(application)
-  val wifiClient = Esp32WifiClient()
+  val wifiClient = Esp32WifiClient(application)
 
   private val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
   private val logTimeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
@@ -87,6 +91,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val gpsTelemetry: StateFlow<GpsTelemetry> = gpsEngine.telemetry
   val bleDevices: StateFlow<List<BleDeviceItem>> = bleClient.devices
   val bleConnectionState: StateFlow<EspConnectionState> = bleClient.connectionState
+  val listenerStatus: StateFlow<ListenerStatus> = NavigationNotificationHub.status
 
   private var syncLoopJob: Job? = null
 
@@ -104,6 +109,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             brightness = stored.hudBrightness,
             rotation = stored.hudRotation,
             autoDimLdr = stored.hudAutoDim,
+            layoutMode = HudLayoutMode.fromCode(stored.hudLayoutCode),
+            voiceMuted = stored.hudVoiceMuted,
           )
         }
       }
@@ -186,6 +193,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           val br = obj.optInt("br", _hudState.value.brightness)
           val rt = obj.optInt("rt", _hudState.value.rotation)
           val ad = obj.optInt("ad", if (_hudState.value.autoDimLdr) 1 else 0) == 1
+          val ui = obj.optInt("ui", _hudState.value.layoutMode.code)
+          val vm = obj.optInt("vm", if (_hudState.value.voiceMuted) 1 else 0) == 1
           val ip = obj.optString("ip", _hudState.value.cydIp)
           _hudState.update {
             it.copy(
@@ -193,10 +202,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
               brightness = br,
               rotation = rt,
               autoDimLdr = ad,
+              layoutMode = HudLayoutMode.fromCode(ui),
+              voiceMuted = vm,
               cydIp = ip,
             )
           }
           prefsRepo.updateHudConfig(th, br, rt, ad)
+          prefsRepo.updateHudLayout(ui, vm)
+        }
+      }
+    }
+
+    // Receive live turn-by-turn and road sign updates from local Google Maps & Gofa notifications
+    viewModelScope.launch {
+      NavigationNotificationHub.latestEvent.collect { update ->
+        if (update == null || !_settings.value.autoReadNotifications) return@collect
+        when (update.source) {
+          "MAPS" -> {
+            _hudState.update { current ->
+              val nextDistVal = update.turnDistValue ?: current.distanceValue
+              val nextDistUnit = update.turnDistUnit ?: current.distanceUnit
+              val nextProgress = if (update.turnDistValue != null && update.turnDistUnit != null) {
+                val distMeters = when (update.turnDistUnit) {
+                  "km" -> update.turnDistValue * 1000f
+                  "mi" -> update.turnDistValue * 1609.34f
+                  "ft" -> update.turnDistValue * 0.3048f
+                  else -> update.turnDistValue.toFloat()
+                }
+                (1f - (distMeters / 1000f).coerceIn(0f, 1f)).coerceIn(0.08f, 1f)
+              } else {
+                current.distanceProgress
+              }
+              current.copy(
+                maneuver = update.maneuver ?: current.maneuver,
+                distanceValue = nextDistVal,
+                distanceUnit = nextDistUnit,
+                distanceProgress = nextProgress,
+                streetLabel = update.streetLabel?.takeIf { it.isNotBlank() } ?: current.streetLabel,
+                etaText = update.etaText ?: current.etaText,
+                remainingText = update.remainText ?: current.remainingText,
+              )
+            }
+            pushHudNow(silent = true)
+          }
+          "GOFA" -> {
+            _hudState.update { current ->
+              current.copy(
+                speedLimit = update.speedLimit ?: current.speedLimit,
+                roadSign = update.roadSign ?: current.roadSign,
+                signDistanceMeters = update.signDistMeters ?: current.signDistanceMeters,
+              )
+            }
+            pushHudNow(silent = true)
+          }
         }
       }
     }
@@ -251,6 +309,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     pushHudNow(silent = true)
   }
 
+  fun setSpeedLimit(limit: Int) {
+    _hudState.update { it.copy(speedLimit = limit.coerceIn(0, 200)) }
+    pushHudNow(silent = true)
+  }
+
+  fun setRoadSign(sign: RoadSignType, distanceMeters: Int = _hudState.value.signDistanceMeters) {
+    _hudState.update {
+      it.copy(
+        roadSign = sign,
+        signDistanceMeters = if (sign == RoadSignType.NONE) 0 else distanceMeters.coerceAtLeast(0),
+      )
+    }
+    pushHudNow(silent = true)
+  }
+
   fun setManualTurnInfo(label: String, distanceValue: Int, progress: Float = 0.65f) {
     _hudState.update {
       it.copy(
@@ -298,6 +371,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun rotateHudNext() {
     setHudRotation((_hudState.value.rotation + 1) % 4)
+  }
+
+  fun setHudLayoutMode(mode: HudLayoutMode, autoRotate: Boolean = true) {
+    val targetRot = if (autoRotate) {
+      if (mode == HudLayoutMode.REPINAV) 0 else 1
+    } else {
+      _hudState.value.rotation
+    }
+    _hudState.update { it.copy(layoutMode = mode, rotation = targetRot) }
+    viewModelScope.launch {
+      prefsRepo.updateHudLayout(mode.code, _hudState.value.voiceMuted)
+      prefsRepo.updateHudConfig(
+        _hudState.value.themePreset.code,
+        _hudState.value.brightness,
+        targetRot,
+        _hudState.value.autoDimLdr,
+      )
+    }
+    _touchPreviewPage.value = CydTouchPage.HUD
+    sendConfigCommand()
+    pushHudNow(silent = true)
+    _toastMessage.value = if (mode == HudLayoutMode.REPINAV) {
+      "Đã chuyển sang giao diện REPINAV (Dọc 240×320)"
+    } else {
+      "Đã quay lại giao diện Classic HUD"
+    }
+  }
+
+  fun toggleHudLayoutMode() {
+    val next = if (_hudState.value.layoutMode == HudLayoutMode.REPINAV) {
+      HudLayoutMode.CLASSIC
+    } else {
+      HudLayoutMode.REPINAV
+    }
+    setHudLayoutMode(next)
+  }
+
+  fun toggleVoiceMuted() {
+    val next = !_hudState.value.voiceMuted
+    _hudState.update { it.copy(voiceMuted = next) }
+    viewModelScope.launch {
+      prefsRepo.updateHudLayout(_hudState.value.layoutMode.code, next)
+    }
+    sendConfigCommand()
   }
 
   fun setTouchPreviewPage(page: CydTouchPage) {
@@ -368,6 +485,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
       put("br", h.brightness)
       put("rt", h.rotation)
       put("ad", if (h.autoDimLdr) 1 else 0)
+      put("ui", h.layoutMode.code)
+      put("vm", if (h.voiceMuted) 1 else 0)
     }.toString()
     sendRawPayload(json, silent = true)
   }
@@ -443,6 +562,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun updateAutoSync(enabled: Boolean) {
     viewModelScope.launch { prefsRepo.updateAutoSync(enabled) }
+  }
+
+  fun updateAutoReadNotifications(enabled: Boolean) {
+    viewModelScope.launch { prefsRepo.updateAutoReadNotifications(enabled) }
   }
 
   fun clearToast() {

@@ -8,10 +8,12 @@ import com.example.model.PinoutRow
 class FirmwareAssetsRepository(private val context: Context) {
   fun loadFirmwareFiles(): List<FirmwareFileInfo> {
     val specs = listOf(
-      Triple("main.cpp", "Chương trình chính & Vòng lặp 30FPS", "TFT_eSprite 8-bit, XPT2046, LDR, RGB LED"),
-      Triple("hud_ui.h", "UI HUD Cao cấp (Tốc độ • Rẽ • La bàn)", "Đồng hồ tốc độ arc gradient + la bàn mượt"),
+      Triple("main.cpp", "Chương trình chính & Vòng lặp 30FPS", "TFT_eSprite 8-bit, REPINAV 16-bit, XPT2046, LDR"),
+      Triple("hud_ui.h", "UI HUD Classic (Biển báo & Giới hạn TĐ)", "Mũi tên rẽ, biển báo VN & tốc độ tối đa"),
+      Triple("repinav_ui.h", "UI REPINAV (Nền trắng • Xe máy 16-bit)", "Khớp 100% giao diện REPINAV sáng & chuyển đổi nhanh"),
+      Triple("repinav_scooter_bmp.h", "Ảnh xe máy RGB565 & chữ tiếng Việt", "Lưu PROGMEM Flash (0 KB heap RAM)"),
       Triple("comms_manager.h", "Bluetooth BLE + Wi-Fi AP/STA", "GATT Server Nordic UART + WebServer cổng 80"),
-      Triple("touch_settings_ui.h", "Cài đặt cảm ứng & Bàn phím Wi-Fi", "Ghép nối BLE, quét Wi-Fi, đổi theme & xoay"),
+      Triple("touch_settings_ui.h", "Cài đặt cảm ứng & Bàn phím Wi-Fi", "Ghép nối BLE, quét Wi-Fi, đổi theme/UI & xoay"),
       Triple("platformio.ini", "Cấu hình PlatformIO & huge_app", "Tự động gọi script gộp file .bin tại 0x0"),
       Triple("post_build_merge.py", "Script gộp BIN nạp 0x0", "Gộp bootloader + partitions + boot_app0 + app"),
       Triple("User_Setup.h", "Cấu hình TFT_eSPI (Arduino IDE)", "Dùng khi biên dịch bằng Arduino IDE"),

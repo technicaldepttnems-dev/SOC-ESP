@@ -27,6 +27,7 @@ public:
     String kbBuffer = "";
     String kbTargetSsid = "";
     bool kbShift = false;
+    bool kbSymbols = false;
 
     static bool inRect(int tx, int ty, int x, int y, int w, int h) {
         return tx >= x && tx <= (x + w) && ty >= y && ty <= (y + h);
@@ -131,12 +132,12 @@ public:
                 }
 
                 // Current IP Card
-                spr.fillRoundRect(10, 78, w - 20, 46, 8, th.surface);
-                spr.drawRoundRect(10, 78, w - 20, 46, 8, th.border);
+                spr.fillRoundRect(10, 78, w - 20, 48, 8, th.surface);
+                spr.drawRoundRect(10, 78, w - 20, 48, 8, th.border);
                 spr.setTextDatum(TL_DATUM);
                 spr.setTextColor(th.textMuted, th.surface);
-                spr.drawString((cfg.wifiMode == WIFI_AP_MODE) ? "SSID: CYD-MapHUD  (pass: 12345678)" :
-                               ("Router: " + cfg.staSsid).c_str(), 18, 86, 1);
+                spr.drawString((cfg.wifiMode == WIFI_AP_MODE) ? "AP: CYD-MapHUD (pass 12345678)" :
+                               comms.wifiStatusText.c_str(), 18, 85, 1);
                 spr.setTextColor(th.primary, th.surface);
                 spr.drawString(("IP: " + comms.currentIp).c_str(), 18, 102, 2);
 
@@ -164,7 +165,7 @@ public:
                 if (comms.scannedCount == 0) {
                     spr.setTextDatum(MC_DATUM);
                     spr.setTextColor(th.textMuted, th.bg);
-                    spr.drawString("Nhan QUET WF hoac truy cap http://192.168.4.1", w / 2, 178, 1);
+                    spr.drawString("Chi ho tro 2.4GHz | Web: http://192.168.4.1", w / 2, 178, 1);
                 }
                 break;
             }
@@ -179,17 +180,23 @@ public:
                 spr.setTextColor(th.textMain, th.surface);
                 spr.drawString(bBuf, 18, 68, 2);
 
-                spr.fillRoundRect(120, 52, 46, 32, 6, th.surfaceAlt);
+                int ldrW = (w < 280) ? 58 : 74;
+                int btnW = (w < 280) ? 34 : 46;
+                int ldrX = w - 16 - ldrW;
+                int plusX = ldrX - 6 - btnW;
+                int minusX = plusX - 6 - btnW;
+
+                spr.fillRoundRect(minusX, 52, btnW, 32, 6, th.surfaceAlt);
                 spr.setTextDatum(MC_DATUM);
                 spr.setTextColor(th.primary, th.surfaceAlt);
-                spr.drawString("-", 143, 68, 4);
+                spr.drawString("-", minusX + btnW / 2, 68, 4);
 
-                spr.fillRoundRect(172, 52, 46, 32, 6, th.surfaceAlt);
-                spr.drawString("+", 195, 68, 4);
+                spr.fillRoundRect(plusX, 52, btnW, 32, 6, th.surfaceAlt);
+                spr.drawString("+", plusX + btnW / 2, 68, 4);
 
-                spr.fillRoundRect(226, 52, 76, 32, 6, cfg.autoDim ? th.secondary : th.surfaceAlt);
+                spr.fillRoundRect(ldrX, 52, ldrW, 32, 6, cfg.autoDim ? th.secondary : th.surfaceAlt);
                 spr.setTextColor(cfg.autoDim ? th.bg : th.textMain, cfg.autoDim ? th.secondary : th.surfaceAlt);
-                spr.drawString(cfg.autoDim ? "LDR ON" : "LDR OFF", 264, 68, 1);
+                spr.drawString(cfg.autoDim ? "LDR ON" : "LDR", ldrX + ldrW / 2, 68, 1);
 
                 // Theme Swatches
                 int sw = (w - 38) / 4;
@@ -204,58 +211,75 @@ public:
                     spr.drawString(HUD_THEMES[i].name, sx + sw / 2, 138, 1);
                 }
 
-                // Orientation buttons
+                // Orientation & UI style buttons
                 spr.setTextDatum(ML_DATUM);
                 spr.setTextColor(th.textMuted, th.bg);
-                spr.drawString("Xoay man hinh:", 12, 170, 1);
+                spr.drawString("Xoay man hinh:", 12, 162, 1);
                 const char* rots[4] = {"0", "90", "180", "270"};
                 int rw = (w - 38) / 4;
                 for (int i = 0; i < 4; i++) {
                     int rx = 10 + i * (rw + 6);
                     bool sel = (cfg.rotation == i);
-                    spr.fillRoundRect(rx, 184, rw, 36, 8, sel ? th.primary : th.surfaceAlt);
+                    spr.fillRoundRect(rx, 174, rw, 26, 7, sel ? th.primary : th.surfaceAlt);
                     spr.setTextDatum(MC_DATUM);
                     spr.setTextColor(sel ? th.bg : th.textMain, sel ? th.primary : th.surfaceAlt);
-                    spr.drawString(rots[i], rx + rw / 2, 202, 2);
+                    spr.drawString(rots[i], rx + rw / 2, 187, 1);
                 }
+
+                // UI Style Toggle: Classic vs REPINAV
+                int uw = (w - 26) / 2;
+                spr.fillRoundRect(10, 206, uw, 26, 7, cfg.uiStyle == 0 ? th.secondary : th.surfaceAlt);
+                spr.setTextDatum(MC_DATUM);
+                spr.setTextColor(cfg.uiStyle == 0 ? th.bg : th.textMain, cfg.uiStyle == 0 ? th.secondary : th.surfaceAlt);
+                spr.drawString("CLASSIC HUD", 10 + uw / 2, 219, 1);
+
+                spr.fillRoundRect(16 + uw, 206, uw, 26, 7, cfg.uiStyle == 1 ? 0x0C49 : th.surfaceAlt);
+                spr.setTextColor(cfg.uiStyle == 1 ? 0xFFFF : th.textMain, cfg.uiStyle == 1 ? 0x0C49 : th.surfaceAlt);
+                spr.drawString("REPINAV", 16 + uw + uw / 2, 219, 1);
                 break;
             }
             case SCR_KEYBOARD: {
                 drawHeader(spr, w, th, "NHAP MAT KHAU WF");
-                spr.fillRoundRect(10, 40, w - 20, 30, 6, th.surface);
-                spr.drawRoundRect(10, 40, w - 20, 30, 6, th.primary);
+                spr.fillRoundRect(8, 38, w - 16, 26, 6, th.surface);
+                spr.drawRoundRect(8, 38, w - 16, 26, 6, th.primary);
                 spr.setTextDatum(ML_DATUM);
                 spr.setTextColor(th.textMain, th.surface);
-                spr.drawString(kbBuffer + "_", 16, 55, 2);
+                spr.drawString(kbBuffer + "_", 14, 51, 2);
 
-                const char* rows[3] = {"1234567890", "qwertyuiop", "asdfghjkl@"};
+                const char* alphaRows[3] = {"qwertyuiop", "asdfghjkl-", "zxcvbnm._@"};
+                const char* numRows[3]   = {"1234567890", "!@#$%^&*()", "_-+=/.,?:;"};
+                const char** rows = kbSymbols ? numRows : alphaRows;
                 for (int r = 0; r < 3; r++) {
-                    int kw = (w - 20) / 10;
+                    int kw = (w - 16) / 10;
                     for (int c = 0; c < 10; c++) {
                         char ch = rows[r][c];
-                        int kx = 10 + c * kw;
-                        int ky = 78 + r * 36;
+                        int kx = 8 + c * kw;
+                        int ky = 70 + r * 36;
                         spr.fillRoundRect(kx + 1, ky, kw - 2, 32, 5, th.surfaceAlt);
                         spr.setTextDatum(MC_DATUM);
                         spr.setTextColor(th.textMain, th.surfaceAlt);
-                        String s(kbShift ? (char)toupper(ch) : ch);
-                        spr.drawString(s, kx + kw / 2, ky + 16, 2);
+                        char displayCh = (!kbSymbols && kbShift) ? (char)toupper(ch) : ch;
+                        spr.drawString(String(displayCh), kx + kw / 2, ky + 16, 2);
                     }
                 }
-                // Bottom bar: Shift, Del, OK
-                spr.fillRoundRect(10, 190, 66, 36, 6, kbShift ? th.primary : th.surfaceAlt);
+                // Bottom bar: ABC/123, Shift, Del, OK
+                spr.fillRoundRect(8, 184, 56, 38, 6, kbSymbols ? th.primary : th.surfaceAlt);
                 spr.setTextDatum(MC_DATUM);
+                spr.setTextColor(kbSymbols ? th.bg : th.textMain, kbSymbols ? th.primary : th.surfaceAlt);
+                spr.drawString(kbSymbols ? "ABC" : "123#", 36, 203, 1);
+
+                spr.fillRoundRect(70, 184, 58, 38, 6, kbShift ? th.primary : th.surfaceAlt);
                 spr.setTextColor(kbShift ? th.bg : th.textMain, kbShift ? th.primary : th.surfaceAlt);
-                spr.drawString("SHIFT", 43, 208, 1);
+                spr.drawString("HOA", 99, 203, 1);
 
-                spr.fillRoundRect(84, 190, 96, 36, 6, th.surfaceAlt);
-                spr.drawRoundRect(84, 190, 96, 36, 6, th.warning);
+                spr.fillRoundRect(134, 184, 68, 38, 6, th.surfaceAlt);
+                spr.drawRoundRect(134, 184, 68, 38, 6, th.warning);
                 spr.setTextColor(th.warning, th.surfaceAlt);
-                spr.drawString("XOA", 132, 208, 2);
+                spr.drawString("XOA", 168, 203, 2);
 
-                spr.fillRoundRect(188, 190, 122, 36, 6, th.secondary);
+                spr.fillRoundRect(208, 184, 104, 38, 6, th.secondary);
                 spr.setTextColor(th.bg, th.secondary);
-                spr.drawString("KET NOI", 249, 208, 2);
+                spr.drawString("KET NOI", 260, 203, 2);
                 break;
             }
             default: break;
@@ -266,7 +290,34 @@ public:
     bool handleTouch(int tx, int ty, int w, int h, DeviceSettings& cfg,
                      CommsManager& comms, void (*onRotate)(uint8_t)) {
         if (currentScreen == SCR_HUD) {
-            // Top-right gear opens settings; anywhere else toggles orientation or jumps to settings
+            if (cfg.uiStyle == 1) {
+                // REPINAV mode touch targets:
+                // Top-right green Layers button -> switch back to Classic HUD
+                int topY = (w > h) ? 30 : 34;
+                if (inRect(tx, ty, w - 50, topY, 48, 42)) {
+                    cfg.uiStyle = 0;
+                    cfg.rotation = 1; // Classic default Landscape
+                    if (onRotate) onRotate(1);
+                    return true;
+                }
+                // Second right gray Speaker button -> toggle mute
+                if (inRect(tx, ty, w - 50, topY + 42, 48, 42)) {
+                    cfg.voiceMuted = !cfg.voiceMuted;
+                    return true;
+                }
+                // Bottom-right gray Gear button -> open Touch Settings
+                if (inRect(tx, ty, w - 52, h - 52, 52, 52)) {
+                    currentScreen = SCR_SETTINGS;
+                    return false;
+                }
+                // Bottom-left green Add-Pin button -> open BLE/Wi-Fi pairing menu
+                if (inRect(tx, ty, 0, h - 52, 52, 52)) {
+                    currentScreen = SCR_SETTINGS;
+                    return false;
+                }
+                return false;
+            }
+            // Classic HUD: Top-right gear opens settings
             if (tx > w - 56 && ty < 48) {
                 currentScreen = SCR_SETTINGS;
                 return false;
@@ -326,21 +377,24 @@ public:
         }
 
         if (currentScreen == SCR_KEYBOARD) {
-            const char* rows[3] = {"1234567890", "qwertyuiop", "asdfghjkl@"};
+            const char* alphaRows[3] = {"qwertyuiop", "asdfghjkl-", "zxcvbnm._@"};
+            const char* numRows[3]   = {"1234567890", "!@#$%^&*()", "_-+=/.,?:;"};
+            const char** rows = kbSymbols ? numRows : alphaRows;
             for (int r = 0; r < 3; r++) {
-                int kw = (w - 20) / 10;
+                int kw = (w - 16) / 10;
                 for (int c = 0; c < 10; c++) {
-                    if (inRect(tx, ty, 10 + c * kw, 78 + r * 36, kw, 32)) {
+                    if (inRect(tx, ty, 8 + c * kw, 70 + r * 36, kw, 32)) {
                         char ch = rows[r][c];
-                        kbBuffer += (kbShift ? (char)toupper(ch) : ch);
+                        kbBuffer += (!kbSymbols && kbShift) ? (char)toupper(ch) : ch;
                         return false;
                     }
                 }
             }
-            if (inRect(tx, ty, 10, 190, 66, 36)) kbShift = !kbShift;
-            else if (inRect(tx, ty, 84, 190, 96, 36) && kbBuffer.length() > 0) {
+            if (inRect(tx, ty, 8, 184, 56, 38)) kbSymbols = !kbSymbols;
+            else if (inRect(tx, ty, 70, 184, 58, 38)) kbShift = !kbShift;
+            else if (inRect(tx, ty, 134, 184, 68, 38) && kbBuffer.length() > 0) {
                 kbBuffer.remove(kbBuffer.length() - 1);
-            } else if (inRect(tx, ty, 188, 190, 122, 36)) {
+            } else if (inRect(tx, ty, 208, 184, 104, 38)) {
                 cfg.staSsid = kbTargetSsid;
                 cfg.staPass = kbBuffer;
                 comms.applyWifiMode(WIFI_STA_MODE);
@@ -350,13 +404,19 @@ public:
         }
 
         if (currentScreen == SCR_DISPLAY) {
-            if (inRect(tx, ty, 120, 48, 46, 40)) {
+            int ldrW = (w < 280) ? 58 : 74;
+            int btnW = (w < 280) ? 34 : 46;
+            int ldrX = w - 16 - ldrW;
+            int plusX = ldrX - 6 - btnW;
+            int minusX = plusX - 6 - btnW;
+
+            if (inRect(tx, ty, minusX, 48, btnW, 40)) {
                 cfg.brightness = max(10, (int)cfg.brightness - 10); cfg.autoDim = false; return true;
             }
-            if (inRect(tx, ty, 172, 48, 46, 40)) {
+            if (inRect(tx, ty, plusX, 48, btnW, 40)) {
                 cfg.brightness = min(100, (int)cfg.brightness + 10); cfg.autoDim = false; return true;
             }
-            if (inRect(tx, ty, 226, 48, 76, 40)) {
+            if (inRect(tx, ty, ldrX, 48, ldrW, 40)) {
                 cfg.autoDim = !cfg.autoDim; return true;
             }
             int sw = (w - 38) / 4;
@@ -367,11 +427,20 @@ public:
             }
             int rw = (w - 38) / 4;
             for (int i = 0; i < 4; i++) {
-                if (inRect(tx, ty, 10 + i * (rw + 6), 184, rw, 36)) {
+                if (inRect(tx, ty, 10 + i * (rw + 6), 174, rw, 28)) {
                     cfg.rotation = i;
                     if (onRotate) onRotate(i);
                     return true;
                 }
+            }
+            int uw = (w - 26) / 2;
+            if (inRect(tx, ty, 10, 206, uw, 28)) {
+                cfg.uiStyle = 0;
+                return true;
+            }
+            if (inRect(tx, ty, 16 + uw, 206, uw, 28)) {
+                cfg.uiStyle = 1;
+                return true;
             }
         }
         return false;

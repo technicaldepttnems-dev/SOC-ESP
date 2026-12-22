@@ -104,6 +104,15 @@ enum class CydTouchPage {
   DISPLAY,
 }
 
+enum class HudLayoutMode(val code: Int, val label: String) {
+  CLASSIC(0, "Classic HUD"),
+  REPINAV(1, "REPINAV");
+
+  companion object {
+    fun fromCode(code: Int): HudLayoutMode = entries.firstOrNull { it.code == code } ?: CLASSIC
+  }
+}
+
 enum class TransportMode(val label: String) {
   BLE("BLE GATT"),
   WIFI("Wi-Fi HTTP"),
@@ -164,6 +173,22 @@ data class GpsTelemetry(
   val sourceLabel: String = "Chưa có tín hiệu GPS",
 )
 
+enum class RoadSignType(val code: Int, val labelVi: String, val shortLabel: String) {
+  NONE(0, "Không cảnh báo", "An toàn"),
+  SPEED_CAM(1, "Camera tốc độ", "Cam TĐ"),
+  RED_LIGHT_CAM(2, "Camera đèn đỏ", "Cam ĐĐ"),
+  RESIDENTIAL_IN(3, "Vào khu dân cư", "Vào KDC"),
+  RESIDENTIAL_OUT(4, "Hết khu dân cư", "Hết KDC"),
+  NO_OVERTAKE(5, "Cấm vượt", "Cấm vượt"),
+  END_NO_OVERTAKE(6, "Hết cấm vượt", "Hết CV"),
+  SHARP_TURN(7, "Khúc cua gấp", "Cua gấp"),
+  SCHOOL_ZONE(8, "Khu trường học", "Trường học");
+
+  companion object {
+    fun fromCode(code: Int): RoadSignType = entries.firstOrNull { it.code == code } ?: NONE
+  }
+}
+
 data class HudState(
   val maneuver: ManeuverType = ManeuverType.STRAIGHT,
   val distanceValue: Int = 0,
@@ -171,6 +196,9 @@ data class HudState(
   val distanceProgress: Float = 0f,
   val speedValue: Int = 0,
   val speedUnit: String = "km/h",
+  val speedLimit: Int = 60,
+  val roadSign: RoadSignType = RoadSignType.SPEED_CAM,
+  val signDistanceMeters: Int = 300,
   val headingDeg: Float = 0f,
   val bearingDeg: Float = -1f,
   val streetLabel: String = "Chưa chọn điểm đến",
@@ -181,6 +209,8 @@ data class HudState(
   val brightness: Int = 88,
   val rotation: Int = 1, // 1 = 90° Landscape (320x240)
   val autoDimLdr: Boolean = false,
+  val layoutMode: HudLayoutMode = HudLayoutMode.CLASSIC,
+  val voiceMuted: Boolean = false,
   val clockText: String = "00:00",
   val bleEnabledOnCyd: Boolean = true,
   val wifiModeOnCyd: Int = 1, // 0=OFF, 1=AP, 2=STA
@@ -197,6 +227,9 @@ data class HudState(
       put("dp", String.format(java.util.Locale.US, "%.2f", distanceProgress.coerceIn(0f, 1f)).toDouble())
       put("s", speedValue)
       put("u", speedUnit)
+      put("sl", speedLimit)
+      put("sg", roadSign.code)
+      put("sd", signDistanceMeters)
       put("h", String.format(java.util.Locale.US, "%.1f", headingDeg).toDouble())
       put("b", String.format(java.util.Locale.US, "%.1f", bearingDeg).toDouble())
       put("st", asciiStreet.take(28))
@@ -207,6 +240,8 @@ data class HudState(
       put("br", brightness)
       put("rt", rotation)
       put("ad", if (autoDimLdr) 1 else 0)
+      put("ui", layoutMode.code)
+      put("vm", if (voiceMuted) 1 else 0)
       put("cl", clockText)
     }.toString()
   }

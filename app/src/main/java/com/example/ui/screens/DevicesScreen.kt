@@ -363,7 +363,7 @@ fun DevicesScreen(viewModel: MainViewModel) {
             SectionHeader(title = "Kết nối Wi-Fi HTTP trực tiếp", icon = Icons.Rounded.Wifi)
             Spacer(Modifier.height(8.dp))
             Text(
-              text = "Mặc định SoftAP của ESP32: SSID CYD-MapHUD (Pass: 12345678) • IP 192.168.4.1",
+              text = "SoftAP mặc định: SSID CYD-MapHUD (Pass: 12345678) • IP 192.168.4.1\nLưu ý: ESP32 chỉ hỗ trợ Wi-Fi 2.4GHz (không hỗ trợ 5GHz). App đã tự định tuyến qua Wi-Fi ngay cả khi đang bật 4G/5G.",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

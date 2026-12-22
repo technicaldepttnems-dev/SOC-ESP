@@ -16,4 +16,5 @@
     <string name="cd_open_maps">Mở Google Maps</string>
     <string name="cd_push_hud">Gửi ngay tới ESP32</string>
     <string name="cd_compass">La bàn số định hướng</string>
+    <string name="notif_listener_label">CYD MapHUD (Google Maps &amp; Gofa)</string>
 </resources>

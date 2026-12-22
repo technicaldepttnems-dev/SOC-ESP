@@ -12,6 +12,7 @@
 #include <XPT2046_Touchscreen.h>
 #include <Preferences.h>
 #include "hud_ui.h"
+#include "repinav_ui.h"
 #include "comms_manager.h"
 #include "touch_settings_ui.h"
 
@@ -37,6 +38,7 @@ Preferences prefs;
 DeviceSettings settings;
 HudData hudData;
 HudUiRenderer hudRenderer;
+RepinavUiRenderer repinavRenderer;
 CommsManager comms;
 TouchSettingsUi touchUi;
 
@@ -58,6 +60,8 @@ void saveSettings() {
     prefs.putUChar("bright", settings.brightness);
     prefs.putUChar("rot", settings.rotation);
     prefs.putBool("autoDim", settings.autoDim);
+    prefs.putUChar("uiStyle", settings.uiStyle);
+    prefs.putBool("voiceMute", settings.voiceMuted);
     prefs.putBool("bleEn", settings.bleEnabled);
     prefs.putUChar("wifiMode", settings.wifiMode);
     prefs.putString("staSsid", settings.staSsid);
@@ -71,6 +75,8 @@ void loadSettings() {
     settings.brightness = prefs.getUChar("bright", 88);
     settings.rotation = prefs.getUChar("rot", 1);
     settings.autoDim = prefs.getBool("autoDim", false);
+    settings.uiStyle = prefs.getUChar("uiStyle", 0);
+    settings.voiceMuted = prefs.getBool("voiceMute", false);
     settings.bleEnabled = prefs.getBool("bleEn", true);
     settings.wifiMode = prefs.getUChar("wifiMode", WIFI_AP_MODE);
     settings.staSsid = prefs.getString("staSsid", "");
@@ -81,12 +87,14 @@ void loadSettings() {
 void applyRotation(uint8_t rot) {
     settings.rotation = rot & 3;
     tft.setRotation(settings.rotation);
+    ts.setRotation(settings.rotation);
     screenW = tft.width();
     screenH = tft.height();
     spr.deleteSprite();
     // 8-bit sprite uses ~76 KB RAM (safe alongside simultaneous BLE + Wi-Fi stacks)
     spr.setColorDepth(8);
     spr.createSprite(screenW, screenH);
+    repinavRenderer.invalidate();
 }
 
 void applyBacklight() {
@@ -111,7 +119,12 @@ void handleTouchInput() {
     tx = constrain(tx, 0, screenW - 1);
     ty = constrain(ty, 0, screenH - 1);
 
+    UiScreen prevScreen = touchUi.currentScreen;
+    uint8_t prevUi = settings.uiStyle;
     bool dirty = touchUi.handleTouch(tx, ty, screenW, screenH, settings, comms, applyRotation);
+    if (touchUi.currentScreen != prevScreen || settings.uiStyle != prevUi) {
+        repinavRenderer.invalidate();
+    }
     if (dirty) {
         saveSettings();
         applyBacklight();
@@ -154,10 +167,12 @@ void setup() {
         []() {
             applyRotation(settings.rotation);
             applyBacklight();
+            repinavRenderer.invalidate();
             saveSettings();
         },
         [](const String& page) {
             touchUi.currentScreen = (page == "settings") ? SCR_SETTINGS : SCR_HUD;
+            repinavRenderer.invalidate();
         }
     );
 
@@ -178,12 +193,18 @@ void loop() {
         hudRenderer.updateSmoothing(hudData, dt);
 
         if (touchUi.currentScreen == SCR_HUD) {
-            hudRenderer.renderHud(spr, screenW, screenH, hudData,
-                                  settings.theme, comms.bleConnected, comms.wifiConnected);
+            if (settings.uiStyle == 1) {
+                repinavRenderer.render(tft, screenW, screenH, hudData,
+                                       hudRenderer.smoothSpeed, settings.voiceMuted);
+            } else {
+                hudRenderer.renderHud(spr, screenW, screenH, hudData,
+                                      settings.theme, comms.bleConnected, comms.wifiConnected);
+                spr.pushSprite(0, 0);
+            }
         } else {
             touchUi.render(spr, screenW, screenH, settings, comms);
+            spr.pushSprite(0, 0);
         }
-        spr.pushSprite(0, 0);
 
         // Subtle RGB status indicator
         if (comms.bleConnected) setLed(false, true, false);

@@ -81,6 +81,17 @@
                 <data android:scheme="geo" />
             </intent-filter>
         </activity>
+
+        <!-- Personal-use Notification Listener for Google Maps & Gofa mirroring -->
+        <service
+            android:name=".service.NavNotificationListener"
+            android:label="@string/notif_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

@@ -1,0 +1,416 @@
+package com.example.ui.components
+
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AddLocationAlt
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.model.HudState
+import com.example.ui.theme.BeVietnamProFont
+
+private val RepinavGreen = Color(0xFF0F8A4D)
+private val RepinavRed = Color(0xFFD62828)
+private val RepinavNavy = Color(0xFF0B1320)
+private val RepinavSlate = Color(0xFF5B6777)
+private val RepinavTextDark = Color(0xFF1E293B)
+private val RepinavBtnGray = Color(0xFFF1F5F9)
+private val RepinavIconGray = Color(0xFF334155)
+private val RepinavLaneBlue = Color(0xFF2998E8)
+private val RepinavLanePale = Color(0xFFDCF2FE)
+private val RepinavDashBlue = Color(0xFF8FD0F8)
+
+/**
+ * Pixel-faithful REPINAV scooter HUD UI matching both the user reference
+ * screenshot and the 16-bit RGB565 ESP32-2432S028 firmware renderer.
+ */
+@Composable
+fun RepinavHudContent(
+  hud: HudState,
+  bleConnected: Boolean,
+  wifiConnected: Boolean,
+  landscape: Boolean,
+  fullScreen: Boolean = false,
+  onToggleLayout: () -> Unit,
+  onToggleMute: () -> Unit,
+  onOpenMaps: () -> Unit,
+  onOpenSettings: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val isMoving = hud.speedValue > 2
+  val transition = rememberInfiniteTransition(label = "repinav_lane")
+  val dashProgress by transition.animateFloat(
+    initialValue = 0f,
+    targetValue = if (isMoving) 1f else 0f,
+    animationSpec = infiniteRepeatable(
+      animation = tween(durationMillis = 1200, easing = LinearEasing),
+      repeatMode = RepeatMode.Restart,
+    ),
+    label = "lane_dash",
+  )
+
+  val activeNav = hud.distanceValue > 0 || (
+    hud.streetLabel.isNotBlank() &&
+      !hud.streetLabel.startsWith("Chưa chọn") &&
+      !hud.streetLabel.startsWith("Cho Google") &&
+      !hud.streetLabel.startsWith("Sẵn sàng")
+    )
+
+  val scale = if (fullScreen) 1.45f else 1f
+  val circleSize = if (landscape) 52.dp else (64.dp * scale)
+  val sideBtnSize = if (landscape) 30.dp else (34.dp * scale)
+  val bottomBtnSize = if (landscape) 30.dp else (34.dp * scale)
+  val speedFont = if (landscape) 36.sp else (42.sp * scale)
+
+  BoxWithConstraints(
+    modifier = modifier
+      .fillMaxSize()
+      .background(Color.White)
+      .padding(horizontal = if (fullScreen) 18.dp else 10.dp, vertical = if (fullScreen) 16.dp else 8.dp),
+  ) {
+    Column(
+      modifier = Modifier.fillMaxSize(),
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+      // Top Header: centered REPINAV emerald logo + clock to its right
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text(
+          text = "REPINAV",
+          fontFamily = BeVietnamProFont,
+          fontWeight = FontWeight.Normal,
+          fontSize = if (fullScreen) 24.sp else 17.sp,
+          letterSpacing = 1.4.sp,
+          color = RepinavGreen,
+        )
+        Spacer(Modifier.width(if (fullScreen) 10.dp else 6.dp))
+        Text(
+          text = hud.clockText,
+          fontFamily = BeVietnamProFont,
+          fontWeight = FontWeight.Normal,
+          fontSize = if (fullScreen) 14.sp else 10.sp,
+          color = RepinavSlate,
+        )
+      }
+
+      // Top Widget Row: Solid Red Speed Limit Circle | Big Speed | Layers + Volume
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(top = if (landscape) 0.dp else (4.dp * scale)),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        // Left: Solid Crimson Red Speed Limit Badge ("--" or number)
+        Box(
+          modifier = Modifier
+            .size(circleSize)
+            .shadow(elevation = 6.dp, shape = CircleShape, spotColor = Color.Black.copy(alpha = 0.16f))
+            .clip(CircleShape)
+            .background(Color.White)
+            .padding(2.dp)
+            .clip(CircleShape)
+            .background(RepinavRed)
+            .semantics {
+              contentDescription = if (hud.speedLimit > 0) {
+                "Tốc độ tối đa ${hud.speedLimit}"
+              } else {
+                "Chưa có giới hạn tốc độ"
+              }
+            },
+          contentAlignment = Alignment.Center,
+        ) {
+          if (hud.speedLimit <= 0) {
+            Row(horizontalArrangement = Arrangement.spacedBy(if (fullScreen) 8.dp else 5.dp)) {
+              Box(
+                modifier = Modifier
+                  .size(width = if (fullScreen) 18.dp else 11.dp, height = if (fullScreen) 4.5.dp else 3.dp)
+                  .clip(RoundedCornerShape(2.dp))
+                  .background(Color.White),
+              )
+              Box(
+                modifier = Modifier
+                  .size(width = if (fullScreen) 18.dp else 11.dp, height = if (fullScreen) 4.5.dp else 3.dp)
+                  .clip(RoundedCornerShape(2.dp))
+                  .background(Color.White),
+              )
+            }
+          } else {
+            Text(
+              text = "${hud.speedLimit}",
+              fontFamily = BeVietnamProFont,
+              fontWeight = FontWeight.Bold,
+              fontSize = if (hud.speedLimit >= 100) (if (fullScreen) 24.sp else 18.sp) else (if (fullScreen) 30.sp else 22.sp),
+              color = Color.White,
+            )
+          }
+        }
+
+        // Center: Giant Navy Speed Numeral + Unit
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+          Text(
+            text = "${hud.speedValue}",
+            fontFamily = BeVietnamProFont,
+            fontWeight = FontWeight.Normal,
+            fontSize = speedFont,
+            lineHeight = speedFont,
+            color = RepinavNavy,
+          )
+          Text(
+            text = hud.speedUnit,
+            fontFamily = BeVietnamProFont,
+            fontWeight = FontWeight.Normal,
+            fontSize = if (landscape) 10.sp else (11.sp * scale),
+            color = RepinavSlate,
+          )
+        }
+
+        // Right: Stacked Green Layers Button + Gray Speaker Button
+        Column(verticalArrangement = Arrangement.spacedBy(if (fullScreen) 10.dp else 6.dp)) {
+          Box(
+            modifier = Modifier
+              .testTag(if (fullScreen) "repinav_fs_layers_btn" else "repinav_layers_btn")
+              .minimumInteractiveComponentSize()
+              .size(sideBtnSize)
+              .clip(RoundedCornerShape(if (fullScreen) 12.dp else 8.dp))
+              .background(RepinavGreen)
+              .clickable(onClick = onToggleLayout)
+              .semantics { contentDescription = "Chuyển giao diện Classic HUD / REPINAV" },
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Layers,
+              contentDescription = null,
+              tint = Color.White,
+              modifier = Modifier.size(sideBtnSize * 0.56f),
+            )
+          }
+          Box(
+            modifier = Modifier
+              .testTag(if (fullScreen) "repinav_fs_mute_btn" else "repinav_mute_btn")
+              .minimumInteractiveComponentSize()
+              .size(sideBtnSize)
+              .clip(RoundedCornerShape(if (fullScreen) 12.dp else 8.dp))
+              .background(RepinavBtnGray)
+              .clickable(onClick = onToggleMute)
+              .semantics { contentDescription = if (hud.voiceMuted) "Bật âm thanh cảnh báo" else "Tắt tiếng cảnh báo" },
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(
+              imageVector = if (hud.voiceMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+              contentDescription = null,
+              tint = if (hud.voiceMuted) RepinavRed else RepinavGreen,
+              modifier = Modifier.size(sideBtnSize * 0.56f),
+            )
+          }
+        }
+      }
+
+      // Center Perspective Sky-Blue Highway Lane + Exact Rear-View Scooter
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .weight(1f)
+          .padding(vertical = if (landscape) 2.dp else (6.dp * scale)),
+        contentAlignment = Alignment.BottomCenter,
+      ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+          val w = size.width
+          val h = size.height
+          val topY = h * 0.06f
+          val botY = h * 0.98f
+          val topLeftX = if (landscape) w * 0.36f else w * 0.34f
+          val botLeftX = if (landscape) w * 0.16f else w * 0.06f
+          val topRightX = w - topLeftX
+          val botRightX = w - botLeftX
+          val strokeW = if (fullScreen) 12f else 6.5f
+
+          val laneBrush = Brush.verticalGradient(
+            0f to RepinavLanePale,
+            0.55f to RepinavLaneBlue,
+            0.85f to RepinavLaneBlue,
+            1f to RepinavLanePale,
+            startY = topY,
+            endY = botY,
+          )
+
+          drawLine(laneBrush, Offset(topLeftX, topY), Offset(botLeftX, botY), strokeWidth = strokeW, cap = StrokeCap.Round)
+          drawLine(laneBrush, Offset(topRightX, topY), Offset(botRightX, botY), strokeWidth = strokeW, cap = StrokeCap.Round)
+
+          // Inner subtle perspective dashes (static screenshot positions when stopped)
+          listOf(0.24f, 0.72f).forEach { base ->
+            val tStart = if (isMoving) (base + dashProgress) % 0.88f else base
+            val tEnd = (tStart + 0.11f).coerceAtMost(0.96f)
+            val y0 = topY + (botY - topY) * tStart
+            val y1 = topY + (botY - topY) * tEnd
+            val inset = if (fullScreen) 24f else 13f
+            val lx0 = topLeftX + (botLeftX - topLeftX) * tStart + inset
+            val lx1 = topLeftX + (botLeftX - topLeftX) * tEnd + inset * 1.15f
+            val rx0 = topRightX + (botRightX - topRightX) * tStart - inset
+            val rx1 = topRightX + (botRightX - topRightX) * tEnd - inset * 1.15f
+            drawLine(RepinavDashBlue, Offset(lx0, y0), Offset(lx1, y1), strokeWidth = strokeW * 0.42f, cap = StrokeCap.Round)
+            drawLine(RepinavDashBlue, Offset(rx0, y0), Offset(rx1, y1), strokeWidth = strokeW * 0.42f, cap = StrokeCap.Round)
+          }
+        }
+
+        Image(
+          painter = painterResource(R.drawable.img_repinav_scooter),
+          contentDescription = "Xe máy nhìn từ phía sau",
+          contentScale = ContentScale.Fit,
+          modifier = Modifier
+            .fillMaxSize(if (landscape) 0.88f else 0.82f)
+            .padding(top = if (landscape) 8.dp else 18.dp),
+        )
+      }
+
+      // Bottom Row: Green Add-Location Pin | Vietnamese Live Map Status | Gray Gear
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Box(
+          modifier = Modifier
+            .testTag(if (fullScreen) "repinav_fs_pin_btn" else "repinav_pin_btn")
+            .minimumInteractiveComponentSize()
+            .size(bottomBtnSize)
+            .clip(CircleShape)
+            .background(RepinavGreen)
+            .clickable(onClick = onOpenMaps)
+            .semantics { contentDescription = "Chọn điểm đến trên Google Maps" },
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.AddLocationAlt,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(bottomBtnSize * 0.56f),
+          )
+        }
+
+        Column(
+          modifier = Modifier
+            .weight(1f)
+            .padding(horizontal = 6.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+          if (!activeNav) {
+            Text(
+              text = "Chọn điểm đến và kết nối ESP32",
+              fontFamily = BeVietnamProFont,
+              fontSize = if (fullScreen) 14.sp else 9.sp,
+              color = RepinavTextDark,
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = when {
+                bleConnected -> "Live Map • BLE"
+                wifiConnected -> "Live Map • Wi-Fi"
+                else -> "Live Map"
+              },
+              fontFamily = BeVietnamProFont,
+              fontSize = if (fullScreen) 13.sp else 8.5.sp,
+              color = RepinavSlate,
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+            )
+          } else {
+            Text(
+              text = if (hud.distanceValue > 0) "${hud.distanceValue} ${hud.distanceUnit} • ${hud.streetLabel}" else hud.streetLabel,
+              fontFamily = BeVietnamProFont,
+              fontWeight = FontWeight.Medium,
+              fontSize = if (fullScreen) 14.sp else 9.5.sp,
+              color = RepinavTextDark,
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+              text = "ETA ${hud.etaText} • ${hud.remainingText}",
+              fontFamily = BeVietnamProFont,
+              fontSize = if (fullScreen) 12.sp else 8.5.sp,
+              color = RepinavSlate,
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+            )
+          }
+        }
+
+        Box(
+          modifier = Modifier
+            .testTag(if (fullScreen) "repinav_fs_settings_btn" else "repinav_settings_btn")
+            .minimumInteractiveComponentSize()
+            .size(bottomBtnSize)
+            .clip(CircleShape)
+            .background(RepinavBtnGray)
+            .border(0.5.dp, Color(0xFFE2E8F0), CircleShape)
+            .clickable(onClick = onOpenSettings)
+            .semantics { contentDescription = "Mở cài đặt cảm ứng ESP32" },
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Settings,
+            contentDescription = null,
+            tint = RepinavIconGray,
+            modifier = Modifier.size(bottomBtnSize * 0.56f),
+          )
+        }
+      }
+    }
+  }
+}

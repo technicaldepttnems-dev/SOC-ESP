@@ -1,0 +1,250 @@
+package com.example.service
+
+import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
+import android.provider.Settings
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import com.example.model.ManeuverType
+import com.example.model.RoadSignType
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.text.Normalizer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.regex.Pattern
+
+data class ParsedNavUpdate(
+  val source: String, // "MAPS" or "GOFA"
+  val packageName: String,
+  val timestamp: String,
+  val rawSummary: String,
+  val maneuver: ManeuverType? = null,
+  val turnDistValue: Int? = null,
+  val turnDistUnit: String? = null,
+  val streetLabel: String? = null,
+  val etaText: String? = null,
+  val remainText: String? = null,
+  val speedLimit: Int? = null,
+  val roadSign: RoadSignType? = null,
+  val signDistMeters: Int? = null,
+)
+
+data class ListenerStatus(
+  val serviceConnected: Boolean = false,
+  val lastMapsUpdate: ParsedNavUpdate? = null,
+  val lastGofaUpdate: ParsedNavUpdate? = null,
+)
+
+object NavigationNotificationHub {
+  private val _status = MutableStateFlow(ListenerStatus())
+  val status: StateFlow<ListenerStatus> = _status.asStateFlow()
+
+  private val _latestEvent = MutableStateFlow<ParsedNavUpdate?>(null)
+  val latestEvent: StateFlow<ParsedNavUpdate?> = _latestEvent.asStateFlow()
+
+  fun setConnected(connected: Boolean) {
+    _status.update { it.copy(serviceConnected = connected) }
+  }
+
+  fun emitUpdate(update: ParsedNavUpdate) {
+    _latestEvent.value = update
+    _status.update {
+      if (update.source == "MAPS") it.copy(lastMapsUpdate = update)
+      else it.copy(lastGofaUpdate = update)
+    }
+  }
+
+  fun isPermissionGranted(context: Context): Boolean {
+    val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return false
+    val target = ComponentName(context, NavNotificationListener::class.java).flattenToString()
+    return flat.split(":").any { it.equals(target, ignoreCase = true) || it.contains(context.packageName) }
+  }
+}
+
+object NavNotificationParser {
+  private val DIST_PATTERN = Pattern.compile("(\\d+(?:[.,]\\d+)?)\\s*(km|m|ft|mi)\\b", Pattern.CASE_INSENSITIVE)
+  private val ETA_PATTERN = Pattern.compile("\\b([01]?\\d|2[0-3]):([0-5]\\d)\\b")
+  private val SPEED_LIMIT_PATTERN = Pattern.compile(
+    "(?:gioi han|toc do toi da|max|limit|bien)\\D{0,10}\\b(30|40|50|60|70|80|90|100|110|120)\\b",
+    Pattern.CASE_INSENSITIVE,
+  )
+  private val BARE_SPEED_PATTERN = Pattern.compile("\\b(30|40|50|60|70|80|90|100|110|120)\\s*(?:km/h|kmh)?\\b", Pattern.CASE_INSENSITIVE)
+  private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+
+  fun foldAscii(text: String): String {
+    val replaced = text.replace('đ', 'd').replace('Đ', 'D')
+    return Normalizer.normalize(replaced, Normalizer.Form.NFD)
+      .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+      .lowercase(Locale.ROOT)
+  }
+
+  fun isGoogleMapsPackage(pkg: String): Boolean = pkg == "com.google.android.apps.maps"
+
+  fun isGofaPackage(pkg: String): Boolean {
+    val low = pkg.lowercase(Locale.ROOT)
+    return low.contains("gofa") || low.contains("vietmap")
+  }
+
+  fun parseGoogleMaps(pkg: String, title: String, text: String, subText: String): ParsedNavUpdate? {
+    val combined = listOf(title, text, subText).filter { it.isNotBlank() }.joinToString(" | ")
+    if (combined.isBlank()) return null
+    val folded = foldAscii(combined)
+
+    // Distance to next turn (prefer title first)
+    val distMatcher = DIST_PATTERN.matcher(title.ifBlank { text })
+    var distVal: Int? = null
+    var distUnit: String? = null
+    if (distMatcher.find()) {
+      val numStr = distMatcher.group(1)?.replace(',', '.')
+      val num = numStr?.toFloatOrNull()
+      val unit = distMatcher.group(2)?.lowercase(Locale.ROOT) ?: "m"
+      if (num != null) {
+        distVal = if (unit == "km" || unit == "mi") num.toInt().coerceAtLeast(1) else num.toInt()
+        distUnit = unit
+      }
+    }
+
+    // Maneuver detection (Vietnamese + English)
+    val maneuver = when {
+      folded.contains("quay dau") || folded.contains("u-turn") || folded.contains("u turn") -> ManeuverType.UTURN
+      folded.contains("vong xuyen") || folded.contains("roundabout") || folded.contains("bung binh") -> ManeuverType.ROUNDABOUT
+      folded.contains("re gat trai") || folded.contains("sharp left") -> ManeuverType.SHARP_LEFT
+      folded.contains("re gat phai") || folded.contains("sharp right") -> ManeuverType.SHARP_RIGHT
+      folded.contains("chech trai") || folded.contains("slight left") || folded.contains("keep left") -> ManeuverType.SLIGHT_LEFT
+      folded.contains("chech phai") || folded.contains("slight right") || folded.contains("keep right") -> ManeuverType.SLIGHT_RIGHT
+      folded.contains("re trai") || folded.contains("turn left") -> ManeuverType.LEFT
+      folded.contains("re phai") || folded.contains("turn right") -> ManeuverType.RIGHT
+      folded.contains("den noi") || folded.contains("arriving") || folded.contains("destination") -> ManeuverType.ARRIVE
+      folded.contains("di thang") || folded.contains("continue") || folded.contains("head ") -> ManeuverType.STRAIGHT
+      else -> null
+    }
+
+    // ETA & remaining distance from subText/text
+    val metaText = "$subText $text"
+    val etaMatcher = ETA_PATTERN.matcher(metaText)
+    val eta = if (etaMatcher.find()) etaMatcher.group(0) else null
+
+    var remain: String? = null
+    val remMatcher = DIST_PATTERN.matcher(subText)
+    if (remMatcher.find()) {
+      remain = remMatcher.group(0)
+    }
+
+    val cleanStreet = text
+      .substringAfter("vào ")
+      .substringAfter("onto ")
+      .substringAfter("towards ")
+      .substringAfter("về hướng ")
+      .trim()
+      .ifBlank { text.ifBlank { title } }
+      .take(48)
+
+    return ParsedNavUpdate(
+      source = "MAPS",
+      packageName = pkg,
+      timestamp = timeFmt.format(Date()),
+      rawSummary = combined.take(96),
+      maneuver = maneuver,
+      turnDistValue = distVal,
+      turnDistUnit = distUnit,
+      streetLabel = cleanStreet,
+      etaText = eta,
+      remainText = remain,
+    )
+  }
+
+  fun parseGofa(pkg: String, title: String, text: String, subText: String): ParsedNavUpdate? {
+    val combined = listOf(title, text, subText).filter { it.isNotBlank() }.joinToString(" | ")
+    if (combined.isBlank()) return null
+    val folded = foldAscii(combined)
+
+    // Speed limit extraction (prefer explicit keyword match first)
+    var speedLimit: Int? = null
+    val slMatcher = SPEED_LIMIT_PATTERN.matcher(folded)
+    if (slMatcher.find()) {
+      speedLimit = slMatcher.group(1)?.toIntOrNull()
+    } else {
+      val bareMatcher = BARE_SPEED_PATTERN.matcher(folded)
+      if (bareMatcher.find() && !folded.contains("m ") && !folded.contains("m|")) {
+        speedLimit = bareMatcher.group(1)?.toIntOrNull()
+      }
+    }
+
+    // Traffic sign / alert detection
+    val roadSign = when {
+      folded.contains("den do") || folded.contains("vuot den") || folded.contains("red light") -> RoadSignType.RED_LIGHT_CAM
+      folded.contains("camera") || folded.contains("phat nguoi") || folded.contains("speed cam") -> RoadSignType.SPEED_CAM
+      folded.contains("het khu") && folded.contains("dan cu") -> RoadSignType.RESIDENTIAL_OUT
+      folded.contains("khu") && folded.contains("dan cu") -> RoadSignType.RESIDENTIAL_IN
+      folded.contains("het cam vuot") -> RoadSignType.END_NO_OVERTAKE
+      folded.contains("cam vuot") -> RoadSignType.NO_OVERTAKE
+      folded.contains("truong hoc") || folded.contains("school") -> RoadSignType.SCHOOL_ZONE
+      folded.contains("khuc cua") || folded.contains("duong cong") || folded.contains("sharp turn") -> RoadSignType.SHARP_TURN
+      else -> null
+    }
+
+    // Distance to alert/camera
+    var signDist: Int? = null
+    val dm = DIST_PATTERN.matcher(folded)
+    if (dm.find()) {
+      val n = dm.group(1)?.replace(',', '.')?.toFloatOrNull()
+      val u = dm.group(2)?.lowercase(Locale.ROOT) ?: "m"
+      if (n != null) {
+        signDist = if (u == "km") (n * 1000f).toInt() else n.toInt()
+      }
+    }
+
+    if (speedLimit == null && roadSign == null) return null
+
+    return ParsedNavUpdate(
+      source = "GOFA",
+      packageName = pkg,
+      timestamp = timeFmt.format(Date()),
+      rawSummary = combined.take(96),
+      speedLimit = speedLimit,
+      roadSign = roadSign,
+      signDistMeters = signDist,
+    )
+  }
+}
+
+class NavNotificationListener : NotificationListenerService() {
+  override fun onListenerConnected() {
+    super.onListenerConnected()
+    NavigationNotificationHub.setConnected(true)
+  }
+
+  override fun onListenerDisconnected() {
+    super.onListenerDisconnected()
+    NavigationNotificationHub.setConnected(false)
+  }
+
+  override fun onNotificationPosted(sbn: StatusBarNotification?) {
+    sbn ?: return
+    val pkg = sbn.packageName ?: return
+    val isMaps = NavNotificationParser.isGoogleMapsPackage(pkg)
+    val isGofa = NavNotificationParser.isGofaPackage(pkg)
+    // Strictly ignore all non-navigation apps immediately
+    if (!isMaps && !isGofa) return
+
+    val extras = sbn.notification?.extras ?: return
+    val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+    val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
+    val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty().ifBlank { bigText }
+    val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
+
+    val parsed = if (isMaps) {
+      NavNotificationParser.parseGoogleMaps(pkg, title, text, subText)
+    } else {
+      NavNotificationParser.parseGofa(pkg, title, text, subText)
+    }
+    if (parsed != null) {
+      NavigationNotificationHub.emitUpdate(parsed)
+    }
+  }
+}
