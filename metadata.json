@@ -1,0 +1,6 @@
+{
+  "name": "CYD MapHUD",
+  "description": "Màn hình HUD dẫn đường sang trọng và bộ firmware BLE/Wi-Fi cho ESP32-2432S028 (CYD 2.8 inch)",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

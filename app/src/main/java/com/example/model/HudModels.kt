@@ -1,0 +1,236 @@
+package com.example.model
+
+import androidx.compose.ui.graphics.Color
+import org.json.JSONObject
+
+enum class ManeuverType(val code: Int, val labelVi: String, val shortCode: String) {
+  STRAIGHT(0, "Đi thẳng", "UP"),
+  SLIGHT_LEFT(1, "Chếch trái", "SL"),
+  LEFT(2, "Rẽ trái", "L"),
+  SHARP_LEFT(3, "Rẽ gắt trái", "SHL"),
+  SLIGHT_RIGHT(4, "Chếch phải", "SR"),
+  RIGHT(5, "Rẽ phải", "R"),
+  SHARP_RIGHT(6, "Rẽ gắt phải", "SHR"),
+  UTURN(7, "Quay đầu", "UT"),
+  ROUNDABOUT(8, "Vòng xuyến", "RB"),
+  ARRIVE(9, "Đến nơi", "DST");
+
+  companion object {
+    fun fromCode(code: Int): ManeuverType = entries.firstOrNull { it.code == code } ?: STRAIGHT
+  }
+}
+
+enum class HudThemePreset(
+  val code: Int,
+  val label: String,
+  val bg: Color,
+  val surface: Color,
+  val surfaceAlt: Color,
+  val border: Color,
+  val primary: Color,
+  val secondary: Color,
+  val warning: Color,
+  val danger: Color,
+  val textMain: Color,
+  val textMuted: Color,
+) {
+  OBSIDIAN_CYAN(
+    code = 0,
+    label = "Cyan",
+    bg = Color(0xFF040912),
+    surface = Color(0xFF0D1625),
+    surfaceAlt = Color(0xFF162238),
+    border = Color(0xFF203454),
+    primary = Color(0xFF22D3EE),
+    secondary = Color(0xFF10B981),
+    warning = Color(0xFFF59E0B),
+    danger = Color(0xFFFB7185),
+    textMain = Color(0xFFF8FAFC),
+    textMuted = Color(0xFF8CA0BC),
+  ),
+  EMERALD_MOTO(
+    code = 1,
+    label = "Emerald",
+    bg = Color(0xFF030D09),
+    surface = Color(0xFF0B1C14),
+    surfaceAlt = Color(0xFF132D21),
+    border = Color(0xFF1F4734),
+    primary = Color(0xFF34D399),
+    secondary = Color(0xFF22D3EE),
+    warning = Color(0xFFFBBF24),
+    danger = Color(0xFFFB7185),
+    textMain = Color(0xFFF0FDF4),
+    textMuted = Color(0xFF86B59C),
+  ),
+  AMBER_NIGHT(
+    code = 2,
+    label = "Amber",
+    bg = Color(0xFF0D0702),
+    surface = Color(0xFF1C1006),
+    surfaceAlt = Color(0xFF2D1B0C),
+    border = Color(0xFF4F2F14),
+    primary = Color(0xFFFBBF24),
+    secondary = Color(0xFFF97316),
+    warning = Color(0xFFFB7185),
+    danger = Color(0xFFEF4444),
+    textMain = Color(0xFFFFF7ED),
+    textMuted = Color(0xFFC0936A),
+  ),
+  DAYLIGHT_PRO(
+    code = 3,
+    label = "Day",
+    bg = Color(0xFFEAF0F7),
+    surface = Color(0xFFFFFFFF),
+    surfaceAlt = Color(0xFFDFE8F3),
+    border = Color(0xFFC0CFE2),
+    primary = Color(0xFF0284C7),
+    secondary = Color(0xFF059669),
+    warning = Color(0xFFD97706),
+    danger = Color(0xFFE11D48),
+    textMain = Color(0xFF0A1424),
+    textMuted = Color(0xFF4B607A),
+  );
+
+  companion object {
+    fun fromCode(code: Int): HudThemePreset = entries.firstOrNull { it.code == code } ?: OBSIDIAN_CYAN
+  }
+}
+
+enum class CydTouchPage {
+  HUD,
+  SETTINGS,
+  BLE_PAIR,
+  WIFI_SETUP,
+  DISPLAY,
+}
+
+enum class TransportMode(val label: String) {
+  BLE("BLE GATT"),
+  WIFI("Wi-Fi HTTP"),
+}
+
+enum class CydHardwareVariant(val title: String, val driver: String, val usbLabel: String) {
+  ILI9341_MICRO(
+    title = "ESP32-2432S028 (Micro-USB)",
+    driver = "ILI9341_2_DRIVER",
+    usbLabel = "1 cổng Micro-USB • Phổ biến nhất",
+  ),
+  ST7789_DUAL(
+    title = "ESP32-2432S028R (Dual-USB)",
+    driver = "ST7789_DRIVER",
+    usbLabel = "2 cổng (USB-C + Micro-USB)",
+  ),
+}
+
+sealed interface EspConnectionState {
+  data object Disconnected : EspConnectionState
+  data object Scanning : EspConnectionState
+  data class Connecting(val target: String) : EspConnectionState
+  data class Connected(val name: String, val address: String, val transport: TransportMode, val rssi: Int? = null) : EspConnectionState
+  data class Error(val message: String) : EspConnectionState
+}
+
+data class BleDeviceItem(
+  val name: String,
+  val address: String,
+  val rssi: Int,
+  val isMapHud: Boolean,
+)
+
+data class PacketLogEntry(
+  val timestamp: String,
+  val transport: String,
+  val direction: String, // "TX" or "RX"
+  val payload: String,
+  val ok: Boolean,
+)
+
+data class DestinationTarget(
+  val label: String,
+  val latitude: Double? = null,
+  val longitude: Double? = null,
+  val rawSource: String = "",
+)
+
+data class GpsTelemetry(
+  val hasFix: Boolean = false,
+  val isTracking: Boolean = false,
+  val latitude: Double? = null,
+  val longitude: Double? = null,
+  val speedKmh: Float = 0f,
+  val headingDeg: Float = 0f,
+  val accuracyMeters: Float? = null,
+  val altitudeMeters: Double? = null,
+  val sourceLabel: String = "Chưa có tín hiệu GPS",
+)
+
+data class HudState(
+  val maneuver: ManeuverType = ManeuverType.STRAIGHT,
+  val distanceValue: Int = 0,
+  val distanceUnit: String = "m",
+  val distanceProgress: Float = 0f,
+  val speedValue: Int = 0,
+  val speedUnit: String = "km/h",
+  val headingDeg: Float = 0f,
+  val bearingDeg: Float = -1f,
+  val streetLabel: String = "Chưa chọn điểm đến",
+  val etaText: String = "--:--",
+  val remainingText: String = "--",
+  val gpsLive: Boolean = false,
+  val themePreset: HudThemePreset = HudThemePreset.OBSIDIAN_CYAN,
+  val brightness: Int = 88,
+  val rotation: Int = 1, // 1 = 90° Landscape (320x240)
+  val autoDimLdr: Boolean = false,
+  val clockText: String = "00:00",
+  val bleEnabledOnCyd: Boolean = true,
+  val wifiModeOnCyd: Int = 1, // 0=OFF, 1=AP, 2=STA
+  val cydIp: String = "192.168.4.1",
+) {
+  fun isLandscape(): Boolean = (rotation == 1 || rotation == 3)
+
+  fun toCompactJson(asciiStreet: String): String {
+    return JSONObject().apply {
+      put("t", "hud")
+      put("m", maneuver.code)
+      put("d", distanceValue)
+      put("du", distanceUnit)
+      put("dp", String.format(java.util.Locale.US, "%.2f", distanceProgress.coerceIn(0f, 1f)).toDouble())
+      put("s", speedValue)
+      put("u", speedUnit)
+      put("h", String.format(java.util.Locale.US, "%.1f", headingDeg).toDouble())
+      put("b", String.format(java.util.Locale.US, "%.1f", bearingDeg).toDouble())
+      put("st", asciiStreet.take(28))
+      put("eta", etaText)
+      put("rm", remainingText)
+      put("gps", if (gpsLive) 1 else 0)
+      put("th", themePreset.code)
+      put("br", brightness)
+      put("rt", rotation)
+      put("ad", if (autoDimLdr) 1 else 0)
+      put("cl", clockText)
+    }.toString()
+  }
+}
+
+data class FirmwareFileInfo(
+  val fileName: String,
+  val title: String,
+  val subtitle: String,
+  val mimeType: String,
+  val content: String,
+)
+
+data class PinoutRow(
+  val subsystem: String,
+  val signal: String,
+  val gpio: String,
+  val note: String,
+)
+
+object Esp32Protocol {
+  const val BLE_DEVICE_NAME = "ESP32-CYD-HUD"
+  const val SERVICE_UUID = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
+  const val CHAR_UUID_RX = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
+  const val CHAR_UUID_TX = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
+  const val ESPTOOL_JS_URL = "https://espressif.github.io/esptool-js/"
+}

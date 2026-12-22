@@ -1,0 +1,161 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.DestinationTarget
+import com.example.ui.theme.AppThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+
+private val Context.cydDataStore: DataStore<Preferences> by preferencesDataStore(name = "cyd_maphud_prefs")
+
+data class StoredSettings(
+  val themeMode: AppThemeMode = AppThemeMode.DARK,
+  val useMph: Boolean = false,
+  val useImperialDist: Boolean = false,
+  val refreshIntervalMs: Int = 500,
+  val keepScreenAwake: Boolean = true,
+  val autoSync: Boolean = true,
+  val espWifiIp: String = "192.168.4.1",
+  val espWifiPort: Int = 80,
+  val hudThemeCode: Int = 0,
+  val hudBrightness: Int = 88,
+  val hudRotation: Int = 1,
+  val hudAutoDim: Boolean = false,
+  val recentDestinations: List<DestinationTarget> = emptyList(),
+)
+
+class PreferencesRepository(private val context: Context) {
+  private object Keys {
+    val THEME_MODE = stringPreferencesKey("theme_mode")
+    val USE_MPH = booleanPreferencesKey("use_mph")
+    val USE_IMPERIAL_DIST = booleanPreferencesKey("use_imperial_dist")
+    val REFRESH_MS = intPreferencesKey("refresh_ms")
+    val KEEP_AWAKE = booleanPreferencesKey("keep_awake")
+    val AUTO_SYNC = booleanPreferencesKey("auto_sync")
+    val WIFI_IP = stringPreferencesKey("wifi_ip")
+    val WIFI_PORT = intPreferencesKey("wifi_port")
+    val HUD_THEME = intPreferencesKey("hud_theme")
+    val HUD_BRIGHTNESS = intPreferencesKey("hud_brightness")
+    val HUD_ROTATION = intPreferencesKey("hud_rotation")
+    val HUD_AUTO_DIM = booleanPreferencesKey("hud_auto_dim")
+    val RECENT_DESTS = stringPreferencesKey("recent_dests")
+  }
+
+  val settingsFlow: Flow<StoredSettings> = context.cydDataStore.data.map { prefs ->
+    StoredSettings(
+      themeMode = runCatching {
+        AppThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: AppThemeMode.DARK.name)
+      }.getOrDefault(AppThemeMode.DARK),
+      useMph = prefs[Keys.USE_MPH] ?: false,
+      useImperialDist = prefs[Keys.USE_IMPERIAL_DIST] ?: false,
+      refreshIntervalMs = prefs[Keys.REFRESH_MS] ?: 500,
+      keepScreenAwake = prefs[Keys.KEEP_AWAKE] ?: true,
+      autoSync = prefs[Keys.AUTO_SYNC] ?: true,
+      espWifiIp = prefs[Keys.WIFI_IP] ?: "192.168.4.1",
+      espWifiPort = prefs[Keys.WIFI_PORT] ?: 80,
+      hudThemeCode = prefs[Keys.HUD_THEME] ?: 0,
+      hudBrightness = prefs[Keys.HUD_BRIGHTNESS] ?: 88,
+      hudRotation = prefs[Keys.HUD_ROTATION] ?: 1,
+      hudAutoDim = prefs[Keys.HUD_AUTO_DIM] ?: false,
+      recentDestinations = decodeDestinations(prefs[Keys.RECENT_DESTS]),
+    )
+  }
+
+  suspend fun updateThemeMode(mode: AppThemeMode) {
+    context.cydDataStore.edit { it[Keys.THEME_MODE] = mode.name }
+  }
+
+  suspend fun updateUnits(useMph: Boolean, useImperialDist: Boolean) {
+    context.cydDataStore.edit {
+      it[Keys.USE_MPH] = useMph
+      it[Keys.USE_IMPERIAL_DIST] = useImperialDist
+    }
+  }
+
+  suspend fun updateRefreshInterval(ms: Int) {
+    context.cydDataStore.edit { it[Keys.REFRESH_MS] = ms }
+  }
+
+  suspend fun updateKeepAwake(enabled: Boolean) {
+    context.cydDataStore.edit { it[Keys.KEEP_AWAKE] = enabled }
+  }
+
+  suspend fun updateAutoSync(enabled: Boolean) {
+    context.cydDataStore.edit { it[Keys.AUTO_SYNC] = enabled }
+  }
+
+  suspend fun updateWifiEndpoint(ip: String, port: Int) {
+    context.cydDataStore.edit {
+      it[Keys.WIFI_IP] = ip.trim()
+      it[Keys.WIFI_PORT] = port.coerceIn(1, 65535)
+    }
+  }
+
+  suspend fun updateHudConfig(themeCode: Int, brightness: Int, rotation: Int, autoDim: Boolean) {
+    context.cydDataStore.edit {
+      it[Keys.HUD_THEME] = themeCode.coerceIn(0, 3)
+      it[Keys.HUD_BRIGHTNESS] = brightness.coerceIn(10, 100)
+      it[Keys.HUD_ROTATION] = rotation.coerceIn(0, 3)
+      it[Keys.HUD_AUTO_DIM] = autoDim
+    }
+  }
+
+  suspend fun addRecentDestination(target: DestinationTarget) {
+    context.cydDataStore.edit { prefs ->
+      val existing = decodeDestinations(prefs[Keys.RECENT_DESTS])
+        .filterNot { it.label.equals(target.label, ignoreCase = true) }
+      val updated = (listOf(target) + existing).take(8)
+      prefs[Keys.RECENT_DESTS] = encodeDestinations(updated)
+    }
+  }
+
+  suspend fun removeRecentDestination(target: DestinationTarget) {
+    context.cydDataStore.edit { prefs ->
+      val updated = decodeDestinations(prefs[Keys.RECENT_DESTS])
+        .filterNot { it.label == target.label }
+      prefs[Keys.RECENT_DESTS] = encodeDestinations(updated)
+    }
+  }
+
+  private fun encodeDestinations(list: List<DestinationTarget>): String {
+    val arr = JSONArray()
+    list.forEach { d ->
+      arr.put(JSONObject().apply {
+        put("label", d.label)
+        if (d.latitude != null) put("lat", d.latitude)
+        if (d.longitude != null) put("lng", d.longitude)
+        put("raw", d.rawSource)
+      })
+    }
+    return arr.toString()
+  }
+
+  private fun decodeDestinations(raw: String?): List<DestinationTarget> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+      val arr = JSONArray(raw)
+      buildList {
+        for (i in 0 until arr.length()) {
+          val obj = arr.getJSONObject(i)
+          add(
+            DestinationTarget(
+              label = obj.optString("label"),
+              latitude = if (obj.has("lat")) obj.getDouble("lat") else null,
+              longitude = if (obj.has("lng")) obj.getDouble("lng") else null,
+              rawSource = obj.optString("raw"),
+            )
+          )
+        }
+      }
+    }.getOrDefault(emptyList())
+  }
+}

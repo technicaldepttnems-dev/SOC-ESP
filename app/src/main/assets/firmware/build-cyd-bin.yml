@@ -1,0 +1,34 @@
+# GitHub Actions: Auto-build merged CYD_MapMirror_0x0.bin for esptool-js (0x0)
+# Place this file in .github/workflows/build-cyd-bin.yml alongside your firmware files.
+name: Build ESP32-2432S028 MapHUD BIN (0x0)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build-firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PlatformIO & esptool
+        run: |
+          pip install --upgrade platformio esptool
+
+      - name: Build and merge 0x0 binary
+        run: |
+          pio run -e cyd_ili9341
+
+      - name: Upload CYD_MapMirror_0x0.bin artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CYD_MapMirror_0x0_bin
+          path: CYD_MapMirror_0x0.bin

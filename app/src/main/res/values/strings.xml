@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">CYD MapHUD</string>
+    <string name="tab_hud">HUD</string>
+    <string name="tab_devices">Kết nối</string>
+    <string name="tab_firmware">Nạp Code</string>
+    <string name="tab_settings">Cài đặt</string>
+    <string name="cd_app_logo">Biểu tượng CYD MapHUD</string>
+    <string name="cd_esp32_hero">Ảnh bo mạch ESP32-2432S028 hiển thị HUD dẫn đường</string>
+    <string name="cd_rotate_screen">Xoay màn hình ESP32</string>
+    <string name="cd_open_touch_settings">Mở cài đặt cảm ứng trên ESP32</string>
+    <string name="cd_back_to_hud">Quay lại màn hình HUD</string>
+    <string name="cd_copy_code">Sao chép mã nguồn</string>
+    <string name="cd_export_file">Lưu tệp firmware</string>
+    <string name="cd_share_file">Chia sẻ tệp firmware</string>
+    <string name="cd_scan_ble">Quét thiết bị Bluetooth</string>
+    <string name="cd_open_maps">Mở Google Maps</string>
+    <string name="cd_push_hud">Gửi ngay tới ESP32</string>
+    <string name="cd_compass">La bàn số định hướng</string>
+</resources>
