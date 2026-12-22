@@ -1,15 +1,21 @@
-# GitHub Actions: Auto-build merged CYD_MapMirror_0x0.bin for esptool-js (0x0)
-# Place this file in .github/workflows/build-cyd-bin.yml alongside your firmware files.
-name: Build ESP32-2432S028 MapHUD BIN (0x0)
+# GitHub Actions: Tự động build 2 file .bin nạp tại địa chỉ 0x0 cho ESP32-2432S028 (CYD)
+# Kết quả tải về trong tab Actions -> Artifacts -> CYD_MapMirror_0x0_Bins
+name: Build ESP32-2432S028 BIN (0x0)
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, master]
+    paths:
+      - "esp32_firmware/**"
+      - ".github/workflows/build-cyd-bin.yml"
 
 jobs:
-  build-firmware:
+  build-cyd:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: esp32_firmware
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -23,12 +29,14 @@ jobs:
         run: |
           pip install --upgrade platformio esptool
 
-      - name: Build and merge 0x0 binary
-        run: |
-          pio run -e cyd_ili9341
+      - name: Build & merge ILI9341 (1 cổng Micro-USB)
+        run: pio run -e cyd_ili9341
 
-      - name: Upload CYD_MapMirror_0x0.bin artifact
+      - name: Build & merge ST7789 (2 cổng USB-C + Micro)
+        run: pio run -e cyd_st7789
+
+      - name: Upload merged 0x0 BIN files
         uses: actions/upload-artifact@v4
         with:
-          name: CYD_MapMirror_0x0_bin
-          path: CYD_MapMirror_0x0.bin
+          name: CYD_MapMirror_0x0_Bins
+          path: esp32_firmware/CYD_MapMirror_*_0x0.bin

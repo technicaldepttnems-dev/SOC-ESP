@@ -7,13 +7,14 @@ import subprocess
 
 def merge_bin(source, target, env):
     build_dir = env.subst("$BUILD_DIR")
+    env_name = env.subst("$PIOENV")
     bootloader = os.path.join(build_dir, "bootloader.bin")
     partitions = os.path.join(build_dir, "partitions.bin")
     firmware = os.path.join(build_dir, "firmware.bin")
     platform = env.PioPlatform()
     framework_dir = platform.get_package_dir("framework-arduinoespressif32")
     boot_app0 = os.path.join(framework_dir, "tools", "partitions", "boot_app0.bin")
-    output = os.path.join(env.subst("$PROJECT_DIR"), "CYD_MapMirror_0x0.bin")
+    output = os.path.join(env.subst("$PROJECT_DIR"), f"CYD_MapMirror_{env_name}_0x0.bin")
 
     cmd = [
         env.subst("$PYTHONEXE"), "-m", "esptool",
@@ -28,7 +29,7 @@ def merge_bin(source, target, env):
         "0xe000", boot_app0,
         "0x10000", firmware,
     ]
-    print("\n[CYD MapHUD] Merging single 0x0 binary ->", output)
+    print(f"\n[CYD MapHUD] Merging single 0x0 binary -> {output}")
     res = subprocess.run(cmd, check=False)
     if res.returncode == 0:
         size_kb = os.path.getsize(output) // 1024

@@ -200,20 +200,20 @@ public:
         }
     }
 
-    // Smooth automotive Speedometer Arc Gauge
+    // Smooth automotive Speedometer Arc Gauge (TFT_eSPI: 0° = 6h, clockwise)
     void drawSpeedGauge(TFT_eSprite& spr, int cx, int cy, int outerR,
                         const HudData& data, const HudTheme& th) {
-        const float startA = 140.0f;
+        const float startA = 50.0f;
         const float sweepA = 260.0f;
         float maxSpd = (data.speedUnit == "mph") ? 90.0f : 140.0f;
         float frac = constrain(smoothSpeed / maxSpd, 0.0f, 1.0f);
 
-        // Background track arc
-        spr.drawSmoothArc(cx, cy, outerR, outerR - 8, (int)startA, (int)(startA + sweepA), th.surfaceAlt, th.surface, true);
+        // Background track arc (50° bottom-left -> 180° top -> 310° bottom-right)
+        spr.drawSmoothArc(cx, cy, outerR, outerR - 8, (uint32_t)startA, (uint32_t)(startA + sweepA), th.surfaceAlt, th.surface, true);
 
-        // Tick marks
+        // Tick marks (standard math angle: 0° = 3h -> offset +90° from TFT_eSPI 6h)
         for (int i = 0; i <= 10; i++) {
-            float a = (startA + (sweepA * i / 10.0f)) * DEG_TO_RAD;
+            float a = (startA + (sweepA * i / 10.0f) + 90.0f) * DEG_TO_RAD;
             int rIn = outerR - ((i % 2 == 0) ? 16 : 12);
             int rOut = outerR - 9;
             spr.drawLine(cx + (int)(cosf(a) * rIn), cy + (int)(sinf(a) * rIn),
@@ -225,11 +225,11 @@ public:
         int activeSteps = (int)(frac * 26.0f);
         for (int i = 0; i < activeSteps; i++) {
             float t = (float)i / 26.0f;
-            float a0 = startA + t * sweepA;
-            float a1 = startA + ((float)(i + 1) / 26.0f) * sweepA + 1.0f;
+            uint32_t a0 = (uint32_t)(startA + t * sweepA);
+            uint32_t a1 = (uint32_t)(startA + ((float)(i + 1) / 26.0f) * sweepA + 1.0f);
             uint16_t c = (t < 0.55f) ? lerp565(th.primary, th.secondary, t / 0.55f)
                                      : lerp565(th.secondary, th.warning, (t - 0.55f) / 0.45f);
-            spr.drawSmoothArc(cx, cy, outerR, outerR - 8, (int)a0, (int)a1, c, th.surface, false);
+            spr.drawSmoothArc(cx, cy, outerR, outerR - 8, a0, min(a1, 359U), c, th.surface, false);
         }
 
         // Big crisp numeric speed readout
