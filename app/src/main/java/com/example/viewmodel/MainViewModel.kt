@@ -79,6 +79,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun setSpeedLimit(limit: Int) = HudRuntime.setSpeedLimit(limit)
   fun setRoadSign(sign: RoadSignType, distanceMeters: Int = hudState.value.signDistanceMeters) =
     HudRuntime.setRoadSign(sign, distanceMeters)
+  fun setCameraAlert(alert: RoadSignType, distanceMeters: Int = hudState.value.cameraDistanceMeters) =
+    HudRuntime.setCameraAlert(alert, distanceMeters)
+  fun clearAlerts() = HudRuntime.clearAlerts()
   fun setManualTurnInfo(label: String, distanceValue: Int, progress: Float = 0.65f) =
     HudRuntime.setManualTurnInfo(label, distanceValue, progress)
   fun setHudTheme(preset: HudThemePreset) = HudRuntime.setHudTheme(preset)

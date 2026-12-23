@@ -423,7 +423,7 @@ fun HudScreen(
           }
           Spacer(Modifier.height(12.dp))
           Text(
-            text = "Biển báo giao thông / Cảnh báo",
+            text = "Camera phạt nguội / Đèn giao thông (bên trái)",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -434,7 +434,55 @@ fun HudScreen(
               .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            RoadSignType.entries.forEach { sign ->
+            listOf(RoadSignType.NONE, RoadSignType.SPEED_CAM, RoadSignType.RED_LIGHT_CAM).forEach { cam ->
+              val sel = hud.cameraAlert == cam
+              Surface(
+                modifier = Modifier
+                  .testTag("camera_alert_chip_${cam.code}")
+                  .clip(RoundedCornerShape(14.dp))
+                  .clickable { viewModel.setCameraAlert(cam, if (cam == RoadSignType.NONE) 0 else 350) },
+                shape = RoundedCornerShape(14.dp),
+                color = if (sel) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(
+                  1.dp,
+                  if (sel) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
+                ),
+              ) {
+                Column(
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                  RoadSignCanvas(
+                    sign = cam,
+                    primary = MaterialTheme.colorScheme.primary,
+                    secondary = MaterialTheme.colorScheme.secondary,
+                    surfaceAlt = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    size = 28.dp,
+                  )
+                  Spacer(Modifier.height(4.dp))
+                  Text(
+                    text = if (cam == RoadSignType.NONE) "Tắt" else cam.shortLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (sel) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+          }
+          Spacer(Modifier.height(12.dp))
+          Text(
+            text = "Biển báo giao thông (bên phải — hiện đồng thời với camera)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Spacer(Modifier.height(6.dp))
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            RoadSignType.entries.filterNot { it.isCameraAlert() }.forEach { sign ->
               val sel = hud.roadSign == sign
               Surface(
                 modifier = Modifier

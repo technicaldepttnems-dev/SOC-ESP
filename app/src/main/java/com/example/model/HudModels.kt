@@ -196,6 +196,8 @@ enum class RoadSignType(val code: Int, val labelVi: String, val shortLabel: Stri
   NO_UTURN(14, "Cấm quay đầu", "Cấm QĐ"),
   NO_PARKING(15, "Cấm đỗ xe", "Cấm đỗ");
 
+  fun isCameraAlert(): Boolean = (this == SPEED_CAM || this == RED_LIGHT_CAM)
+
   companion object {
     fun fromCode(code: Int): RoadSignType = entries.firstOrNull { it.code == code } ?: NONE
   }
@@ -209,8 +211,10 @@ data class HudState(
   val speedValue: Int = 0,
   val speedUnit: String = "km/h",
   val speedLimit: Int = 60,
-  val roadSign: RoadSignType = RoadSignType.SPEED_CAM,
-  val signDistanceMeters: Int = 300,
+  val roadSign: RoadSignType = RoadSignType.NONE,
+  val signDistanceMeters: Int = 0,
+  val cameraAlert: RoadSignType = RoadSignType.NONE,
+  val cameraDistanceMeters: Int = 0,
   val headingDeg: Float = 0f,
   val bearingDeg: Float = -1f,
   val streetLabel: String = "Chưa chọn điểm đến",
@@ -242,6 +246,8 @@ data class HudState(
       put("sl", speedLimit)
       put("sg", roadSign.code)
       put("sd", signDistanceMeters)
+      put("cm", cameraAlert.code)
+      put("cd", cameraDistanceMeters)
       put("h", String.format(java.util.Locale.US, "%.1f", headingDeg).toDouble())
       put("b", String.format(java.util.Locale.US, "%.1f", bearingDeg).toDouble())
       put("st", asciiStreet.take(28))

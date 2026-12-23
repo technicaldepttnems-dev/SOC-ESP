@@ -514,26 +514,24 @@ private fun NextTurnWidget(hud: HudState, modifier: Modifier = Modifier) {
 @Composable
 private fun RoadSignWidgetCard(hud: HudState, modifier: Modifier = Modifier) {
   val th = hud.themePreset
-  val hasAlert = hud.roadSign != RoadSignType.NONE
-  val isCamSign = hud.roadSign == RoadSignType.SPEED_CAM || hud.roadSign == RoadSignType.RED_LIGHT_CAM
+  val hasSign = hud.roadSign != RoadSignType.NONE && !hud.roadSign.isCameraAlert()
+  val hasCam = hud.cameraAlert.isCameraAlert()
   val ringOrange = Color(0xFFEA4E1B)
-  val borderCol = when (hud.roadSign) {
-    RoadSignType.SPEED_CAM -> ringOrange
-    RoadSignType.RED_LIGHT_CAM,
-    RoadSignType.NO_OVERTAKE,
-    RoadSignType.NO_ENTRY,
-    RoadSignType.NO_LEFT_TURN,
-    RoadSignType.NO_RIGHT_TURN,
-    RoadSignType.NO_UTURN,
-    RoadSignType.NO_PARKING,
-    -> th.danger
-    RoadSignType.SHARP_TURN, RoadSignType.SCHOOL_ZONE -> th.warning
-    RoadSignType.END_SPEED_LIMIT,
-    RoadSignType.END_ALL_RESTRICTIONS,
-    RoadSignType.END_NO_OVERTAKE,
-    -> th.secondary
-    RoadSignType.NONE -> th.border
-    else -> th.primary
+  val borderCol = when {
+    hasCam && !hasSign -> ringOrange
+    hud.roadSign == RoadSignType.NO_OVERTAKE ||
+      hud.roadSign == RoadSignType.NO_ENTRY ||
+      hud.roadSign == RoadSignType.NO_LEFT_TURN ||
+      hud.roadSign == RoadSignType.NO_RIGHT_TURN ||
+      hud.roadSign == RoadSignType.NO_UTURN ||
+      hud.roadSign == RoadSignType.NO_PARKING -> th.danger
+    hud.roadSign == RoadSignType.SHARP_TURN || hud.roadSign == RoadSignType.SCHOOL_ZONE -> th.warning
+    hud.roadSign == RoadSignType.END_SPEED_LIMIT ||
+      hud.roadSign == RoadSignType.END_ALL_RESTRICTIONS ||
+      hud.roadSign == RoadSignType.END_NO_OVERTAKE -> th.secondary
+    hasCam -> ringOrange
+    hasSign -> th.primary
+    else -> th.border
   }
 
   Box(
@@ -542,13 +540,19 @@ private fun RoadSignWidgetCard(hud: HudState, modifier: Modifier = Modifier) {
       .background(th.surface)
       .border(1.2.dp, borderCol, RoundedCornerShape(12.dp))
       .padding(6.dp)
-      .semantics { contentDescription = "Biển báo ${hud.roadSign.labelVi}" },
+      .semantics {
+        contentDescription = when {
+          hasCam && hasSign -> "Biển báo ${hud.roadSign.labelVi} và ${hud.cameraAlert.labelVi}"
+          hasCam -> "Cảnh báo ${hud.cameraAlert.labelVi}"
+          else -> "Biển báo ${hud.roadSign.labelVi}"
+        }
+      },
     contentAlignment = Alignment.Center,
   ) {
-    if (isCamSign) {
+    if (hasCam && !hasSign) {
       CameraAlertBadge(
-        sign = hud.roadSign,
-        distanceMeters = hud.signDistanceMeters,
+        sign = hud.cameraAlert,
+        distanceMeters = hud.cameraDistanceMeters,
         badgeSize = 68.dp,
         primary = th.primary,
         secondary = th.secondary,
@@ -556,13 +560,13 @@ private fun RoadSignWidgetCard(hud: HudState, modifier: Modifier = Modifier) {
       )
     } else {
       RoadSignCanvas(
-        sign = hud.roadSign,
+        sign = if (hasSign) hud.roadSign else RoadSignType.NONE,
         primary = th.primary,
         secondary = th.secondary,
         surfaceAlt = th.surfaceAlt,
         size = 64.dp,
       )
-      if (hasAlert && hud.signDistanceMeters > 0) {
+      if (hasSign && hud.signDistanceMeters > 0) {
         Surface(
           shape = RoundedCornerShape(50),
           color = th.surfaceAlt.copy(alpha = 0.92f),
@@ -579,6 +583,17 @@ private fun RoadSignWidgetCard(hud: HudState, modifier: Modifier = Modifier) {
             modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
           )
         }
+      }
+      if (hasCam && hasSign) {
+        CameraAlertBadge(
+          sign = hud.cameraAlert,
+          distanceMeters = hud.cameraDistanceMeters,
+          badgeSize = 28.dp,
+          primary = th.primary,
+          secondary = th.secondary,
+          surfaceAlt = th.surfaceAlt,
+          modifier = Modifier.align(Alignment.TopStart),
+        )
       }
     }
   }
@@ -627,6 +642,70 @@ fun CameraAlertBadge(
           text = formatAlertDistance(distanceMeters),
           fontFamily = SpaceGroteskFont,
           fontSize = (badgeSize.value * 0.21f).coerceIn(8.5f, 15f).sp,
+          fontWeight = FontWeight.Bold,
+          color = Color.White,
+          maxLines = 1,
+          modifier = Modifier.padding(
+            horizontal = (badgeSize * 0.14f).coerceAtLeast(6.dp),
+            vertical = (badgeSize * 0.03f).coerceAtLeast(1.5.dp),
+          ),
+        )
+      }
+    }
+  }
+}
+
+@Composable
+fun RoadSignAlertBadge(
+  sign: RoadSignType,
+  distanceMeters: Int,
+  badgeSize: Dp,
+  primary: Color,
+  secondary: Color,
+  surfaceAlt: Color,
+  modifier: Modifier = Modifier,
+) {
+  val pillColor = when (sign) {
+    RoadSignType.NO_OVERTAKE,
+    RoadSignType.NO_ENTRY,
+    RoadSignType.NO_LEFT_TURN,
+    RoadSignType.NO_RIGHT_TURN,
+    RoadSignType.NO_UTURN,
+    RoadSignType.NO_PARKING,
+    -> Color(0xFFDC2626)
+    RoadSignType.SHARP_TURN,
+    RoadSignType.SCHOOL_ZONE,
+    -> Color(0xFFF58A07)
+    RoadSignType.END_SPEED_LIMIT,
+    RoadSignType.END_ALL_RESTRICTIONS,
+    RoadSignType.END_NO_OVERTAKE,
+    -> Color(0xFF334155)
+    else -> primary
+  }
+  val showDist = distanceMeters > 0
+  Box(
+    modifier = modifier.width(badgeSize * 1.12f),
+    contentAlignment = Alignment.TopCenter,
+  ) {
+    RoadSignCanvas(
+      sign = sign,
+      primary = primary,
+      secondary = secondary,
+      surfaceAlt = surfaceAlt,
+      size = badgeSize,
+    )
+    if (showDist) {
+      Surface(
+        shape = RoundedCornerShape(50),
+        color = pillColor,
+        modifier = Modifier
+          .align(Alignment.BottomCenter)
+          .padding(top = badgeSize * 0.78f),
+      ) {
+        Text(
+          text = formatAlertDistance(distanceMeters),
+          fontFamily = SpaceGroteskFont,
+          fontSize = (badgeSize.value * 0.20f).coerceIn(8.5f, 14f).sp,
           fontWeight = FontWeight.Bold,
           color = Color.White,
           maxLines = 1,

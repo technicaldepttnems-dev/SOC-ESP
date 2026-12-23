@@ -311,20 +311,39 @@ fun RepinavHudContent(
             .padding(top = if (landscape) 8.dp else 18.dp),
         )
 
-        if (hud.roadSign != RoadSignType.NONE) {
-          val camSize = if (landscape) 38.dp else if (fullScreen) 64.dp else 44.dp
+        // LEFT (under red speed limit): Camera / traffic-light alert (independent!)
+        if (hud.cameraAlert.isCameraAlert()) {
+          val camSize = if (landscape) 48.dp else if (fullScreen) 68.dp else 48.dp
           CameraAlertBadge(
-            sign = hud.roadSign,
-            distanceMeters = hud.signDistanceMeters,
+            sign = hud.cameraAlert,
+            distanceMeters = hud.cameraDistanceMeters,
             badgeSize = camSize,
             primary = RepinavLaneBlue,
             secondary = RepinavGreen,
             surfaceAlt = RepinavBtnGray,
             modifier = Modifier
               .align(Alignment.TopStart)
-              .padding(start = if (fullScreen) 4.dp else 2.dp, top = if (landscape) 0.dp else 2.dp)
+              .padding(start = if (fullScreen) 2.dp else 0.dp, top = if (landscape) 0.dp else 2.dp)
               .semantics {
-                contentDescription = "Cảnh báo ${hud.roadSign.labelVi} ${hud.signDistanceMeters} mét"
+                contentDescription = "Cảnh báo ${hud.cameraAlert.labelVi} ${hud.cameraDistanceMeters} mét"
+              },
+          )
+        }
+        // RIGHT (under speaker icon, enlarged): All other road signs (independent!)
+        if (hud.roadSign != RoadSignType.NONE && !hud.roadSign.isCameraAlert()) {
+          val signSize = if (landscape) 54.dp else if (fullScreen) 82.dp else 56.dp
+          RoadSignAlertBadge(
+            sign = hud.roadSign,
+            distanceMeters = hud.signDistanceMeters,
+            badgeSize = signSize,
+            primary = RepinavLaneBlue,
+            secondary = RepinavGreen,
+            surfaceAlt = RepinavBtnGray,
+            modifier = Modifier
+              .align(Alignment.TopEnd)
+              .padding(end = if (fullScreen) 2.dp else 0.dp, top = if (landscape) 0.dp else 2.dp)
+              .semantics {
+                contentDescription = "Biển báo ${hud.roadSign.labelVi} ${hud.signDistanceMeters} mét"
               },
           )
         }

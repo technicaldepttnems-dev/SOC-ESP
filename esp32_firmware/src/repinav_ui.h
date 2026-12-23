@@ -38,6 +38,8 @@ public:
     bool     lastActiveNav   = false;
     uint8_t  lastRoadSign    = 255;
     int32_t  lastSignDist    = -1;
+    uint8_t  lastCamAlert    = 255;
+    int32_t  lastCamDist     = -1;
     uint8_t  dashPhase       = 0;
     unsigned long lastDashMs = 0;
 
@@ -50,6 +52,8 @@ public:
         lastDist = -1;
         lastRoadSign = 255;
         lastSignDist = -1;
+        lastCamAlert = 255;
+        lastCamDist = -1;
     }
 
     static uint16_t blend565(uint16_t c0, uint16_t c1, uint8_t t) {
@@ -173,22 +177,43 @@ public:
         }
     }
 
-    // Camera AI / Alert badge drawn directly beneath the red speed-limit circle
-    void drawCameraAlertSlot(TFT_eSPI& tft, int cx, int cy, int r, uint8_t sign, int32_t distMeters) {
-        // Erase only the badge bounding box (stays completely clear of the blue lane line!)
-        int bw = (int)roundf(r * 2.5f) + 6;
-        int bh = (int)roundf(r * 2.65f) + 6;
-        tft.fillRect(cx - bw / 2, cy - r - 3, bw, bh, COL_WHITE);
+    // Erase tightly around a circular badge + bottom pill so lane lines are never touched
+    void eraseAlertSlot(TFT_eSPI& tft, int screenW, int cx, int cy, int r) {
+        int pw = max(38, (int)roundf(r * 2.15f));
+        int ex0 = max(0, cx - pw / 2 - 2);
+        int ex1 = min(screenW, cx + pw / 2 + 2);
+        int ey0 = max(0, cy - r - 2);
+        int ey1 = cy + r + max(3, r / 4) + 3;
+        tft.fillRect(ex0, ey0, ex1 - ex0, ey1 - ey0, COL_WHITE);
+    }
 
-        if (sign == SIGN_NONE) return;
+    // Shared compact pill below a REPINAV alert badge
+    void drawAlertPill(TFT_eSPI& tft, int cx, int cy, int r, int32_t distMeters, uint16_t pillBg) {
+        if (distMeters <= 0) return;
+        char distBuf[16];
+        if (distMeters >= 1000) snprintf(distBuf, sizeof(distBuf), "%.1fkm", distMeters / 1000.0f);
+        else snprintf(distBuf, sizeof(distBuf), "%ldm", (long)distMeters);
+        int pw = max(38, (int)roundf(r * 2.15f));
+        int ph = max(14, (int)roundf(r * 0.72f));
+        int px = cx - pw / 2;
+        int py = cy + r - ph + max(3, r / 4);
+        tft.fillRoundRect(px, py, pw, ph, ph / 2, pillBg);
+        tft.setTextDatum(MC_DATUM);
+        tft.setTextColor(COL_WHITE);
+        tft.drawString(distBuf, cx, py + ph / 2 + 1, (r >= 26) ? 2 : 1);
+    }
 
-        const uint16_t RING_ORANGE = 0xEA63; // #EA4E1B
-        const uint16_t PILL_ORANGE = 0xF440; // #F58A07
-        const uint16_t BLACK       = 0x0000;
-        const uint16_t RED         = 0xE084;
-        const uint16_t AMBER       = 0xFFE0;
-
-        if (sign == SIGN_RED_LIGHT_CAM) {
+    // LEFT slot (under red speed limit): ONLY SPEED_CAM and RED_LIGHT_CAM
+    void drawLeftCameraSlot(TFT_eSPI& tft, int screenW, int cx, int cy, int r, uint8_t sign, int32_t distMeters) {
+        eraseAlertSlot(tft, screenW, cx, cy, r);
+        if (sign == SIGN_SPEED_CAM) {
+            HudUiRenderer::drawCameraAlertBadge(tft, cx, cy, r, distMeters);
+        } else if (sign == SIGN_RED_LIGHT_CAM) {
+            const uint16_t RING_ORANGE = 0xEA63; // #EA4E1B
+            const uint16_t PILL_ORANGE = 0xF440; // #F58A07
+            const uint16_t BLACK       = 0x0000;
+            const uint16_t RED         = 0xE084;
+            const uint16_t AMBER       = 0xFFE0;
             int ringW = max(3, r / 5);
             tft.fillCircle(cx, cy, r, RING_ORANGE);
             tft.fillCircle(cx, cy, r - ringW, COL_WHITE);
@@ -199,23 +224,30 @@ public:
             tft.fillCircle(cx, cy - th / 3, lr, RED);
             tft.fillCircle(cx, cy, lr, AMBER);
             tft.fillCircle(cx, cy + th / 3, lr, 0x07E0);
-            if (distMeters > 0) {
-                char distBuf[16];
-                if (distMeters >= 1000) snprintf(distBuf, sizeof(distBuf), "%.1fkm", distMeters / 1000.0f);
-                else snprintf(distBuf, sizeof(distBuf), "%ldm", (long)distMeters);
-                int pw = max(38, (int)roundf(r * 2.15f));
-                int ph = max(14, (int)roundf(r * 0.72f));
-                int px = cx - pw / 2;
-                int py = cy + r - ph + max(3, r / 4);
-                tft.fillRoundRect(px, py, pw, ph, ph / 2, PILL_ORANGE);
-                tft.setTextDatum(MC_DATUM);
-                tft.setTextColor(COL_WHITE);
-                tft.drawString(distBuf, cx, py + ph / 2 + 1, 1);
-            }
-        } else {
-            // Exact CCTV Speed / AI Camera badge (default for SIGN_SPEED_CAM and camera-style alerts)
-            HudUiRenderer::drawCameraAlertBadge(tft, cx, cy, r, distMeters);
+            drawAlertPill(tft, cx, cy, r, distMeters, PILL_ORANGE);
         }
+    }
+
+    // RIGHT slot (under speaker button, enlarged): ALL non-camera traffic signs
+    void drawRightSignSlot(TFT_eSPI& tft, int screenW, int cx, int cy, int r,
+                           uint8_t sign, uint16_t speedLimit, int32_t distMeters) {
+        eraseAlertSlot(tft, screenW, cx, cy, r);
+        if (sign == SIGN_NONE || sign == SIGN_SPEED_CAM || sign == SIGN_RED_LIGHT_CAM) return;
+
+        HudUiRenderer::drawScaledNonCamSign(tft, cx, cy, r, sign, speedLimit);
+
+        uint16_t pillBg = 0x2CDD; // Blue default
+        if (sign == SIGN_NO_OVERTAKE || sign == SIGN_NO_ENTRY ||
+            sign == SIGN_NO_LEFT_TURN || sign == SIGN_NO_RIGHT_TURN ||
+            sign == SIGN_NO_UTURN || sign == SIGN_NO_PARKING) {
+            pillBg = 0xD145; // Red ban pill
+        } else if (sign == SIGN_SHARP_TURN || sign == SIGN_SCHOOL_ZONE) {
+            pillBg = 0xF440; // Amber warning pill
+        } else if (sign == SIGN_END_SPEED_LIMIT || sign == SIGN_END_ALL_RESTRICTIONS ||
+                   sign == SIGN_END_NO_OVERTAKE) {
+            pillBg = 0x320A; // Slate end-of-restriction pill
+        }
+        drawAlertPill(tft, cx, cy, r, distMeters, pillBg);
     }
 
     void drawRightButtons(TFT_eSPI& tft, int bx, int topY, int botY, int size, bool muted) {
@@ -321,6 +353,8 @@ public:
             lastDist = -1;
             lastRoadSign = 255;
             lastSignDist = -1;
+            lastCamAlert = 255;
+            lastCamDist = -1;
             lastMuted = voiceMuted;
             lastActiveNav = !activeNav;
             needsFullRedraw = false;
@@ -336,18 +370,38 @@ public:
             lastClock = data.clockText;
         }
 
-        if (data.speedLimit != lastLimit) {
+        bool limitChanged = (data.speedLimit != lastLimit);
+        if (limitChanged) {
             if (!landscape) drawSpeedLimitBadge(tft, 45, 75, 39, data.speedLimit);
             else            drawSpeedLimitBadge(tft, 48, 69, 35, data.speedLimit);
             lastLimit = data.speedLimit;
         }
 
-        // Camera AI / Speed Cam badge directly below the red speed-limit circle
-        if (data.roadSign != lastRoadSign || data.signDist != lastSignDist) {
-            if (!landscape) drawCameraAlertSlot(tft, 36, 146, 19, data.roadSign, data.signDist);
-            else            drawCameraAlertSlot(tft, 44, 136, 21, data.roadSign, data.signDist);
-            lastRoadSign = data.roadSign;
-            lastSignDist = data.signDist;
+        // Independent simultaneous alert slots:
+        // - LEFT (under red speed limit): ONLY SPEED_CAM & RED_LIGHT_CAM (hidden when inactive)
+        // - RIGHT (under speaker icon, enlarged): ALL other road signs (hidden when inactive)
+        uint8_t curCam = (data.cameraAlert == SIGN_SPEED_CAM || data.cameraAlert == SIGN_RED_LIGHT_CAM)
+                             ? data.cameraAlert : SIGN_NONE;
+        int32_t curCamDist = (curCam != SIGN_NONE) ? data.cameraDist : 0;
+        uint8_t curSign = (data.roadSign != SIGN_NONE &&
+                           data.roadSign != SIGN_SPEED_CAM &&
+                           data.roadSign != SIGN_RED_LIGHT_CAM)
+                              ? data.roadSign : SIGN_NONE;
+        int32_t curSignDist = (curSign != SIGN_NONE) ? data.signDist : 0;
+
+        if (curCam != lastCamAlert || curCamDist != lastCamDist) {
+            if (!landscape) drawLeftCameraSlot(tft, w, 36, 144, 21, curCam, curCamDist);
+            else            drawLeftCameraSlot(tft, w, 44, 142, 27, curCam, curCamDist);
+            lastCamAlert = curCam;
+            lastCamDist = curCamDist;
+        }
+
+        if (curSign != lastRoadSign || curSignDist != lastSignDist ||
+            (curSign == SIGN_END_SPEED_LIMIT && limitChanged)) {
+            if (!landscape) drawRightSignSlot(tft, w, 210, 140, 24, curSign, data.speedLimit, curSignDist);
+            else            drawRightSignSlot(tft, w, 282, 142, 29, curSign, data.speedLimit, curSignDist);
+            lastRoadSign = curSign;
+            lastSignDist = curSignDist;
         }
 
         if (spd != lastSpeed || data.speedUnit != lastUnit) {

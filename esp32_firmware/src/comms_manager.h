@@ -384,8 +384,30 @@ public:
             if (doc["s"].is<float>() || doc["s"].is<int>())   hud->speed = doc["s"];
             if (doc["u"].is<const char*>())  hud->speedUnit = doc["u"].as<String>();
             if (doc["sl"].is<int>()) hud->speedLimit = constrain((int)doc["sl"], 0, 200);
-            if (doc["sg"].is<int>()) hud->roadSign = constrain((int)doc["sg"], 0, 15);
-            if (doc["sd"].is<int>()) hud->signDist = max(0, (int)doc["sd"]);
+            bool hasCmKey = doc["cm"].is<int>();
+            if (hasCmKey) {
+                hud->cameraAlert = constrain((int)doc["cm"], 0, 2);
+            }
+            if (doc["cd"].is<int>()) {
+                hud->cameraDist = max(0, (int)doc["cd"]);
+            }
+            if (doc["sg"].is<int>()) {
+                uint8_t sgVal = constrain((int)doc["sg"], 0, 15);
+                if (!hasCmKey && (sgVal == 1 || sgVal == 2)) {
+                    hud->cameraAlert = sgVal;
+                    hud->roadSign = 0;
+                    if (doc["sd"].is<int>() && !doc["cd"].is<int>()) {
+                        hud->cameraDist = max(0, (int)doc["sd"]);
+                    }
+                } else {
+                    hud->roadSign = (sgVal == 1 || sgVal == 2) ? 0 : sgVal;
+                }
+            }
+            if (doc["sd"].is<int>() && (hasCmKey || hud->roadSign != 0)) {
+                hud->signDist = max(0, (int)doc["sd"]);
+            } else if (doc["sd"].is<int>() && !doc["cd"].is<int>() && hud->roadSign == 0) {
+                hud->signDist = max(0, (int)doc["sd"]);
+            }
             if (doc["h"].is<float>() || doc["h"].is<int>())   hud->headingDeg = doc["h"];
             if (doc["b"].is<float>() || doc["b"].is<int>())   hud->bearingDeg = doc["b"];
             if (doc["st"].is<const char*>()) hud->street = doc["st"].as<String>();

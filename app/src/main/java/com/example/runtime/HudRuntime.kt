@@ -285,6 +285,8 @@ object HudRuntime {
             speedLimit = update.speedLimit ?: current.speedLimit,
             roadSign = update.roadSign ?: current.roadSign,
             signDistanceMeters = update.signDistMeters ?: current.signDistanceMeters,
+            cameraAlert = update.cameraAlert ?: current.cameraAlert,
+            cameraDistanceMeters = update.cameraDistMeters ?: current.cameraDistanceMeters,
           )
         }
         pushHudNow(silent = true)
@@ -383,9 +385,48 @@ object HudRuntime {
 
   fun setRoadSign(sign: RoadSignType, distanceMeters: Int = _hudState.value.signDistanceMeters) {
     _hudState.update {
+      when {
+        sign == RoadSignType.NONE -> it.copy(
+          roadSign = RoadSignType.NONE,
+          signDistanceMeters = 0,
+        )
+        sign.isCameraAlert() -> it.copy(
+          cameraAlert = sign,
+          cameraDistanceMeters = distanceMeters.coerceAtLeast(0),
+        )
+        else -> it.copy(
+          roadSign = sign,
+          signDistanceMeters = distanceMeters.coerceAtLeast(0),
+        )
+      }
+    }
+    pushHudNow(silent = true)
+  }
+
+  fun setCameraAlert(alert: RoadSignType, distanceMeters: Int = _hudState.value.cameraDistanceMeters) {
+    _hudState.update {
+      if (alert.isCameraAlert()) {
+        it.copy(
+          cameraAlert = alert,
+          cameraDistanceMeters = distanceMeters.coerceAtLeast(0),
+        )
+      } else {
+        it.copy(
+          cameraAlert = RoadSignType.NONE,
+          cameraDistanceMeters = 0,
+        )
+      }
+    }
+    pushHudNow(silent = true)
+  }
+
+  fun clearAlerts() {
+    _hudState.update {
       it.copy(
-        roadSign = sign,
-        signDistanceMeters = if (sign == RoadSignType.NONE) 0 else distanceMeters.coerceAtLeast(0),
+        roadSign = RoadSignType.NONE,
+        signDistanceMeters = 0,
+        cameraAlert = RoadSignType.NONE,
+        cameraDistanceMeters = 0,
       )
     }
     pushHudNow(silent = true)

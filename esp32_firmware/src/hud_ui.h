@@ -65,8 +65,10 @@ struct HudData {
     float    speed = 0.0f;
     String   speedUnit = "km/h";
     uint16_t speedLimit = 60;     // Max allowed speed (0 = unknown)
-    uint8_t  roadSign = 0;        // RoadSignCode 0..15
-    int32_t  signDist = 0;        // Distance to sign/camera in meters (0 = hidden)
+    uint8_t  roadSign = 0;        // Non-camera RoadSignCode (0, 3..15)
+    int32_t  signDist = 0;        // Distance to road sign in meters (0 = hidden)
+    uint8_t  cameraAlert = 0;     // 0=NONE, 1=SPEED_CAM, 2=RED_LIGHT_CAM
+    int32_t  cameraDist = 0;      // Distance to camera/light in meters (0 = hidden)
     float    headingDeg = 0.0f;
     float    bearingDeg = -1.0f;
     String   street = "";
@@ -193,16 +195,157 @@ public:
     }
 
     // Helper for crisp diagonal black stripes inside white circular "END" signs
-    void drawEndStripes(TFT_eSprite& spr, int cx, int cy, int r, int count) {
+    template <typename Gfx>
+    static void drawEndStripes(Gfx& spr, int cx, int cy, int r, int count) {
         const uint16_t BLACK = 0x0000;
         int span = (int)(r * 0.65f);
-        int startOff = -(count - 1) * 3;
+        int gap = max(3, (int)roundf(r * 0.16f));
+        int startOff = -(count - 1) * gap / 2;
         for (int i = 0; i < count; i++) {
-            int off = startOff + i * 6;
+            int off = startOff + i * gap;
             spr.drawLine(cx - span + off / 2, cy + span + off / 2,
                          cx + span + off / 2, cy - span + off / 2, BLACK);
             spr.drawLine(cx - span + off / 2 + 1, cy + span + off / 2,
                          cx + span + off / 2 + 1, cy - span + off / 2, BLACK);
+        }
+    }
+
+    // Scaled non-camera traffic sign icon usable on BOTH TFT_eSprite and TFT_eSPI
+    template <typename Gfx>
+    static void drawScaledNonCamSign(Gfx& g, int cx, int cy, int r, uint8_t sign, uint16_t speedLimit) {
+        const uint16_t WHITE = 0xFFFF;
+        const uint16_t BLACK = 0x0000;
+        const uint16_t GRAY  = 0x7BEF;
+        const uint16_t RED   = 0xE084;
+        const uint16_t BLUE  = 0x039F;
+        const uint16_t AMBER = 0xFFE0;
+        float s = (float)r / 32.0f;
+        int ringW = max(3, r / 5);
+
+        switch (sign) {
+            case SIGN_RESIDENTIAL_IN:
+            case SIGN_RESIDENTIAL_OUT: {
+                int bw = r * 2;
+                int bh = (int)roundf(r * 1.52f);
+                g.fillRoundRect(cx - bw / 2, cy - bh / 2, bw, bh, max(3, (int)roundf(5 * s)), BLUE);
+                g.drawRoundRect(cx - bw / 2, cy - bh / 2, bw, bh, max(3, (int)roundf(5 * s)), WHITE);
+                g.fillRect(cx - (int)roundf(20 * s), cy + (int)roundf(2 * s), max(3, (int)roundf(11 * s)), max(4, (int)roundf(14 * s)), WHITE);
+                g.fillTriangle(cx - (int)roundf(22 * s), cy + (int)roundf(2 * s),
+                               cx - (int)roundf(14 * s), cy - (int)roundf(8 * s),
+                               cx - (int)roundf(6 * s),  cy + (int)roundf(2 * s), WHITE);
+                g.fillRect(cx - (int)roundf(4 * s), cy - (int)roundf(6 * s), max(3, (int)roundf(12 * s)), max(6, (int)roundf(22 * s)), WHITE);
+                g.fillRect(cx + (int)roundf(10 * s), cy - (int)roundf(13 * s), max(3, (int)roundf(11 * s)), max(8, (int)roundf(29 * s)), WHITE);
+                if (sign == SIGN_RESIDENTIAL_OUT) {
+                    g.drawWideLine(cx - bw / 2 + 4, cy + bh / 2 - 4,
+                                   cx + bw / 2 - 4, cy - bh / 2 + 4, max(3, (int)roundf(5 * s)), RED, BLUE);
+                }
+                break;
+            }
+            case SIGN_NO_OVERTAKE: {
+                g.fillCircle(cx, cy, r, RED);
+                g.fillCircle(cx, cy, r - ringW, WHITE);
+                g.fillRoundRect(cx - (int)roundf(15 * s), cy - (int)roundf(4 * s), max(4, (int)roundf(12 * s)), max(4, (int)roundf(12 * s)), 2, RED);
+                g.fillRoundRect(cx + (int)roundf(3 * s),  cy - (int)roundf(4 * s), max(4, (int)roundf(12 * s)), max(4, (int)roundf(12 * s)), 2, BLACK);
+                g.fillRect(cx - (int)roundf(13 * s), cy - (int)roundf(10 * s), max(3, (int)roundf(8 * s)), max(2, (int)roundf(6 * s)), RED);
+                g.fillRect(cx + (int)roundf(5 * s),  cy - (int)roundf(10 * s), max(3, (int)roundf(8 * s)), max(2, (int)roundf(6 * s)), BLACK);
+                break;
+            }
+            case SIGN_END_NO_OVERTAKE: {
+                g.fillCircle(cx, cy, r, WHITE);
+                g.drawCircle(cx, cy, r, BLACK);
+                g.drawCircle(cx, cy, r - 1, BLACK);
+                g.fillRoundRect(cx - (int)roundf(15 * s), cy - (int)roundf(4 * s), max(4, (int)roundf(12 * s)), max(4, (int)roundf(11 * s)), 2, GRAY);
+                g.fillRoundRect(cx + (int)roundf(3 * s),  cy - (int)roundf(4 * s), max(4, (int)roundf(12 * s)), max(4, (int)roundf(11 * s)), 2, GRAY);
+                drawEndStripes(g, cx, cy, r, 4);
+                break;
+            }
+            case SIGN_SHARP_TURN: {
+                int inPad = max(5, (int)roundf(8 * s));
+                g.fillTriangle(cx, cy - r, cx - r, cy + (int)roundf(r * 0.82f), cx + r, cy + (int)roundf(r * 0.82f), RED);
+                g.fillTriangle(cx, cy - r + inPad, cx - r + inPad, cy + (int)roundf(r * 0.65f), cx + r - inPad, cy + (int)roundf(r * 0.65f), AMBER);
+                g.drawWideLine(cx - (int)roundf(4 * s), cy + (int)roundf(13 * s), cx - (int)roundf(4 * s), cy - (int)roundf(1 * s), max(2, (int)roundf(4.5f * s)), BLACK, AMBER);
+                g.drawWideLine(cx - (int)roundf(4 * s), cy - (int)roundf(1 * s), cx + (int)roundf(9 * s),  cy - (int)roundf(1 * s), max(2, (int)roundf(4.5f * s)), BLACK, AMBER);
+                break;
+            }
+            case SIGN_SCHOOL_ZONE: {
+                int inPad = max(5, (int)roundf(8 * s));
+                g.fillTriangle(cx, cy - r, cx - r, cy + (int)roundf(r * 0.82f), cx + r, cy + (int)roundf(r * 0.82f), RED);
+                g.fillTriangle(cx, cy - r + inPad, cx - r + inPad, cy + (int)roundf(r * 0.65f), cx + r - inPad, cy + (int)roundf(r * 0.65f), AMBER);
+                g.fillCircle(cx - (int)roundf(5 * s), cy - (int)roundf(2 * s), max(2, (int)roundf(3.5f * s)), BLACK);
+                g.fillRect(cx - (int)roundf(8 * s), cy + (int)roundf(3 * s), max(3, (int)roundf(6 * s)), max(4, (int)roundf(10 * s)), BLACK);
+                g.fillCircle(cx + (int)roundf(6 * s), cy + (int)roundf(3 * s), max(1, (int)roundf(2.6f * s)), BLACK);
+                g.fillRect(cx + (int)roundf(3 * s), cy + (int)roundf(7 * s), max(2, (int)roundf(5 * s)), max(3, (int)roundf(6 * s)), BLACK);
+                break;
+            }
+            case SIGN_END_SPEED_LIMIT: {
+                g.fillCircle(cx, cy, r, WHITE);
+                g.drawCircle(cx, cy, r, BLACK);
+                g.drawCircle(cx, cy, r - 1, BLACK);
+                g.drawCircle(cx, cy, r - 2, GRAY);
+                char numBuf[8];
+                if (speedLimit > 0) snprintf(numBuf, sizeof(numBuf), "%u", speedLimit);
+                else snprintf(numBuf, sizeof(numBuf), "60");
+                g.setTextDatum(MC_DATUM);
+                g.setTextColor(GRAY);
+                g.drawString(numBuf, cx, cy + 1, (r >= 26) ? 4 : 2);
+                drawEndStripes(g, cx, cy, r, 4);
+                break;
+            }
+            case SIGN_END_ALL_RESTRICTIONS: {
+                g.fillCircle(cx, cy, r, WHITE);
+                g.drawCircle(cx, cy, r, BLACK);
+                g.drawCircle(cx, cy, r - 1, BLACK);
+                g.drawCircle(cx, cy, r - 2, GRAY);
+                drawEndStripes(g, cx, cy, r, 5);
+                break;
+            }
+            case SIGN_NO_ENTRY: {
+                g.fillCircle(cx, cy, r, RED);
+                g.drawCircle(cx, cy, r, WHITE);
+                int bh = max(5, (int)roundf(r * 0.36f));
+                g.fillRoundRect(cx - (int)(r * 0.65f), cy - bh / 2, (int)(r * 1.3f), bh, 3, WHITE);
+                break;
+            }
+            case SIGN_NO_LEFT_TURN: {
+                g.fillCircle(cx, cy, r, RED);
+                g.fillCircle(cx, cy, r - ringW, WHITE);
+                int lw = max(2, (int)roundf(4.5f * s));
+                g.drawWideLine(cx + (int)roundf(7 * s), cy + (int)roundf(13 * s), cx + (int)roundf(7 * s), cy - (int)roundf(4 * s), lw, BLACK, WHITE);
+                g.drawWideLine(cx + (int)roundf(7 * s), cy - (int)roundf(4 * s), cx - (int)roundf(9 * s), cy - (int)roundf(4 * s), lw, BLACK, WHITE);
+                g.fillTriangle(cx - (int)roundf(15 * s), cy - (int)roundf(4 * s), cx - (int)roundf(6 * s), cy - (int)roundf(10 * s), cx - (int)roundf(6 * s), cy + (int)roundf(2 * s), BLACK);
+                g.drawWideLine(cx - r + (int)roundf(9 * s), cy - r + (int)roundf(9 * s), cx + r - (int)roundf(9 * s), cy + r - (int)roundf(9 * s), lw, RED, WHITE);
+                break;
+            }
+            case SIGN_NO_RIGHT_TURN: {
+                g.fillCircle(cx, cy, r, RED);
+                g.fillCircle(cx, cy, r - ringW, WHITE);
+                int lw = max(2, (int)roundf(4.5f * s));
+                g.drawWideLine(cx - (int)roundf(7 * s), cy + (int)roundf(13 * s), cx - (int)roundf(7 * s), cy - (int)roundf(4 * s), lw, BLACK, WHITE);
+                g.drawWideLine(cx - (int)roundf(7 * s), cy - (int)roundf(4 * s), cx + (int)roundf(9 * s), cy - (int)roundf(4 * s), lw, BLACK, WHITE);
+                g.fillTriangle(cx + (int)roundf(15 * s), cy - (int)roundf(4 * s), cx + (int)roundf(6 * s), cy - (int)roundf(10 * s), cx + (int)roundf(6 * s), cy + (int)roundf(2 * s), BLACK);
+                g.drawWideLine(cx - r + (int)roundf(9 * s), cy - r + (int)roundf(9 * s), cx + r - (int)roundf(9 * s), cy + r - (int)roundf(9 * s), lw, RED, WHITE);
+                break;
+            }
+            case SIGN_NO_UTURN: {
+                g.fillCircle(cx, cy, r, RED);
+                g.fillCircle(cx, cy, r - ringW, WHITE);
+                int lw = max(2, (int)roundf(3.8f * s));
+                int ur = max(5, (int)roundf(8.5f * s));
+                g.drawWideLine(cx + ur, cy + (int)roundf(12 * s), cx + ur, cy - (int)roundf(3 * s), lw, BLACK, WHITE);
+                g.drawArc(cx, cy - (int)roundf(3 * s), ur, max(2, ur - lw), 90, 270, BLACK, WHITE, true);
+                g.drawWideLine(cx - ur, cy - (int)roundf(3 * s), cx - ur, cy + (int)roundf(8 * s), lw, BLACK, WHITE);
+                g.fillTriangle(cx - ur, cy + (int)roundf(14 * s), cx - ur - (int)roundf(5 * s), cy + (int)roundf(5 * s), cx - ur + (int)roundf(5 * s), cy + (int)roundf(5 * s), BLACK);
+                g.drawWideLine(cx - r + (int)roundf(9 * s), cy - r + (int)roundf(9 * s), cx + r - (int)roundf(9 * s), cy + r - (int)roundf(9 * s), max(2, (int)roundf(4.5f * s)), RED, WHITE);
+                break;
+            }
+            case SIGN_NO_PARKING: {
+                g.fillCircle(cx, cy, r, RED);
+                g.fillCircle(cx, cy, max(4, r - ringW - 1), BLUE);
+                g.drawWideLine(cx - r + (int)roundf(9 * s), cy - r + (int)roundf(9 * s), cx + r - (int)roundf(9 * s), cy + r - (int)roundf(9 * s), max(3, (int)roundf(5 * s)), RED, BLUE);
+                break;
+            }
+            default:
+                break;
         }
     }
 
@@ -296,31 +439,68 @@ public:
         }
     }
 
-    // Icon-only Road / Traffic Sign Card (NO text label clutter!)
+    // Compact mini traffic-light icon for simultaneous corner badge
+    template <typename Gfx>
+    static void drawMiniTrafficLightIcon(Gfx& g, int cx, int cy, int r) {
+        const uint16_t RING_ORANGE = 0xEA63;
+        const uint16_t WHITE       = 0xFFFF;
+        const uint16_t BLACK       = 0x0000;
+        const uint16_t RED         = 0xE084;
+        const uint16_t AMBER       = 0xFFE0;
+        int ringW = max(3, r / 5);
+        g.fillCircle(cx, cy, r, RING_ORANGE);
+        g.fillCircle(cx, cy, r - ringW, WHITE);
+        int th = (int)roundf(r * 1.15f);
+        int tw = max(8, (int)roundf(r * 0.56f));
+        g.fillRoundRect(cx - tw / 2, cy - th / 2, tw, th, 3, BLACK);
+        int lr = max(2, r / 7);
+        g.fillCircle(cx, cy - th / 3, lr, RED);
+        g.fillCircle(cx, cy, lr, AMBER);
+        g.fillCircle(cx, cy + th / 3, lr, 0x07E0);
+    }
+
+    // Icon-only Road / Traffic Sign Card (supports simultaneous sign + camera badge!)
     void drawRoadSignCard(TFT_eSprite& spr, int x, int y, int cw, int ch,
                           const HudData& data, const HudTheme& th) {
-        bool hasAlert = (data.roadSign != SIGN_NONE);
-        bool isCamSign = (data.roadSign == SIGN_SPEED_CAM || data.roadSign == SIGN_RED_LIGHT_CAM);
+        uint8_t activeCam = (data.cameraAlert == SIGN_SPEED_CAM || data.cameraAlert == SIGN_RED_LIGHT_CAM)
+                                ? data.cameraAlert : SIGN_NONE;
+        int32_t activeCamDist = (activeCam != SIGN_NONE) ? data.cameraDist : 0;
+        uint8_t activeSign = data.roadSign;
+        int32_t activeSignDist = data.signDist;
+        // Backward compatibility if a legacy packet sent camera inside roadSign
+        if (activeSign == SIGN_SPEED_CAM || activeSign == SIGN_RED_LIGHT_CAM) {
+            if (activeCam == SIGN_NONE) {
+                activeCam = activeSign;
+                activeCamDist = activeSignDist;
+            }
+            activeSign = SIGN_NONE;
+            activeSignDist = 0;
+        }
+        bool hasCam = (activeCam != SIGN_NONE);
+        bool hasSign = (activeSign != SIGN_NONE);
+        bool camOnly = (hasCam && !hasSign);
         const uint16_t RING_ORANGE = 0xEA63;
         const uint16_t PILL_ORANGE = 0xF440;
+
         uint16_t borderCol = th.border;
-        if (data.roadSign == SIGN_SPEED_CAM) {
-            borderCol = RING_ORANGE;
-        } else if (data.roadSign == SIGN_RED_LIGHT_CAM ||
-            data.roadSign == SIGN_NO_OVERTAKE || data.roadSign == SIGN_NO_ENTRY ||
-            data.roadSign == SIGN_NO_LEFT_TURN || data.roadSign == SIGN_NO_RIGHT_TURN ||
-            data.roadSign == SIGN_NO_UTURN || data.roadSign == SIGN_NO_PARKING) {
-            borderCol = th.danger;
-        } else if (data.roadSign == SIGN_SHARP_TURN || data.roadSign == SIGN_SCHOOL_ZONE) {
-            borderCol = th.warning;
-        } else if (hasAlert) {
-            borderCol = th.primary;
+        if (camOnly) {
+            borderCol = (activeCam == SIGN_SPEED_CAM) ? RING_ORANGE : th.danger;
+        } else if (hasSign) {
+            if (activeSign == SIGN_NO_OVERTAKE || activeSign == SIGN_NO_ENTRY ||
+                activeSign == SIGN_NO_LEFT_TURN || activeSign == SIGN_NO_RIGHT_TURN ||
+                activeSign == SIGN_NO_UTURN || activeSign == SIGN_NO_PARKING) {
+                borderCol = th.danger;
+            } else if (activeSign == SIGN_SHARP_TURN || activeSign == SIGN_SCHOOL_ZONE) {
+                borderCol = th.warning;
+            } else {
+                borderCol = th.primary;
+            }
         }
 
         spr.fillRoundRect(x, y, cw, ch, 12, th.surface);
         spr.drawRoundRect(x, y, cw, ch, 12, borderCol);
 
-        bool showDist = hasAlert && (data.signDist > 0);
+        bool showDist = camOnly ? (activeCamDist > 0) : (hasSign && activeSignDist > 0);
         int cx = x + cw / 2;
         int cy = showDist ? (y + ch / 2 - 7) : (y + ch / 2);
         int r = min(cw / 2 - 12, showDist ? (ch / 2 - 16) : (ch / 2 - 12));
@@ -333,20 +513,35 @@ public:
         const uint16_t BLUE  = 0x039F;
         const uint16_t AMBER = 0xFFE0;
 
-        switch (data.roadSign) {
-            case SIGN_SPEED_CAM: {
-                drawCameraAlertBadge(spr, cx, cy, r, showDist ? data.signDist : 0);
+        if (camOnly) {
+            if (activeCam == SIGN_SPEED_CAM) {
+                drawCameraAlertBadge(spr, cx, cy, r, showDist ? activeCamDist : 0);
                 return; // Badge already draws the overlapping orange distance pill!
             }
-            case SIGN_RED_LIGHT_CAM: {
-                spr.fillCircle(cx, cy, r, RING_ORANGE);
-                spr.fillCircle(cx, cy, r - 6, WHITE);
-                spr.fillRoundRect(cx - 10, cy - 20, 20, 40, 5, BLACK);
-                spr.fillCircle(cx, cy - 11, 5, RED);
-                spr.fillCircle(cx, cy, 5, AMBER);
-                spr.fillCircle(cx, cy + 11, 5, 0x07E0);
-                break;
+            // Full-size orange-ring red-light camera badge
+            spr.fillCircle(cx, cy, r, RING_ORANGE);
+            spr.fillCircle(cx, cy, r - 6, WHITE);
+            spr.fillRoundRect(cx - 10, cy - 20, 20, 40, 5, BLACK);
+            spr.fillCircle(cx, cy - 11, 5, RED);
+            spr.fillCircle(cx, cy, 5, AMBER);
+            spr.fillCircle(cx, cy + 11, 5, 0x07E0);
+            if (showDist) {
+                char distBuf[16];
+                if (activeCamDist >= 1000) snprintf(distBuf, sizeof(distBuf), "%.1fkm", activeCamDist / 1000.0f);
+                else snprintf(distBuf, sizeof(distBuf), "%ldm", (long)activeCamDist);
+                int pw = max(52, (int)roundf(r * 1.9f));
+                int ph = 18;
+                int px = cx - pw / 2;
+                int py = cy + r - ph + 6;
+                spr.fillRoundRect(px, py, pw, ph, ph / 2, PILL_ORANGE);
+                spr.setTextDatum(MC_DATUM);
+                spr.setTextColor(WHITE);
+                spr.drawString(distBuf, cx, py + ph / 2 + 1, 2);
             }
+            return;
+        }
+
+        switch (activeSign) {
             case SIGN_RESIDENTIAL_IN:
             case SIGN_RESIDENTIAL_OUT: {
                 int bw = r * 2;
@@ -473,25 +668,35 @@ public:
             }
         }
 
-        // Only show distance pill if alert has a real distance
+        // Only show distance pill if sign has a real distance
         if (showDist) {
             char distBuf[16];
-            if (data.signDist >= 1000) {
-                snprintf(distBuf, sizeof(distBuf), "%.1fkm", data.signDist / 1000.0f);
+            if (activeSignDist >= 1000) {
+                snprintf(distBuf, sizeof(distBuf), "%.1fkm", activeSignDist / 1000.0f);
             } else {
-                snprintf(distBuf, sizeof(distBuf), "%ldm", (long)data.signDist);
+                snprintf(distBuf, sizeof(distBuf), "%ldm", (long)activeSignDist);
             }
             int pw = max(52, (int)roundf(r * 1.9f));
             int ph = 18;
             int px = cx - pw / 2;
-            int py = isCamSign ? (cy + r - ph + 6) : (y + ch - 23);
-            uint16_t pillBg = isCamSign ? PILL_ORANGE : th.surfaceAlt;
-            uint16_t pillFg = isCamSign ? WHITE : th.textMain;
-            spr.fillRoundRect(px, py, pw, ph, ph / 2, pillBg);
-            if (!isCamSign) spr.drawRoundRect(px, py, pw, ph, ph / 2, borderCol);
+            int py = y + ch - 23;
+            spr.fillRoundRect(px, py, pw, ph, ph / 2, th.surfaceAlt);
+            spr.drawRoundRect(px, py, pw, ph, ph / 2, borderCol);
             spr.setTextDatum(MC_DATUM);
-            spr.setTextColor(pillFg); // transparent bg
-            spr.drawString(distBuf, cx, py + ph / 2 + 1, isCamSign ? 2 : 1);
+            spr.setTextColor(th.textMain); // transparent bg
+            spr.drawString(distBuf, cx, py + ph / 2 + 1, 1);
+        }
+
+        // Simultaneous camera/traffic-light mini badge in top-left corner when BOTH are active
+        if (hasCam && hasSign) {
+            int mr = 14;
+            int mcx = x + 20;
+            int mcy = y + 20;
+            if (activeCam == SIGN_SPEED_CAM) {
+                drawCctvCameraIcon(spr, mcx, mcy, mr);
+            } else {
+                drawMiniTrafficLightIcon(spr, mcx, mcy, mr);
+            }
         }
     }
 
