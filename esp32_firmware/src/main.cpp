@@ -9,6 +9,7 @@
 #include <Arduino.h>
 #include <SPI.h>
 #include <TFT_eSPI.h>
+#include "vn_font_13.h"
 #include <XPT2046_Touchscreen.h>
 #include <Preferences.h>
 #include "hud_ui.h"
@@ -70,10 +71,10 @@ void drawOtaProgressScreen(uint8_t pct, size_t rxBytes, size_t totalBytes, const
         tft.fillScreen(BG);
         tft.setTextDatum(MC_DATUM);
         tft.setTextColor(ACCENT);
-        tft.drawString("FIRMWARE UPDATE", screenW / 2, screenH / 2 - 64, 4);
+        vnDrawString(tft, "FIRMWARE UPDATE", screenW / 2, screenH / 2 - 64, 4, ACCENT, BG);
         tft.fillRoundRect(20, screenH / 2 - 14, screenW - 40, 22, 11, TRACK);
         tft.setTextColor(MUTED);
-        tft.drawString("Do not power off ESP32", screenW / 2, screenH / 2 + 58, 2);
+        vnDrawString(tft, "Do not power off ESP32", screenW / 2, screenH / 2 + 58, 2, MUTED, BG);
         otaScreenShown = true;
         lastOtaPct = -1;
         lastOtaText = "";
@@ -91,13 +92,13 @@ void drawOtaProgressScreen(uint8_t pct, size_t rxBytes, size_t totalBytes, const
         tft.fillRect(screenW / 2 - 50, screenH / 2 - 44, 100, 24, BG);
         tft.setTextDatum(MC_DATUM);
         tft.setTextColor(WHITE);
-        tft.drawString(pBuf, screenW / 2, screenH / 2 - 32, 4);
+        vnDrawString(tft, pBuf, screenW / 2, screenH / 2 - 32, 4, WHITE, BG);
 
         char kbBuf[32];
         snprintf(kbBuf, sizeof(kbBuf), "%u / %u KB", (unsigned)(rxBytes / 1024), (unsigned)(totalBytes / 1024));
         tft.fillRect(16, screenH / 2 + 16, screenW - 32, 18, BG);
         tft.setTextColor(MUTED);
-        tft.drawString(kbBuf, screenW / 2, screenH / 2 + 25, 2);
+        vnDrawString(tft, kbBuf, screenW / 2, screenH / 2 + 25, 2, MUTED, BG);
         lastOtaPct = (int)pct;
     }
 
@@ -105,7 +106,7 @@ void drawOtaProgressScreen(uint8_t pct, size_t rxBytes, size_t totalBytes, const
         tft.fillRect(10, screenH / 2 + 34, screenW - 20, 16, BG);
         tft.setTextDatum(MC_DATUM);
         tft.setTextColor(doneOk ? 0x0DE0 : WHITE);
-        tft.drawString(statusText, screenW / 2, screenH / 2 + 42, 1);
+        vnDrawString(tft, statusText, screenW / 2, screenH / 2 + 42, 1, doneOk ? 0x0DE0 : WHITE, BG);
         lastOtaText = statusText;
     }
 }

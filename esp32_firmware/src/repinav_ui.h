@@ -301,7 +301,7 @@ public:
             snprintf(buf, sizeof(buf), "%u", limit);
             tft.setTextDatum(MC_DATUM);
             tft.setTextColor(COL_WHITE); // transparent bg — never draws square!
-            tft.drawString(buf, cx, cy + 2, (limit >= 100) ? 4 : 6);
+            vnDrawString(tft, buf, cx, cy + 2, (limit >= 100) ? 4 : 6, COL_WHITE, COL_RED);
         }
     }
 
@@ -329,7 +329,7 @@ public:
         tft.fillSmoothRoundRect(px, py, pw, ph, ph / 2, pillBg, COL_WHITE);
         tft.setTextDatum(MC_DATUM);
         tft.setTextColor(COL_WHITE);
-        tft.drawString(distBuf, cx, py + ph / 2 + 1, (r >= 26) ? 2 : 1);
+        vnDrawString(tft, distBuf, cx, py + ph / 2 + 1, (r >= 26) ? 2 : 1, COL_WHITE, pillBg);
     }
 
     // LEFT slot (under red speed limit): ONLY SPEED_CAM and RED_LIGHT_CAM (full icon + pill BELOW)
@@ -407,14 +407,14 @@ public:
             snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
             tft.setTextDatum(ML_DATUM);
             tft.setTextColor(COL_NAVY);
-            tft.drawString(dBuf, clipX0, areaY + 10, 2);
+            vnDrawString(tft, dBuf, clipX0, areaY + 10, 2, COL_NAVY, COL_WHITE);
             vnDrawText(tft, clipX0 - scrollPx, h - 13, clipX0, clipX1, data.streetVn, COL_TEXT_DARK, COL_WHITE);
         } else if (activeNav) {
             char dBuf[20];
             snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
             tft.setTextDatum(MC_DATUM);
             tft.setTextColor(COL_NAVY);
-            tft.drawString(dBuf, w / 2, areaY + 20, 4);
+            vnDrawString(tft, dBuf, w / 2, areaY + 20, 4, COL_NAVY, COL_WHITE);
         } else {
             vnDrawText(tft, clipX0 - scrollPx, h - 20, clipX0, clipX1, data.streetVn, COL_TEXT_DARK, COL_WHITE);
         }
@@ -515,7 +515,7 @@ public:
             tft.fillRect(w / 2 - 36, 6, 72, 20, COL_WHITE);
             tft.setTextDatum(MC_DATUM);
             tft.setTextColor(COL_SLATE);
-            tft.drawString(data.clockText, w / 2, 16, 2);
+            vnDrawString(tft, data.clockText, w / 2, 16, 2, COL_SLATE, COL_WHITE);
             lastClock = data.clockText;
         }
 
@@ -572,16 +572,16 @@ public:
                 tft.fillRect(92, 42, 100, 78, COL_WHITE);
                 tft.setTextDatum(MC_DATUM);
                 tft.setTextColor(COL_NAVY);
-                tft.drawString(sBuf, 142, 69, 6);
+                vnDrawString(tft, sBuf, 142, 69, 6, COL_NAVY, COL_WHITE);
                 tft.setTextColor(COL_SLATE);
-                tft.drawString(data.speedUnit, 142, 106, 2);
+                vnDrawString(tft, data.speedUnit, 142, 106, 2, COL_SLATE, COL_WHITE);
             } else {
                 tft.fillRect(108, 30, 104, 62, COL_WHITE);
                 tft.setTextDatum(MC_DATUM);
                 tft.setTextColor(COL_NAVY);
-                tft.drawString(sBuf, 160, 54, 6);
+                vnDrawString(tft, sBuf, 160, 54, 6, COL_NAVY, COL_WHITE);
                 tft.setTextColor(COL_SLATE);
-                tft.drawString(data.speedUnit, 160, 82, 2);
+                vnDrawString(tft, data.speedUnit, 160, 82, 2, COL_SLATE, COL_WHITE);
             }
             lastSpeed = spd;
             lastUnit = data.speedUnit;

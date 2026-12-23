@@ -9,6 +9,7 @@
 #pragma once
 #include <Arduino.h>
 #include <TFT_eSPI.h>
+#include "vn_font_13.h"
 #include "hud_ui.h"
 #include "comms_manager.h"
 
@@ -34,11 +35,11 @@ public:
         spr.drawRoundRect(6, 5, 56, 24, 6, th.border);
         spr.setTextDatum(MC_DATUM);
         spr.setTextColor(th.primary);
-        spr.drawString("< Back", 34, 17, 1);
+        vnDrawString(spr, "< Back", 34, 17, 1, th.primary);
 
         spr.setTextDatum(MC_DATUM);
         spr.setTextColor(th.textMain);
-        spr.drawString(title, w / 2 + 12, 17, 2);
+        vnDrawString(spr, title, w / 2 + 12, 17, 2, th.textMain);
     }
 
     void drawCardButton(TFT_eSprite& spr, int x, int y, int w, int h,
@@ -49,9 +50,9 @@ public:
         spr.fillRoundRect(x + 8, y + (h / 2) - 10, 6, 20, 3, accent);
         spr.setTextDatum(TL_DATUM);
         spr.setTextColor(th.textMain);
-        spr.drawString(title, x + 22, y + 12, 2);
+        vnDrawString(spr, title, x + 22, y + 12, 2, th.textMain);
         spr.setTextColor(active ? accent : th.textMuted);
-        spr.drawString(subtitle, x + 22, y + 36, 1);
+        vnDrawString(spr, subtitle, x + 22, y + 36, 1, active ? accent : th.textMuted);
     }
 
     void render(TFT_eSprite& spr, int w, int h, const DeviceSettings& cfg, const CommsManager& comms) {
@@ -75,7 +76,7 @@ public:
                                "Back HUD", "Navigation", false);
                 spr.setTextDatum(MC_DATUM);
                 spr.setTextColor(th.textMuted);
-                spr.drawString("ESP32-2432S028  |  BLE HUD v2.3", w / 2, h - 16, 1);
+                vnDrawString(spr, "ESP32-2432S028  |  BLE HUD v2.3", w / 2, h - 16, 1, th.textMuted);
                 break;
             }
             case SCR_BLE_PAIR: {
@@ -84,31 +85,31 @@ public:
                 spr.drawRoundRect(10, 44, w - 20, 82, 10, comms.bleConnected ? th.secondary : th.primary);
                 spr.setTextDatum(TL_DATUM);
                 spr.setTextColor(th.textMuted);
-                spr.drawString("Device:", 20, 54, 1);
+                vnDrawString(spr, "Device:", 20, 54, 1, th.textMuted);
                 spr.setTextColor(th.primary);
-                spr.drawString(BLE_DEVICE_NAME, 20, 68, (w < 280) ? 2 : 4);
+                vnDrawString(spr, BLE_DEVICE_NAME, 20, 68, (w < 280) ? 2 : 4, th.primary);
                 spr.setTextColor(comms.bleConnected ? th.secondary : th.warning);
-                spr.drawString(comms.bleConnected ? "STATUS: CONNECTED" :
-                               (cfg.bleEnabled ? "READY TO PAIR" : "BLE DISABLED"), 20, 100, 1);
+                vnDrawString(spr, comms.bleConnected ? "STATUS: CONNECTED" :
+                               (cfg.bleEnabled ? "READY TO PAIR" : "BLE DISABLED"), 20, 100, 1, comms.bleConnected ? th.secondary : th.warning);
 
                 char pinBuf[24];
                 snprintf(pinBuf, sizeof(pinBuf), "PIN: %06lu", (unsigned long)cfg.pairPin);
                 spr.setTextDatum(TR_DATUM);
                 spr.setTextColor(th.textMain);
-                spr.drawString(pinBuf, w - 20, 54, 1);
+                vnDrawString(spr, pinBuf, w - 20, 54, 1, th.textMain);
 
                 spr.fillRoundRect(10, 138, (w - 28) / 2, 46, 10, cfg.bleEnabled ? th.primary : th.surfaceAlt);
                 spr.setTextDatum(MC_DATUM);
                 spr.setTextColor(cfg.bleEnabled ? th.bg : th.textMain);
-                spr.drawString(cfg.bleEnabled ? "BLE OFF" : "BLE ON", 10 + (w - 28) / 4, 161, 2);
+                vnDrawString(spr, cfg.bleEnabled ? "BLE OFF" : "BLE ON", 10 + (w - 28) / 4, 161, 2, cfg.bleEnabled ? th.bg : th.textMain);
 
                 spr.fillRoundRect(18 + (w - 28) / 2, 138, (w - 28) / 2, 46, 10, th.surfaceAlt);
                 spr.drawRoundRect(18 + (w - 28) / 2, 138, (w - 28) / 2, 46, 10, th.danger);
                 spr.setTextColor(th.danger);
-                spr.drawString("UNPAIR", 18 + (w - 28) * 3 / 4, 161, 2);
+                vnDrawString(spr, "UNPAIR", 18 + (w - 28) * 3 / 4, 161, 2, th.danger);
 
                 spr.setTextColor(th.textMuted);
-                spr.drawString("Open CYD MapHUD -> Connect -> Scan BLE", w / 2, h - 18, 1);
+                vnDrawString(spr, "Open CYD MapHUD -> Connect -> Scan BLE", w / 2, h - 18, 1, th.textMuted);
                 break;
             }
             case SCR_DISPLAY: {
@@ -119,7 +120,7 @@ public:
                 char bBuf[20];
                 snprintf(bBuf, sizeof(bBuf), "Bri: %d%%", cfg.brightness);
                 spr.setTextColor(th.textMain);
-                spr.drawString(bBuf, 18, 68, (w < 280) ? 1 : 2);
+                vnDrawString(spr, bBuf, 18, 68, (w < 280) ? 1 : 2, th.textMain);
 
                 int ldrW = (w < 280) ? 58 : 74;
                 int btnW = (w < 280) ? 34 : 46;
@@ -130,14 +131,14 @@ public:
                 spr.fillRoundRect(minusX, 52, btnW, 32, 6, th.surfaceAlt);
                 spr.setTextDatum(MC_DATUM);
                 spr.setTextColor(th.primary);
-                spr.drawString("-", minusX + btnW / 2, 68, 4);
+                vnDrawString(spr, "-", minusX + btnW / 2, 68, 4, th.primary);
 
                 spr.fillRoundRect(plusX, 52, btnW, 32, 6, th.surfaceAlt);
-                spr.drawString("+", plusX + btnW / 2, 68, 4);
+                vnDrawString(spr, "+", plusX + btnW / 2, 68, 4, th.primary);
 
                 spr.fillRoundRect(ldrX, 52, ldrW, 32, 6, cfg.autoDim ? th.secondary : th.surfaceAlt);
                 spr.setTextColor(cfg.autoDim ? th.bg : th.textMain);
-                spr.drawString(cfg.autoDim ? "LDR ON" : "LDR", ldrX + ldrW / 2, 68, 1);
+                vnDrawString(spr, cfg.autoDim ? "LDR ON" : "LDR", ldrX + ldrW / 2, 68, 1, cfg.autoDim ? th.bg : th.textMain);
 
                 int sw = (w - 38) / 4;
                 for (int i = 0; i < 4; i++) {
@@ -148,12 +149,12 @@ public:
                     spr.fillCircle(sx + sw / 2, 118, 8, HUD_THEMES[i].primary);
                     spr.setTextDatum(MC_DATUM);
                     spr.setTextColor(HUD_THEMES[i].textMain);
-                    spr.drawString(HUD_THEMES[i].name, sx + sw / 2, 138, 1);
+                    vnDrawString(spr, HUD_THEMES[i].name, sx + sw / 2, 138, 1, HUD_THEMES[i].textMain);
                 }
 
                 spr.setTextDatum(ML_DATUM);
                 spr.setTextColor(th.textMuted);
-                spr.drawString("Rotate:", 12, 162, 1);
+                vnDrawString(spr, "Rotate:", 12, 162, 1, th.textMuted);
                 const char* rots[4] = {"0", "90", "180", "270"};
                 int rw = (w - 38) / 4;
                 for (int i = 0; i < 4; i++) {
@@ -162,18 +163,18 @@ public:
                     spr.fillRoundRect(rx, 174, rw, 26, 7, sel ? th.primary : th.surfaceAlt);
                     spr.setTextDatum(MC_DATUM);
                     spr.setTextColor(sel ? th.bg : th.textMain);
-                    spr.drawString(rots[i], rx + rw / 2, 187, 1);
+                    vnDrawString(spr, rots[i], rx + rw / 2, 187, 1, sel ? th.bg : th.textMain);
                 }
 
                 int uw = (w - 26) / 2;
                 spr.fillRoundRect(10, 206, uw, 28, 7, cfg.uiStyle == 0 ? th.secondary : th.surfaceAlt);
                 spr.setTextDatum(MC_DATUM);
                 spr.setTextColor(cfg.uiStyle == 0 ? th.bg : th.textMain);
-                spr.drawString("CLASSIC HUD", 10 + uw / 2, 220, 1);
+                vnDrawString(spr, "CLASSIC HUD", 10 + uw / 2, 220, 1, cfg.uiStyle == 0 ? th.bg : th.textMain);
 
                 spr.fillRoundRect(16 + uw, 206, uw, 28, 7, cfg.uiStyle == 1 ? 0x0C49 : th.surfaceAlt);
                 spr.setTextColor(cfg.uiStyle == 1 ? 0xFFFF : th.textMain);
-                spr.drawString("REPINAV", 16 + uw + uw / 2, 220, 1);
+                vnDrawString(spr, "REPINAV", 16 + uw + uw / 2, 220, 1, cfg.uiStyle == 1 ? 0xFFFF : th.textMain);
                 break;
             }
             default: break;
