@@ -234,7 +234,7 @@ data class HudState(
 ) {
   fun isLandscape(): Boolean = (rotation == 1 || rotation == 3)
 
-  fun toCompactJson(asciiStreet: String): String {
+  fun toCompactJson(asciiStreet: String, streetUtf8: String = ""): String {
     return JSONObject().apply {
       put("t", "hud")
       put("m", maneuver.code)
@@ -251,6 +251,7 @@ data class HudState(
       put("h", String.format(java.util.Locale.US, "%.1f", headingDeg).toDouble())
       put("b", String.format(java.util.Locale.US, "%.1f", bearingDeg).toDouble())
       put("st", asciiStreet.take(28))
+      put("sv", streetUtf8.take(36))
       put("eta", etaText)
       put("rm", remainingText)
       put("gps", if (gpsLive) 1 else 0)

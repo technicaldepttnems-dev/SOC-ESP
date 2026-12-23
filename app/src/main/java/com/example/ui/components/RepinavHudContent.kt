@@ -448,13 +448,16 @@ fun RepinavHudContent(
           )
         }
 
+        val streetText = hud.streetLabel.trim().takeIf {
+          it.isNotBlank() && it != "Chưa chọn điểm đến"
+        }
         Column(
           modifier = Modifier
             .weight(1f)
-            .padding(horizontal = 6.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
+            .padding(horizontal = if (fullScreen) 10.dp else 6.dp),
+          horizontalAlignment = if (activeNav || streetText != null) Alignment.Start else Alignment.CenterHorizontally,
         ) {
-          if (!activeNav) {
+          if (!activeNav && streetText == null) {
             Text(
               text = "Connect app & ESP32",
               fontFamily = BeVietnamProFont,
@@ -476,15 +479,44 @@ fun RepinavHudContent(
               textAlign = TextAlign.Center,
               maxLines = 1,
             )
-          } else {
+          } else if (activeNav && streetText != null) {
+            Text(
+              text = "${hud.distanceValue} ${hud.distanceUnit}",
+              fontFamily = BeVietnamProFont,
+              fontWeight = FontWeight.Bold,
+              fontSize = if (fullScreen) 19.sp else 13.sp,
+              lineHeight = if (fullScreen) 21.sp else 14.sp,
+              color = RepinavNavy,
+              maxLines = 1,
+            )
+            Text(
+              text = streetText,
+              fontFamily = BeVietnamProFont,
+              fontWeight = FontWeight.Medium,
+              fontSize = if (fullScreen) 16.sp else 11.sp,
+              lineHeight = if (fullScreen) 19.sp else 13.sp,
+              color = RepinavTextDark,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          } else if (activeNav) {
             Text(
               text = "${hud.distanceValue} ${hud.distanceUnit}",
               fontFamily = BeVietnamProFont,
               fontWeight = FontWeight.Bold,
               fontSize = if (fullScreen) 26.sp else 18.sp,
               color = RepinavNavy,
-              textAlign = TextAlign.Center,
               maxLines = 1,
+            )
+          } else if (streetText != null) {
+            Text(
+              text = streetText,
+              fontFamily = BeVietnamProFont,
+              fontWeight = FontWeight.Medium,
+              fontSize = if (fullScreen) 17.sp else 11.5.sp,
+              color = RepinavTextDark,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
             )
           }
         }

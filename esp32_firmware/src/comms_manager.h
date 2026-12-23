@@ -166,7 +166,7 @@ public:
                     }
                     continue;
                 }
-                if (mgr->rxAccum.length() < 512) {
+                if (mgr->rxAccum.length() < 640) {
                     mgr->rxAccum += c;
                 } else {
                     mgr->rxAccum = "";
@@ -411,6 +411,7 @@ public:
             if (doc["h"].is<float>() || doc["h"].is<int>())   hud->headingDeg = doc["h"];
             if (doc["b"].is<float>() || doc["b"].is<int>())   hud->bearingDeg = doc["b"];
             if (doc["st"].is<const char*>()) hud->street = doc["st"].as<String>();
+            if (doc["sv"].is<const char*>()) hud->streetVn = doc["sv"].as<String>();
             if (doc["eta"].is<const char*>()) hud->eta = doc["eta"].as<String>();
             if (doc["rm"].is<const char*>()) hud->remain = doc["rm"].as<String>();
             if (doc["gps"].is<int>()) hud->gpsLive = ((int)doc["gps"] == 1);

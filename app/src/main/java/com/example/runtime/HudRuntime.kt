@@ -867,7 +867,13 @@ object HudRuntime {
   fun pushHudNow(silent: Boolean = false) {
     val h = _hudState.value
     val asciiStreet = GoogleMapsShareParser.toAsciiHud(h.streetLabel)
-    val json = h.toCompactJson(asciiStreet)
+    val rawStreet = h.streetLabel.trim()
+    val vnStreet = if (rawStreet.isBlank() || rawStreet == "Chưa chọn điểm đến") {
+      ""
+    } else {
+      java.text.Normalizer.normalize(rawStreet, java.text.Normalizer.Form.NFC).take(36)
+    }
+    val json = h.toCompactJson(asciiStreet, vnStreet)
     sendRawPayload(json, silent = silent)
   }
 

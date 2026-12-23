@@ -72,6 +72,7 @@ struct HudData {
     float    headingDeg = 0.0f;
     float    bearingDeg = -1.0f;
     String   street = "";
+    String   streetVn = "";
     String   eta = "--:--";
     String   remain = "--";
     bool     gpsLive = false;

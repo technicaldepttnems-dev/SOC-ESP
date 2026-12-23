@@ -12,6 +12,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.example.model.ManeuverType
 import com.example.model.RoadSignType
+import java.text.Normalizer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.regex.Pattern
@@ -44,6 +45,9 @@ class NavOverlayAccessibilityService : AccessibilityService() {
     private var lastTurnDistDebug: String = "(chưa có khoảng cách)"
 
     @Volatile
+    private var lastRoadNameDebug: String = "(chưa có tên đường)"
+
+    @Volatile
     private var lastTrafficSignDiag: String = "(trống)"
 
     @Volatile
@@ -61,6 +65,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
       sb.appendLine("SignOCR: $lastSignReadDebug (active=${lastDecodedSpeedLimit ?: "-"})")
       sb.appendLine("DirOCR: $lastDirReadDebug (active=${lastDecodedManeuver?.labelVi ?: "-"})")
       sb.appendLine("TurnDist: $lastTurnDistDebug")
+      sb.appendLine("RoadName: $lastRoadNameDebug")
       sb.appendLine("TrafficSignLayout: $lastTrafficSignDiag")
       var foundTarget = false
       var nodeBudget = 320
@@ -165,6 +170,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
 
   private var lastParsedDistVal: Int? = null
   private var lastParsedDistUnit: String? = null
+  private var lastParsedRoadName: String? = null
 
   private var lastSignIconPkg: String? = null
   private var lastSignIconRect: Rect? = null
@@ -300,6 +306,20 @@ class NavOverlayAccessibilityService : AccessibilityService() {
       lastTurnDistDebug = "${instructionNode.text} -> ${parsedTurnDist.first} ${parsedTurnDist.second}"
     }
 
+    val roadNameNode = items.firstOrNull {
+      it.viewId.substringAfter(":id/", "") == "txtRoadName" &&
+        it.text.isNotBlank()
+    }
+    val parsedRoadName = roadNameNode?.text
+      ?.replace('\n', ' ')
+      ?.trim()
+      ?.takeIf { it.isNotBlank() }
+      ?.let { Normalizer.normalize(it, Normalizer.Form.NFC).take(36) }
+    if (parsedRoadName != null) {
+      lastParsedRoadName = parsedRoadName
+      lastRoadNameDebug = parsedRoadName
+    }
+
     val trafficNode = items.firstOrNull {
       it.viewId.substringAfter(":id/", "") == "trafficSignLayout"
     }
@@ -346,7 +366,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
       }
     }.distinct().take(18)
     val rawDiag = rawParts.joinToString(" | ")
-    val signature = "$pkg|w${roots.size}|ocr=${lastAcceptedOcrLimit ?: "-"}|dir=${lastAcceptedManeuver?.shortCode ?: "-"}|d=${parsedTurnDist?.first ?: "-"}${parsedTurnDist?.second ?: ""}|$rawDiag"
+    val signature = "$pkg|w${roots.size}|ocr=${lastAcceptedOcrLimit ?: "-"}|dir=${lastAcceptedManeuver?.shortCode ?: "-"}|d=${parsedTurnDist?.first ?: "-"}${parsedTurnDist?.second ?: ""}|r=${parsedRoadName ?: ""}|$rawDiag"
 
     if (!forceScreenshot && signature == lastSignature && now - lastEmitMs < 2500L) return
     lastSignature = signature
@@ -392,6 +412,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
       if (speedLimit != null) append("[Max $speedLimit] ")
       if (maneuver != null) append("[${maneuver.labelVi}] ")
       if (turnDistVal != null && turnDistUnit != null) append("[${turnDistVal}${turnDistUnit}] ")
+      if (parsedRoadName != null) append("[$parsedRoadName] ")
       if (signRectCopy != null) append("[$lastSignReadDebug] ")
       if (dirRectCopy != null) append("[$lastDirReadDebug] ")
       append(rawDiag)
@@ -403,12 +424,13 @@ class NavOverlayAccessibilityService : AccessibilityService() {
       timestamp = NavNotificationParser.nowText(),
     )
 
-    if (speedLimit == null && cameraAlert == null && roadSign == null && maneuver == null && turnDistVal == null) return
+    if (speedLimit == null && cameraAlert == null && roadSign == null && maneuver == null && turnDistVal == null && parsedRoadName == null) return
 
     val summaryParts = buildList {
       if (speedLimit != null) add("Max $speedLimit km/h")
       if (maneuver != null) add(maneuver.labelVi)
       if (turnDistVal != null && turnDistUnit != null) add("$turnDistVal $turnDistUnit")
+      if (parsedRoadName != null) add(parsedRoadName)
       if (cameraAlert != null) add(if (cameraAlert == RoadSignType.RED_LIGHT_CAM) "Camera đèn đỏ" else "Camera phạt nguội")
       if (roadSign != null) add(roadSign.labelVi)
       if (distMeters != null) add("${distMeters}m")
@@ -424,6 +446,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
         maneuver = maneuver,
         turnDistValue = turnDistVal,
         turnDistUnit = turnDistUnit,
+        streetLabel = parsedRoadName ?: baseParsed?.streetLabel,
         speedLimit = speedLimit,
         roadSign = roadSign,
         signDistMeters = if (roadSign != null) distMeters else null,
@@ -614,6 +637,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
                   if (speedToEmit != null) add("Max $speedToEmit")
                   if (dirToEmit != null) add(dirToEmit.labelVi)
                   if (distValToEmit != null && distUnitToEmit != null) add("${distValToEmit}${distUnitToEmit}")
+                  if (lastParsedRoadName != null) add(lastParsedRoadName!!)
                 }
                 val summary = diagParts.joinToString(" • ")
                 NavigationNotificationHub.emitOverlayDiagnostic(
@@ -632,6 +656,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
                     maneuver = dirToEmit,
                     turnDistValue = distValToEmit,
                     turnDistUnit = distUnitToEmit,
+                    streetLabel = lastParsedRoadName,
                     speedLimit = speedToEmit,
                   )
                 )

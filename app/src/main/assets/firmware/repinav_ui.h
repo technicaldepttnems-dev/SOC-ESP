@@ -12,6 +12,7 @@
 #include <math.h>
 #include "hud_ui.h"
 #include "repinav_scooter_bmp.h"
+#include "vn_font_13.h"
 
 class RepinavUiRenderer {
 public:
@@ -34,6 +35,9 @@ public:
     uint8_t  lastManeuver    = 255;
     int32_t  lastDist        = -1;
     String   lastDistUnit    = "";
+    String   lastStreetVn    = "";
+    int      streetScrollPx  = 0;
+    unsigned long lastStreetScrollMs = 0;
     bool     lastMuted       = false;
     bool     lastActiveNav   = false;
     uint8_t  lastRoadSign    = 255;
@@ -53,6 +57,8 @@ public:
         lastClock = "";
         lastManeuver = 255;
         lastDist = -1;
+        lastStreetVn = "";
+        streetScrollPx = 0;
         lastRoadSign = 255;
         lastSignDist = -1;
         lastCamAlert = 255;
@@ -382,24 +388,35 @@ public:
         drawSpeakerIcon(tft, bx + size / 2 - 1, botY + size / 2, COL_GREEN, muted);
     }
 
-    void drawBottomText(TFT_eSPI& tft, int w, int h, const HudData& data, bool activeNav) {
+    void drawBottomText(TFT_eSPI& tft, int w, int h, const HudData& data, bool activeNav, int scrollPx) {
         int areaX = 44;
         int areaW = w - 88;
-        int areaY = h - 42;
-        tft.fillRect(areaX, areaY, areaW, 38, COL_WHITE);
+        int areaY = h - 44;
+        int clipX0 = 46;
+        int clipX1 = w - 45;
+        tft.fillRect(areaX, areaY, areaW, 40, COL_WHITE);
 
-        if (!activeNav) {
+        bool hasStreet = (data.streetVn.length() > 0);
+        if (!activeNav && !hasStreet) {
             int hx = (w - REPINAV_HINT_W) / 2;
             int sx = (w - REPINAV_SUB_W) / 2;
-            drawAlpha4(tft, hx, areaY + 5, REPINAV_HINT_W, REPINAV_HINT_H, REPINAV_HINT_A4, COL_TEXT_DARK, COL_WHITE);
-            drawAlpha4(tft, sx, areaY + 21, REPINAV_SUB_W, REPINAV_SUB_H, REPINAV_SUB_A4, COL_SLATE, COL_WHITE);
-        } else {
-            // Arrow is now shown in the bottom-left green circle -> show BIG centered distance!
+            drawAlpha4(tft, hx, areaY + 7, REPINAV_HINT_W, REPINAV_HINT_H, REPINAV_HINT_A4, COL_TEXT_DARK, COL_WHITE);
+            drawAlpha4(tft, sx, areaY + 23, REPINAV_SUB_W, REPINAV_SUB_H, REPINAV_SUB_A4, COL_SLATE, COL_WHITE);
+        } else if (activeNav && hasStreet) {
+            char dBuf[20];
+            snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
+            tft.setTextDatum(ML_DATUM);
+            tft.setTextColor(COL_NAVY);
+            tft.drawString(dBuf, clipX0, areaY + 10, 2);
+            vnDrawText(tft, clipX0 - scrollPx, h - 13, clipX0, clipX1, data.streetVn, COL_TEXT_DARK, COL_WHITE);
+        } else if (activeNav) {
             char dBuf[20];
             snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
             tft.setTextDatum(MC_DATUM);
-            tft.setTextColor(COL_NAVY); // transparent bg
-            tft.drawString(dBuf, w / 2, areaY + 19, 4);
+            tft.setTextColor(COL_NAVY);
+            tft.drawString(dBuf, w / 2, areaY + 20, 4);
+        } else {
+            vnDrawText(tft, clipX0 - scrollPx, h - 20, clipX0, clipX1, data.streetVn, COL_TEXT_DARK, COL_WHITE);
         }
     }
 
@@ -473,6 +490,8 @@ public:
             lastClock = "";
             lastManeuver = 255;
             lastDist = -1;
+            lastStreetVn = "";
+            streetScrollPx = 0;
             lastRoadSign = 255;
             lastSignDist = -1;
             lastCamAlert = 255;
@@ -588,13 +607,46 @@ public:
             lastDashMs = now;
         }
 
-        if (activeNav != lastActiveNav ||
+        bool streetChanged = (data.streetVn != lastStreetVn);
+        if (streetChanged) {
+            streetScrollPx = 0;
+            lastStreetScrollMs = now;
+        }
+        bool scrollDirty = false;
+        if (data.streetVn.length() > 0) {
+            int availW = w - 91;
+            int textW = vnMeasureText(data.streetVn);
+            if (textW > availW) {
+                int maxScroll = textW - availW + 6;
+                if (now - lastStreetScrollMs >= 140UL) {
+                    lastStreetScrollMs = now;
+                    streetScrollPx += 2;
+                    if (streetScrollPx > maxScroll + 16) streetScrollPx = 0;
+                    scrollDirty = true;
+                }
+            } else if (streetScrollPx != 0) {
+                streetScrollPx = 0;
+                scrollDirty = true;
+            }
+        }
+        int clampedScroll = 0;
+        if (data.streetVn.length() > 0) {
+            int availW = w - 91;
+            int textW = vnMeasureText(data.streetVn);
+            if (textW > availW) {
+                int maxScroll = textW - availW + 6;
+                clampedScroll = min(streetScrollPx, maxScroll);
+            }
+        }
+
+        if (activeNav != lastActiveNav || streetChanged || scrollDirty ||
             (activeNav && (data.maneuver != lastManeuver || data.distValue != lastDist || data.distUnit != lastDistUnit))) {
-            drawBottomText(tft, w, h, data, activeNav);
+            drawBottomText(tft, w, h, data, activeNav, clampedScroll);
             lastActiveNav = activeNav;
             lastManeuver = data.maneuver;
             lastDist = data.distValue;
             lastDistUnit = data.distUnit;
+            lastStreetVn = data.streetVn;
         }
 
         // Flash color-coded border around entire screen: Yellow (-5), Orange (-2), Red (> limit)
