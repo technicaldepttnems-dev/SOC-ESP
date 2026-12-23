@@ -89,10 +89,33 @@ public:
         smoothProgress += (constrain(data.distProgress, 0.0f, 1.0f) - smoothProgress) * kSpeed;
     }
 
-    bool lastClassicBorderRed = false;
+    // 0 = Safe, 1 = Yellow (-5..-3 km/h), 2 = Orange (-2..0 km/h), 3 = Red (> limit)
+    static uint8_t speedAlertLevel(int32_t spd, uint16_t limit) {
+        if (limit == 0) return 0;
+        if (spd > (int32_t)limit) return 3;
+        if (spd >= (int32_t)limit - 2) return 2;
+        if (spd >= (int32_t)limit - 5) return 1;
+        return 0;
+    }
+
+    static uint16_t alertColor565(uint8_t level) {
+        if (level == 1) return 0xFE60; // Bright Yellow (#FACC15)
+        if (level == 2) return 0xFBE0; // Vivid Orange (#FF7A00)
+        if (level == 3) return 0xF800; // Vivid Red (#FF172E)
+        return 0;
+    }
+
+    static unsigned long alertBlinkMs(uint8_t level) {
+        if (level == 1) return 480UL;
+        if (level == 2) return 340UL;
+        if (level == 3) return 280UL;
+        return 500UL;
+    }
+
+    uint16_t lastClassicBorderColor = 0;
 
     void invalidateClassic() {
-        lastClassicBorderRed = false;
+        lastClassicBorderColor = 0;
     }
 
     // Crisp 1px anti-aliased rounded rectangle usable on BOTH TFT_eSprite and TFT_eSPI
@@ -832,10 +855,10 @@ public:
             spr.drawString(data.remain, w - 18, 297, 2);
         }
 
-        // Flash bright vivid red border around entire screen when exceeding speed limit
-        bool overSpeed = (data.speedLimit > 0) && ((int)roundf(smoothSpeed) > (int)data.speedLimit);
-        if (overSpeed && ((millis() / 280) % 2 == 0)) {
-            drawOverspeedBorder(spr, w, h, 5, 0xF800);
+        // Flash color-coded border around entire screen: Yellow (-5), Orange (-2), Red (> limit)
+        uint8_t alertLvl = speedAlertLevel((int32_t)roundf(smoothSpeed), data.speedLimit);
+        if (alertLvl > 0 && ((millis() / alertBlinkMs(alertLvl)) % 2 == 0)) {
+            drawOverspeedBorder(spr, w, h, 5, alertColor565(alertLvl));
         }
     }
 
@@ -848,7 +871,7 @@ public:
         if (fullClear) {
             tft.setSwapBytes(false);
             tft.fillScreen(th.bg);
-            lastClassicBorderRed = false;
+            lastClassicBorderColor = 0;
         }
 
         auto pushCard = [&](int tx, int ty, int cw, int ch) {
@@ -946,17 +969,18 @@ public:
             pushCard(8, 282, hw, 30);
         }
 
-        // Flash crisp 5px bright vivid red border around entire screen when exceeding speed limit
-        bool overSpeed = (data.speedLimit > 0) && ((int)roundf(smoothSpeed) > (int)data.speedLimit);
-        bool borderRed = overSpeed && ((millis() / 280) % 2 == 0);
-        if (borderRed) {
-            drawOverspeedBorder(tft, w, h, 5, 0xF800);
-        } else if (lastClassicBorderRed) {
+        // Flash crisp 5px color-coded border around entire screen: Yellow (-5), Orange (-2), Red (> limit)
+        uint8_t alertLvl = speedAlertLevel((int32_t)roundf(smoothSpeed), data.speedLimit);
+        uint16_t borderColor = (alertLvl > 0 && ((millis() / alertBlinkMs(alertLvl)) % 2 == 0))
+                                   ? alertColor565(alertLvl) : 0;
+        if (borderColor != 0) {
+            drawOverspeedBorder(tft, w, h, 5, borderColor);
+        } else if (lastClassicBorderColor != 0) {
             drawOverspeedBorder(tft, w, h, 5, th.bg);
             tft.fillRect(0, 0, w, 5, th.surface);
             tft.fillRect(0, 5, 5, 22, th.surface);
             tft.fillRect(w - 5, 5, 5, 22, th.surface);
         }
-        lastClassicBorderRed = borderRed;
+        lastClassicBorderColor = borderColor;
     }
 };

@@ -41,8 +41,8 @@ public:
     uint8_t  lastCamAlert    = 255;
     int32_t  lastCamDist     = -1;
     uint8_t  lastCornerMan   = 255;
-    bool     lastBorderRed   = false;
-    bool     lastOverSpeed   = false;
+    uint16_t lastBorderColor = 0;
+    uint8_t  lastAlertLevel  = 0;
     uint8_t  dashPhase       = 0;
     unsigned long lastDashMs = 0;
 
@@ -58,8 +58,8 @@ public:
         lastCamAlert = 255;
         lastCamDist = -1;
         lastCornerMan = 255;
-        lastBorderRed = false;
-        lastOverSpeed = false;
+        lastBorderColor = 0;
+        lastAlertLevel = 0;
     }
 
     static uint16_t blend565(uint16_t c0, uint16_t c1, uint8_t t) {
@@ -83,13 +83,14 @@ public:
         }
     }
 
-    static uint16_t roadBgAt(int y, int topY, int botY, bool overSpeed) {
-        if (!overSpeed) return COL_WHITE;
+    static uint16_t roadBgAt(int y, int topY, int botY, uint8_t alertLevel) {
+        if (alertLevel == 0) return COL_WHITE;
         int span = max(1, botY - topY);
         float t = constrain((float)(y - topY) / (float)span, 0.0f, 1.0f);
-        // Smooth vertical alert gradient: soft rose at horizon -> vivid warning red at bottom
+        // Smooth vertical alert gradient: soft tint at horizon -> vivid warning tone at bottom
         uint8_t mix = (uint8_t)(28.0f + t * 96.0f);
-        return blend565(COL_WHITE, 0xF8A6, mix);
+        uint16_t target = (alertLevel == 1) ? 0xFE60 : (alertLevel == 2) ? 0xFBE0 : 0xF8A6;
+        return blend565(COL_WHITE, target, mix);
     }
 
     static bool isNearWhite565(uint16_t c) {
@@ -103,7 +104,7 @@ public:
     }
 
     static void drawRoadTrapezoid(TFT_eSPI& tft, int topY, int botY,
-                                  int topLX, int botLX, int topRX, int botRX, bool overSpeed) {
+                                  int topLX, int botLX, int topRX, int botRX, uint8_t alertLevel) {
         int steps = botY - topY;
         if (steps <= 0) return;
         for (int i = 0; i <= steps; i++) {
@@ -112,15 +113,15 @@ public:
             int lx = topLX + (int)roundf((botLX - topLX) * t);
             int rx = topRX + (int)roundf((botRX - topRX) * t);
             if (rx > lx) {
-                tft.drawFastHLine(lx, y, rx - lx + 1, roadBgAt(y, topY, botY, overSpeed));
+                tft.drawFastHLine(lx, y, rx - lx + 1, roadBgAt(y, topY, botY, alertLevel));
             }
         }
     }
 
-    // Draws scooter over either white or red-gradient road while keeping scooter's white panels crisp!
+    // Draws scooter over white or Yellow/Orange/Red gradient road while keeping scooter's white panels crisp!
     static void drawScooterOverRoad(TFT_eSPI& tft, int sx, int sy, int sw, int sh,
-                                    const uint16_t* bmp, int topY, int botY, bool overSpeed) {
-        if (!overSpeed) {
+                                    const uint16_t* bmp, int topY, int botY, uint8_t alertLevel) {
+        if (alertLevel == 0) {
             tft.pushImage(sx, sy, sw, sh, bmp);
             return;
         }
@@ -171,9 +172,9 @@ public:
             }
             if (!any) break;
         }
-        // Draw pixel-by-pixel with exact per-row red gradient on background only
+        // Draw pixel-by-pixel with exact per-row alert gradient on background only
         for (int y = 0; y < sh; y++) {
-            uint16_t roadCol = roadBgAt(sy + y, topY, botY, true);
+            uint16_t roadCol = roadBgAt(sy + y, topY, botY, alertLevel);
             for (int x = 0; x < sw; x++) {
                 if (getBg(x, y)) {
                     tft.drawPixel(sx + x, sy + y, roadCol);
@@ -186,11 +187,11 @@ public:
 
     // Sub-pixel anti-aliased gradient highway lane line (zero staircase edges!)
     static void drawGradientLaneLine(TFT_eSPI& tft, int x0, int y0, int x1, int y1,
-                                     int baseWidth, bool overSpeed = false) {
+                                     int baseWidth, uint8_t alertLevel = 0) {
         int steps = abs(y1 - y0);
         if (steps <= 0) return;
-        const uint16_t cPale = overSpeed ? 0xFD97 : 0xDF9F;
-        const uint16_t cMain = overSpeed ? 0xF800 : 0x2CDD;
+        const uint16_t cPale = (alertLevel == 1) ? 0xFFF0 : (alertLevel == 2) ? 0xFED4 : (alertLevel == 3) ? 0xFD97 : 0xDF9F;
+        const uint16_t cMain = (alertLevel == 1) ? 0xE580 : (alertLevel == 2) ? 0xFBE0 : (alertLevel == 3) ? 0xF800 : 0x2CDD;
         for (int i = 0; i <= steps; i++) {
             float t = (float)i / (float)steps;
             float xf = (float)x0 + ((float)(x1 - x0) * t);
@@ -206,8 +207,8 @@ public:
                 float cov = constrain(halfW + 0.65f - dist, 0.0f, 1.0f);
                 if (cov <= 0.02f) continue;
                 uint16_t bgCol = COL_WHITE;
-                if (overSpeed) {
-                    bgCol = blend565(COL_WHITE, roadBgAt(y, y0, y1, true), 128);
+                if (alertLevel > 0) {
+                    bgCol = blend565(COL_WHITE, roadBgAt(y, y0, y1, alertLevel), 128);
                 }
                 uint16_t outCol = (cov >= 0.98f) ? col : blend565(bgCol, col, (uint8_t)(cov * 255.0f));
                 tft.drawPixel(px, y, outCol);
@@ -403,8 +404,8 @@ public:
     }
 
     void drawLaneDashes(TFT_eSPI& tft, int topY, int botY, int topLX, int botLX, int topRX, int botRX,
-                        float speed, uint8_t phase, bool eraseOnly, bool overSpeed) {
-        const uint16_t dashCol = overSpeed ? 0xFEB6 : COL_DASH;
+                        float speed, uint8_t phase, bool eraseOnly, uint8_t alertLevel) {
+        const uint16_t dashCol = (alertLevel == 1) ? 0xFFF4 : (alertLevel == 2) ? 0xFF5A : (alertLevel == 3) ? 0xFEB6 : COL_DASH;
         for (int idx = 0; idx < 2; idx++) {
             float tStart = (idx == 0) ? 0.24f : 0.72f;
             if (speed > 2.0f) tStart = fmodf(tStart + (phase * 0.05f), 0.90f);
@@ -415,7 +416,7 @@ public:
             int lx1 = topLX + (int)((botLX - topLX) * tEnd) + 12;
             int rx0 = topRX + (int)((botRX - topRX) * tStart) - 10;
             int rx1 = topRX + (int)((botRX - topRX) * tEnd) - 12;
-            uint16_t col = eraseOnly ? roadBgAt((y0 + y1) / 2, topY, botY, overSpeed) : dashCol;
+            uint16_t col = eraseOnly ? roadBgAt((y0 + y1) / 2, topY, botY, alertLevel) : dashCol;
             tft.drawLine(lx0, y0, lx1, y1, col);
             tft.drawLine(lx0 + 1, y0, lx1 + 1, y1, col);
             tft.drawLine(rx0, y0, rx1, y1, col);
@@ -423,21 +424,21 @@ public:
         }
     }
 
-    void drawCenterRoadZone(TFT_eSPI& tft, int w, bool landscape, bool overSpeed) {
+    void drawCenterRoadZone(TFT_eSPI& tft, int w, bool landscape, uint8_t alertLevel) {
         if (!landscape) {
-            drawRoadTrapezoid(tft, 134, 266, 86, 16, 154, 224, overSpeed);
-            drawGradientLaneLine(tft, 86, 134, 16, 266, 5, overSpeed);
-            drawGradientLaneLine(tft, 154, 134, 224, 266, 5, overSpeed);
+            drawRoadTrapezoid(tft, 134, 266, 86, 16, 154, 224, alertLevel);
+            drawGradientLaneLine(tft, 86, 134, 16, 266, 5, alertLevel);
+            drawGradientLaneLine(tft, 154, 134, 224, 266, 5, alertLevel);
             int sx = (w - REPINAV_SCOOTER_P_W) / 2;
             drawScooterOverRoad(tft, sx, 156, REPINAV_SCOOTER_P_W, REPINAV_SCOOTER_P_H,
-                                REPINAV_SCOOTER_PORTRAIT, 134, 266, overSpeed);
+                                REPINAV_SCOOTER_PORTRAIT, 134, 266, alertLevel);
         } else {
-            drawRoadTrapezoid(tft, 96, 194, 128, 80, 192, 240, overSpeed);
-            drawGradientLaneLine(tft, 128, 96, 80, 194, 5, overSpeed);
-            drawGradientLaneLine(tft, 192, 96, 240, 194, 5, overSpeed);
+            drawRoadTrapezoid(tft, 96, 194, 128, 80, 192, 240, alertLevel);
+            drawGradientLaneLine(tft, 128, 96, 80, 194, 5, alertLevel);
+            drawGradientLaneLine(tft, 192, 96, 240, 194, 5, alertLevel);
             int sx = (w - REPINAV_SCOOTER_L_W) / 2;
             drawScooterOverRoad(tft, sx, 108, REPINAV_SCOOTER_L_W, REPINAV_SCOOTER_L_H,
-                                REPINAV_SCOOTER_LANDSCAPE, 96, 194, overSpeed);
+                                REPINAV_SCOOTER_LANDSCAPE, 96, 194, alertLevel);
         }
     }
 
@@ -450,12 +451,12 @@ public:
         bool prevSwap = tft.getSwapBytes();
         tft.setSwapBytes(true);
 
-        bool overSpeed = (data.speedLimit > 0) && (spd > (int32_t)data.speedLimit);
+        uint8_t alertLevel = HudUiRenderer::speedAlertLevel(spd, data.speedLimit);
 
         if (needsFullRedraw) {
             tft.fillScreen(COL_WHITE);
 
-            drawCenterRoadZone(tft, w, landscape, overSpeed);
+            drawCenterRoadZone(tft, w, landscape, alertLevel);
 
             if (!landscape) {
                 tft.fillSmoothCircle(w - 23, h - 25, 16, COL_BTN_GRAY, COL_WHITE);
@@ -477,17 +478,17 @@ public:
             lastCamAlert = 255;
             lastCamDist = -1;
             lastCornerMan = 255;
-            lastBorderRed = false;
-            lastOverSpeed = overSpeed;
+            lastBorderColor = 0;
+            lastAlertLevel = alertLevel;
             lastMuted = voiceMuted;
             lastActiveNav = !activeNav;
             needsFullRedraw = false;
-        } else if (overSpeed != lastOverSpeed) {
-            drawCenterRoadZone(tft, w, landscape, overSpeed);
-            // Force side alert slots to repaint if they overlap road edges
+        } else if (alertLevel != lastAlertLevel) {
+            drawCenterRoadZone(tft, w, landscape, alertLevel);
+            // Force side alert slots to repaint cleanly over road edges
             lastCamAlert = 255;
             lastRoadSign = 255;
-            lastOverSpeed = overSpeed;
+            lastAlertLevel = alertLevel;
         }
 
         // Centered clock only (REPINAV wordmark removed)
@@ -576,13 +577,13 @@ public:
         unsigned long now = millis();
         if (now - lastDashMs >= (spd > 2 ? 90UL : 500UL)) {
             if (!landscape) {
-                drawLaneDashes(tft, 134, 266, 86, 16, 154, 224, spd, dashPhase, true, overSpeed);
+                drawLaneDashes(tft, 134, 266, 86, 16, 154, 224, spd, dashPhase, true, alertLevel);
                 if (spd > 2) dashPhase = (dashPhase + 1) % 18;
-                drawLaneDashes(tft, 134, 266, 86, 16, 154, 224, spd, dashPhase, false, overSpeed);
+                drawLaneDashes(tft, 134, 266, 86, 16, 154, 224, spd, dashPhase, false, alertLevel);
             } else {
-                drawLaneDashes(tft, 96, 194, 128, 80, 192, 240, spd, dashPhase, true, overSpeed);
+                drawLaneDashes(tft, 96, 194, 128, 80, 192, 240, spd, dashPhase, true, alertLevel);
                 if (spd > 2) dashPhase = (dashPhase + 1) % 18;
-                drawLaneDashes(tft, 96, 194, 128, 80, 192, 240, spd, dashPhase, false, overSpeed);
+                drawLaneDashes(tft, 96, 194, 128, 80, 192, 240, spd, dashPhase, false, alertLevel);
             }
             lastDashMs = now;
         }
@@ -596,11 +597,12 @@ public:
             lastDistUnit = data.distUnit;
         }
 
-        // Flash bright vivid red border around entire screen when exceeding speed limit
-        bool borderRed = overSpeed && ((millis() / 280) % 2 == 0);
-        if (borderRed != lastBorderRed) {
-            HudUiRenderer::drawOverspeedBorder(tft, w, h, 4, borderRed ? 0xF800 : COL_WHITE);
-            lastBorderRed = borderRed;
+        // Flash color-coded border around entire screen: Yellow (-5), Orange (-2), Red (> limit)
+        uint16_t borderColor = (alertLevel > 0 && ((millis() / HudUiRenderer::alertBlinkMs(alertLevel)) % 2 == 0))
+                                   ? HudUiRenderer::alertColor565(alertLevel) : 0;
+        if (borderColor != lastBorderColor) {
+            HudUiRenderer::drawOverspeedBorder(tft, w, h, 4, borderColor != 0 ? borderColor : COL_WHITE);
+            lastBorderColor = borderColor;
         }
 
         tft.setSwapBytes(prevSwap);

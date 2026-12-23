@@ -559,19 +559,24 @@ object HudRuntime {
       return
     }
     val curLimit = _hudState.value.speedLimit.let { if (it > 0) it else 50 }
-    val simSpeed = curLimit + 12
+    val yellowSpeed = (curLimit - 4).coerceAtLeast(1)
+    val orangeSpeed = (curLimit - 1).coerceAtLeast(1)
+    val redSpeed = curLimit + 12
     _overspeedSimActive.value = true
-    _hudState.update {
-      it.copy(
-        speedLimit = curLimit,
-        speedValue = simSpeed,
-      )
-    }
+    _hudState.update { it.copy(speedLimit = curLimit, speedValue = yellowSpeed) }
     pushHudNow(silent = true)
-    _toastMessage.value = "Đang mô phỏng quá tốc độ: $simSpeed / $curLimit km/h (tự tắt sau 12 giây)"
+    _toastMessage.value = "Mô phỏng: Vàng $yellowSpeed → Cam $orangeSpeed → Đỏ $redSpeed / $curLimit km/h"
     overspeedSimJob?.cancel()
     overspeedSimJob = scope.launch {
-      delay(12_000L)
+      delay(3_500L)
+      if (!_overspeedSimActive.value) return@launch
+      _hudState.update { it.copy(speedValue = orangeSpeed) }
+      pushHudNow(silent = true)
+      delay(3_500L)
+      if (!_overspeedSimActive.value) return@launch
+      _hudState.update { it.copy(speedValue = redSpeed) }
+      pushHudNow(silent = true)
+      delay(5_000L)
       stopOverspeedSimulation()
     }
   }

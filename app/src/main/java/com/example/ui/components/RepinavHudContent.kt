@@ -107,18 +107,19 @@ fun RepinavHudContent(
   )
 
   val activeNav = hud.distanceValue > 0
-  val overSpeed = hud.speedLimit > 0 && hud.speedValue > hud.speedLimit
+  val alertLevel = speedAlertLevel(hud.speedValue, hud.speedLimit)
   var roadBlinkOn by remember { mutableStateOf(false) }
-  LaunchedEffect(overSpeed) {
-    if (!overSpeed) {
+  LaunchedEffect(alertLevel) {
+    if (alertLevel == SpeedAlertLevel.NONE) {
       roadBlinkOn = false
       return@LaunchedEffect
     }
+    val intervalMs = alertBlinkIntervalMs(alertLevel)
     while (true) {
       roadBlinkOn = true
-      delay(280L)
+      delay(intervalMs)
       roadBlinkOn = false
-      delay(280L)
+      delay(intervalMs)
     }
   }
 
@@ -291,7 +292,8 @@ fun RepinavHudContent(
           val botRightX = w - botLeftX
           val strokeW = if (fullScreen) 12f else 6.5f
 
-          if (overSpeed) {
+          val alertBaseColor = speedAlertColor(alertLevel)
+          if (alertLevel != SpeedAlertLevel.NONE && alertBaseColor != null) {
             val roadPath = Path().apply {
               moveTo(topLeftX, topY)
               lineTo(topRightX, topY)
@@ -299,21 +301,37 @@ fun RepinavHudContent(
               lineTo(botLeftX, botY)
               close()
             }
-            val topAlpha = if (roadBlinkOn) 0.16f else 0.08f
-            val midAlpha = if (roadBlinkOn) 0.34f else 0.22f
-            val botAlpha = if (roadBlinkOn) 0.48f else 0.32f
+            val topAlpha = if (roadBlinkOn) 0.18f else 0.07f
+            val midAlpha = if (roadBlinkOn) 0.36f else 0.18f
+            val botAlpha = if (roadBlinkOn) 0.50f else 0.28f
             val roadBrush = Brush.verticalGradient(
-              0f to Color(0xFFFF172E).copy(alpha = topAlpha),
-              0.55f to Color(0xFFFF172E).copy(alpha = midAlpha),
-              1f to Color(0xFFFF172E).copy(alpha = botAlpha),
+              0f to alertBaseColor.copy(alpha = topAlpha),
+              0.55f to alertBaseColor.copy(alpha = midAlpha),
+              1f to alertBaseColor.copy(alpha = botAlpha),
               startY = topY,
               endY = botY,
             )
             drawPath(path = roadPath, brush = roadBrush)
           }
 
-          val laneBrush = if (overSpeed) {
-            Brush.verticalGradient(
+          val laneBrush = when (alertLevel) {
+            SpeedAlertLevel.YELLOW -> Brush.verticalGradient(
+              0f to Color(0xFFFEF08A),
+              0.55f to Color(0xFFEAB308),
+              0.85f to Color(0xFFEAB308),
+              1f to Color(0xFFFEF08A),
+              startY = topY,
+              endY = botY,
+            )
+            SpeedAlertLevel.ORANGE -> Brush.verticalGradient(
+              0f to Color(0xFFFED7AA),
+              0.55f to Color(0xFFFF7A00),
+              0.85f to Color(0xFFFF7A00),
+              1f to Color(0xFFFED7AA),
+              startY = topY,
+              endY = botY,
+            )
+            SpeedAlertLevel.RED -> Brush.verticalGradient(
               0f to Color(0xFFFFB3BC),
               0.55f to Color(0xFFFF172E),
               0.85f to Color(0xFFFF172E),
@@ -321,8 +339,7 @@ fun RepinavHudContent(
               startY = topY,
               endY = botY,
             )
-          } else {
-            Brush.verticalGradient(
+            SpeedAlertLevel.NONE -> Brush.verticalGradient(
               0f to RepinavLanePale,
               0.55f to RepinavLaneBlue,
               0.85f to RepinavLaneBlue,
@@ -336,7 +353,12 @@ fun RepinavHudContent(
           drawLine(laneBrush, Offset(topRightX, topY), Offset(botRightX, botY), strokeWidth = strokeW, cap = StrokeCap.Round)
 
           // Inner subtle perspective dashes (static screenshot positions when stopped)
-          val dashColor = if (overSpeed) Color(0xFFFFD6DC) else RepinavDashBlue
+          val dashColor = when (alertLevel) {
+            SpeedAlertLevel.YELLOW -> Color(0xFFFEF9C3)
+            SpeedAlertLevel.ORANGE -> Color(0xFFFFEDD5)
+            SpeedAlertLevel.RED -> Color(0xFFFFD6DC)
+            SpeedAlertLevel.NONE -> RepinavDashBlue
+          }
           listOf(0.24f, 0.72f).forEach { base ->
             val tStart = if (isMoving) (base + dashProgress) % 0.88f else base
             val tEnd = (tStart + 0.11f).coerceAtMost(0.96f)
@@ -491,7 +513,7 @@ fun RepinavHudContent(
     }
     if (fullScreen) {
       OverspeedFlashBorder(
-        active = overSpeed,
+        level = alertLevel,
         strokeWidth = 8.dp,
         cornerRadius = 0.dp,
         modifier = Modifier.matchParentSize(),
@@ -500,41 +522,73 @@ fun RepinavHudContent(
   }
 }
 
+enum class SpeedAlertLevel {
+  NONE,
+  YELLOW, // 3..5 km/h below speed limit
+  ORANGE, // 0..2 km/h below speed limit (including exact limit)
+  RED,    // Exceeding speed limit
+}
+
+fun speedAlertLevel(speed: Int, limit: Int): SpeedAlertLevel {
+  if (limit <= 0) return SpeedAlertLevel.NONE
+  return when {
+    speed > limit -> SpeedAlertLevel.RED
+    speed >= limit - 2 -> SpeedAlertLevel.ORANGE
+    speed >= limit - 5 -> SpeedAlertLevel.YELLOW
+    else -> SpeedAlertLevel.NONE
+  }
+}
+
+private fun speedAlertColor(level: SpeedAlertLevel): Color? = when (level) {
+  SpeedAlertLevel.YELLOW -> Color(0xFFFACC15)
+  SpeedAlertLevel.ORANGE -> Color(0xFFFF7A00)
+  SpeedAlertLevel.RED -> Color(0xFFFF172E)
+  SpeedAlertLevel.NONE -> null
+}
+
+private fun alertBlinkIntervalMs(level: SpeedAlertLevel): Long = when (level) {
+  SpeedAlertLevel.YELLOW -> 480L
+  SpeedAlertLevel.ORANGE -> 340L
+  SpeedAlertLevel.RED -> 280L
+  SpeedAlertLevel.NONE -> 500L
+}
+
 /**
- * Bright vivid red flashing border around the full HUD screen perimeter
- * when current speed exceeds the active speed limit.
+ * Color-coded flashing border around the full HUD screen perimeter:
+ * Yellow (-5..-3 km/h), Orange (-2..0 km/h), Red (> limit).
  */
 @Composable
 fun OverspeedFlashBorder(
-  active: Boolean,
+  level: SpeedAlertLevel,
   strokeWidth: Dp,
   cornerRadius: Dp,
   modifier: Modifier = Modifier,
 ) {
   var blinkOn by remember { mutableStateOf(false) }
-  LaunchedEffect(active) {
-    if (!active) {
+  LaunchedEffect(level) {
+    if (level == SpeedAlertLevel.NONE) {
       blinkOn = false
       return@LaunchedEffect
     }
+    val intervalMs = alertBlinkIntervalMs(level)
     while (true) {
       blinkOn = true
-      delay(280L)
+      delay(intervalMs)
       blinkOn = false
-      delay(280L)
+      delay(intervalMs)
     }
   }
-  if (active && blinkOn) {
-    val brightRed = Color(0xFFFF172E)
+  val alertColor = speedAlertColor(level)
+  if (alertColor != null && blinkOn) {
     Box(
       modifier = modifier
         .border(
           width = strokeWidth,
-          color = brightRed,
+          color = alertColor,
           shape = RoundedCornerShape(cornerRadius),
         )
         .background(
-          color = brightRed.copy(alpha = 0.08f),
+          color = alertColor.copy(alpha = 0.08f),
           shape = RoundedCornerShape(cornerRadius),
         ),
     )

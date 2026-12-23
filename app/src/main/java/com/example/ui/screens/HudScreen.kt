@@ -484,8 +484,8 @@ fun HudScreen(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-              if (overspeedSimActive) "Dừng mô phỏng quá tốc độ (đang chạy)"
-              else "Mô phỏng quá tốc độ (thử viền đỏ & loa)",
+              if (overspeedSimActive) "Dừng mô phỏng tốc độ (đang chạy)"
+              else "Mô phỏng tốc độ (Vàng → Cam → Đỏ)",
               maxLines = 1,
             )
           }

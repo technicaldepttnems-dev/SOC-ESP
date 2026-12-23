@@ -218,9 +218,13 @@ fun CydDisplayPreview(
               )
             }
           }
-          val overSpeed = page == CydTouchPage.HUD && hud.speedLimit > 0 && hud.speedValue > hud.speedLimit
+          val alertLevel = if (page == CydTouchPage.HUD) {
+            speedAlertLevel(hud.speedValue, hud.speedLimit)
+          } else {
+            SpeedAlertLevel.NONE
+          }
           OverspeedFlashBorder(
-            active = overSpeed,
+            level = alertLevel,
             strokeWidth = 5.dp,
             cornerRadius = 12.dp,
             modifier = Modifier.matchParentSize(),
