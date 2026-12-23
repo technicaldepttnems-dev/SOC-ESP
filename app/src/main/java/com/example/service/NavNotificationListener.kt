@@ -55,6 +55,26 @@ object NavigationNotificationHub {
   private val _latestEvent = MutableStateFlow<ParsedNavUpdate?>(null)
   val latestEvent: StateFlow<ParsedNavUpdate?> = _latestEvent.asStateFlow()
 
+  private val _lastFullDump = MutableStateFlow<String?>(null)
+  val lastFullDump: StateFlow<String?> = _lastFullDump.asStateFlow()
+
+  fun captureGofaFullDump(context: Context): String {
+    val sb = StringBuilder()
+    sb.appendLine("=== CYD MapHUD • DUMP com.gofa.mobile ===")
+    sb.appendLine("Time: ${NavNotificationParser.nowText()}")
+    sb.appendLine("NotifListener: granted=${isPermissionGranted(context)}, connected=${_status.value.serviceConnected}")
+    sb.appendLine("Accessibility: granted=${isAccessibilityGranted(context)}, connected=${_status.value.accessibilityConnected}")
+    sb.appendLine()
+    sb.appendLine("--- [1] ACTIVE NOTIFICATIONS ---")
+    sb.appendLine(NavNotificationListener.dumpGofaNotifications())
+    sb.appendLine()
+    sb.appendLine("--- [2] ACCESSIBILITY WINDOWS / OVERLAY ---")
+    sb.appendLine(NavOverlayAccessibilityService.dumpGofaNow())
+    val report = sb.toString().trim()
+    _lastFullDump.value = report
+    return report
+  }
+
   fun setConnected(connected: Boolean) {
     _status.update { it.copy(serviceConnected = connected) }
   }
@@ -323,8 +343,49 @@ object NavNotificationParser {
 }
 
 class NavNotificationListener : NotificationListenerService() {
+  companion object {
+    @Volatile
+    private var activeInstance: NavNotificationListener? = null
+
+    fun dumpGofaNotifications(): String {
+      val svc = activeInstance ?: return "(NotificationListener chưa kết nối)"
+      val list = runCatching { svc.activeNotifications }.getOrNull()
+        ?: return "(Không đọc được danh sách activeNotifications)"
+      val matched = list.filter { sbn ->
+        val pkg = sbn.packageName.orEmpty()
+        pkg == "com.gofa.mobile" || NavNotificationParser.isGofaPackage(pkg)
+      }
+      if (matched.isEmpty()) {
+        return "(Không có thông báo đang hiển thị từ Gofa/VietMap/WYN; tổng ${list.size} thông báo)"
+      }
+      return buildString {
+        matched.forEachIndexed { idx, sbn ->
+          val n = sbn.notification
+          appendLine("Notif #$idx: pkg=${sbn.packageName} id=${sbn.id} tag=${sbn.tag}")
+          appendLine("  channel=${n.channelId} cat=${n.category} ongoing=${sbn.isOngoing}")
+          appendLine("  ticker=${n.tickerText}")
+          appendLine("  hasContentView=${n.contentView != null} hasBigContentView=${n.bigContentView != null}")
+          val extras = n.extras
+          if (extras != null) {
+            for (key in extras.keySet().sorted()) {
+              val value = runCatching { extras.get(key) }.getOrNull()
+              val formatted = when (value) {
+                is Array<*> -> value.joinToString(" | ") { it?.toString().orEmpty() }
+                else -> value?.toString().orEmpty()
+              }.take(140)
+              if (formatted.isNotBlank()) {
+                appendLine("  extra[$key]=$formatted")
+              }
+            }
+          }
+        }
+      }.trim()
+    }
+  }
+
   override fun onListenerConnected() {
     super.onListenerConnected()
+    activeInstance = this
     NavigationNotificationHub.setConnected(true)
     // Read already-active navigation notifications immediately (useful if Gofa/Maps started first)
     runCatching {
@@ -334,7 +395,13 @@ class NavNotificationListener : NotificationListenerService() {
 
   override fun onListenerDisconnected() {
     super.onListenerDisconnected()
+    activeInstance = null
     NavigationNotificationHub.setConnected(false)
+  }
+
+  override fun onDestroy() {
+    activeInstance = null
+    super.onDestroy()
   }
 
   override fun onNotificationPosted(sbn: StatusBarNotification?) {

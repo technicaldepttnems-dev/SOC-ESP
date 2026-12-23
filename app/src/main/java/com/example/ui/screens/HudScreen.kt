@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -22,12 +25,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -35,6 +40,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DataObject
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GpsFixed
@@ -50,6 +57,7 @@ import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -62,6 +70,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -173,6 +182,8 @@ fun HudScreen(
   var streetInput by remember(hud.streetLabel) { mutableStateOf(hud.streetLabel) }
   var distInput by remember { mutableStateOf(if (hud.distanceValue > 0) hud.distanceValue.toString() else "450") }
   var showRepinavFullScreen by remember { mutableStateOf(false) }
+  var gofaDumpText by remember { mutableStateOf<String?>(null) }
+  var gofaDumpCopied by remember { mutableStateOf(false) }
 
   val openGoogleMaps = {
     val target = destination ?: DestinationTarget(label = streetInput)
@@ -781,6 +792,19 @@ fun HudScreen(
                   else "Bật đọc bong bóng Gofa / VietMap (Trợ năng)"
                 )
               }
+              OutlinedButton(
+                onClick = {
+                  gofaDumpCopied = false
+                  gofaDumpText = NavigationNotificationHub.captureGofaFullDump(context)
+                },
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("dump_gofa_btn"),
+              ) {
+                Icon(Icons.Rounded.DataObject, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Đọc hết dữ liệu com.gofa.mobile")
+              }
             }
           }
           Spacer(Modifier.height(10.dp))
@@ -1133,6 +1157,67 @@ fun HudScreen(
         }
       }
     }
+  }
+
+  val currentDump = gofaDumpText
+  if (currentDump != null) {
+    AlertDialog(
+      onDismissRequest = { gofaDumpText = null },
+      title = {
+        Text(
+          text = "Dữ liệu com.gofa.mobile",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+        )
+      },
+      text = {
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = MaterialTheme.colorScheme.surfaceContainer,
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+          modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(max = 420.dp),
+        ) {
+          Box(
+            modifier = Modifier
+              .verticalScroll(rememberScrollState())
+              .horizontalScroll(rememberScrollState())
+              .padding(10.dp),
+          ) {
+            Text(
+              text = currentDump,
+              fontFamily = JetBrainsMonoFont,
+              fontSize = 11.sp,
+              lineHeight = 15.sp,
+              color = MaterialTheme.colorScheme.onSurface,
+            )
+          }
+        }
+      },
+      confirmButton = {
+        FilledTonalButton(
+          onClick = {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText("gofa_dump", currentDump))
+            gofaDumpCopied = true
+          },
+          modifier = Modifier.testTag("copy_gofa_dump_btn"),
+        ) {
+          Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(6.dp))
+          Text(if (gofaDumpCopied) "Đã sao chép" else "Sao chép")
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { gofaDumpText = null },
+          modifier = Modifier.testTag("close_gofa_dump_btn"),
+        ) {
+          Text("Đóng")
+        }
+      },
+    )
   }
 }
 

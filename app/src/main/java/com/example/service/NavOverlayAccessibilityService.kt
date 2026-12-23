@@ -22,6 +22,86 @@ import java.util.regex.Pattern
  */
 class NavOverlayAccessibilityService : AccessibilityService() {
 
+  companion object {
+    @Volatile
+    private var activeInstance: NavOverlayAccessibilityService? = null
+
+    fun dumpGofaNow(): String {
+      val svc = activeInstance ?: return "(Dịch vụ Trợ năng chưa kết nối — hãy bật Trợ năng cho CYD MapHUD trước)"
+      val wins = runCatching { svc.windows }.getOrNull().orEmpty()
+      val sb = StringBuilder()
+      sb.appendLine("Total interactive windows: ${wins.size}")
+      var foundTarget = false
+      var nodeBudget = 240
+
+      wins.forEachIndexed { idx, win ->
+        val root = runCatching { win.root }.getOrNull()
+        val pkg = root?.packageName?.toString().orEmpty()
+        val wType = when (win.type) {
+          android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION -> "APP"
+          android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD -> "IME"
+          android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM -> "SYS"
+          android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> "A11Y_OVERLAY"
+          android.view.accessibility.AccessibilityWindowInfo.TYPE_SPLIT_SCREEN_DIVIDER -> "DIVIDER"
+          else -> "TYPE_${win.type}"
+        }
+        val b = Rect()
+        runCatching { win.getBoundsInScreen(b) }
+        sb.appendLine("Win #$idx [$wType] pkg=${pkg.ifBlank { "?" }} title=${win.title ?: ""} bounds=[${b.left},${b.top}-${b.right},${b.bottom}]")
+        if (root != null && (pkg == "com.gofa.mobile" || NavNotificationParser.isGofaPackage(pkg))) {
+          foundTarget = true
+          nodeBudget = svc.dumpTree(root, sb, depth = 1, remaining = nodeBudget)
+        }
+      }
+
+      if (!foundTarget) {
+        val activeRoot = runCatching { svc.rootInActiveWindow }.getOrNull()
+        val activePkg = activeRoot?.packageName?.toString().orEmpty()
+        sb.appendLine("ActiveRoot pkg=${activePkg.ifBlank { "?" }}")
+        if (activeRoot != null && (activePkg == "com.gofa.mobile" || NavNotificationParser.isGofaPackage(activePkg))) {
+          foundTarget = true
+          svc.dumpTree(activeRoot, sb, depth = 1, remaining = nodeBudget)
+        }
+      }
+
+      if (!foundTarget) {
+        sb.appendLine("-> Chưa thấy cửa sổ/bong bóng nào của com.gofa.mobile đang hiển thị trên màn hình.")
+      }
+      return sb.toString().trim()
+    }
+  }
+
+  private fun dumpTree(node: AccessibilityNodeInfo?, sb: StringBuilder, depth: Int, remaining: Int): Int {
+    if (node == null || depth > 14 || remaining <= 0) return remaining
+    var left = remaining - 1
+    val cls = node.className?.toString()?.substringAfterLast('.') ?: "View"
+    val vid = node.viewIdResourceName?.substringAfter(":id/", "") ?: ""
+    val txt = node.text?.toString()?.replace('\n', ' ')?.trim().orEmpty()
+    val cd = node.contentDescription?.toString()?.replace('\n', ' ')?.trim().orEmpty()
+    val r = Rect()
+    runCatching { node.getBoundsInScreen(r) }
+    val indent = "  ".repeat(depth.coerceAtMost(8))
+    sb.append(indent).append(cls)
+    if (vid.isNotEmpty()) sb.append(" #").append(vid)
+    if (txt.isNotEmpty()) sb.append(" text=\"").append(txt.take(60)).append('"')
+    if (cd.isNotEmpty()) sb.append(" cd=\"").append(cd.take(60)).append('"')
+    sb.append(" [").append(r.left).append(',').append(r.top).append('-')
+      .append(r.right).append(',').append(r.bottom).append(' ')
+      .append(r.width()).append('x').append(r.height()).append(']')
+    sb.appendLine()
+
+    val count = node.childCount
+    for (i in 0 until count) {
+      if (left <= 0) {
+        sb.append(indent).appendLine("... (đã cắt bớt)")
+        break
+      }
+      val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+      left = dumpTree(child, sb, depth + 1, left)
+    }
+    return left
+  }
+
   private data class NodeItem(
     val text: String,
     val contentDesc: String,
@@ -40,6 +120,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
 
   override fun onServiceConnected() {
     super.onServiceConnected()
+    activeInstance = this
     NavigationNotificationHub.setAccessibilityConnected(true)
     scanInteractiveWindows(force = true)
   }
@@ -64,6 +145,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
   }
 
   override fun onDestroy() {
+    activeInstance = null
     NavigationNotificationHub.setAccessibilityConnected(false)
     super.onDestroy()
   }
