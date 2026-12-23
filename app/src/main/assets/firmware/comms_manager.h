@@ -1,72 +1,110 @@
 // ============================================================================
-// comms_manager.h — Fixed Dual-Stack Bluetooth BLE GATT + Wi-Fi AP/STA Server
+// comms_manager.h — Dedicated Stable Bluetooth BLE GATT Manager (No Wi-Fi)
 // Fixes:
-//   - Disables Wi-Fi modem sleep (coexists reliably with BLE on ESP32-WROOM-32)
-//   - Uses WIFI_AP_STA during STA connect so phone never loses SoftAP setup page
-//   - Explicit SoftAP subnet 192.168.4.1 + 15s STA connect timeout + clear status
-//   - Parses new "sl" (speedLimit), "sg" (roadSign), "sd" (signDist) JSON fields
+//   - Wi-Fi completely removed (frees ~100KB heap, zero 2.4GHz RF contention!)
+//   - Thread-safe 6-slot command queue with portMUX so cfg+hud never overwrite
+//   - Newline-framed & brace-balanced RX reassembly (immune to MTU chunking)
+//   - Safe deferred advertising restart in tick() (never calls delay() in CB)
+//   - High BLE TX power (+9dBm) + 6-second supervision timeout (anti-disconnect)
 // ============================================================================
 #pragma once
 #include <Arduino.h>
-#include <WiFi.h>
-#include <WebServer.h>
 #include <Preferences.h>
 #include <ArduinoJson.h>
 #include <BLEDevice.h>
 #include <BLEServer.h>
 #include <BLEUtils.h>
 #include <BLE2902.h>
+#include <Update.h>
+#include <esp_gap_ble_api.h>
 #include "hud_ui.h"
 
-#define BLE_DEVICE_NAME   "ESP32-CYD-HUD"
-#define SERVICE_UUID      "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
-#define CHAR_UUID_RX      "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
-#define CHAR_UUID_TX      "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
-
-enum WifiModeSetting { WIFI_OFF_MODE = 0, WIFI_AP_MODE = 1, WIFI_STA_MODE = 2 };
+#define BLE_DEVICE_NAME     "ESP32-CYD-HUD"
+#define SERVICE_UUID        "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
+#define CHAR_UUID_RX        "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
+#define CHAR_UUID_TX        "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
+#define CHAR_UUID_OTA_DATA  "6E400004-B5A3-F393-E0A9-E50E24DCCA9E"
 
 struct DeviceSettings {
     uint8_t  theme = 0;        // 0..3
-    uint8_t  brightness = 85;  // 10..100
-    uint8_t  rotation = 1;     // 0..3 (1 = Landscape 320x240)
+    uint8_t  brightness = 88;  // 10..100
+    uint8_t  rotation = 0;     // 0 = Default Portrait 240x320 (0 deg)
     bool     autoDim = false;
-    uint8_t  uiStyle = 0;      // 0 = Classic Cockpit, 1 = REPINAV Light
+    uint8_t  uiStyle = 0;      // 0 = Classic HUD, 1 = REPINAV
     bool     voiceMuted = false;
     bool     bleEnabled = true;
-    uint8_t  wifiMode = WIFI_AP_MODE;
-    String   apSsid = "CYD-MapHUD";
-    String   apPass = "12345678";
-    String   staSsid = "";
-    String   staPass = "";
     uint32_t pairPin = 243208;
 };
 
 class CommsManager {
 public:
-    bool   bleConnected = false;
-    bool   wifiConnected = false;
-    String currentIp = "192.168.4.1";
-    String wifiStatusText = "AP Ready";
-    String pendingBleJson = "";
-    bool   hasPendingBleJson = false;
-    String scannedSsids[6];
-    int    scannedRssi[6];
-    int    scannedCount = 0;
-    bool   wifiScanning = false;
-    String lastBlePeer = "None";
+    static constexpr int RX_QUEUE_SIZE = 6;
+    static constexpr size_t OTA_RING_SIZE = 8192;
 
-    unsigned long staConnectStartMs = 0;
-    bool staConnecting = false;
-    bool serverStarted = false;
+    bool   bleConnected = false;
+    String lastBlePeer = "None";
+    volatile bool needRestartAdv = false;
+    unsigned long advRestartAtMs = 0;
+    volatile bool needNotifyAck = false;
+    unsigned long lastHeartbeatMs = 0;
+
+    // Wireless BLE OTA state (flushed in loop tick, never inside BLE CB)
+    volatile bool otaInProgress = false;
+    volatile bool otaFinishedOk = false;
+    volatile bool otaOverflow = false;
+    size_t otaTotalSize = 0;
+    size_t otaFlashedSize = 0;
+    size_t otaLastNotifyBytes = 0;
+    uint8_t otaProgressPct = 0;
+    String otaStatusText = "";
+    unsigned long otaRebootAtMs = 0;
+    uint8_t otaRing[OTA_RING_SIZE];
+    volatile size_t otaRingHead = 0;
+    volatile size_t otaRingTail = 0;
+    portMUX_TYPE otaMux = portMUX_INITIALIZER_UNLOCKED;
+
+    portMUX_TYPE rxMux = portMUX_INITIALIZER_UNLOCKED;
+    String rxQueue[RX_QUEUE_SIZE];
+    volatile int rxHead = 0;
+    volatile int rxTail = 0;
+    String rxAccum = "";
 
     DeviceSettings* settings = nullptr;
     HudData* hud = nullptr;
     void (*onSettingsChanged)() = nullptr;
     void (*onScreenRequest)(const String& page) = nullptr;
 
-    WebServer server{80};
     BLECharacteristic* txChar = nullptr;
     BLEServer* bleServer = nullptr;
+
+    void enqueueBleJson(const String& msg) {
+        if (msg.length() < 2) return;
+        portENTER_CRITICAL(&rxMux);
+        int next = (rxHead + 1) % RX_QUEUE_SIZE;
+        if (next != rxTail) {
+            rxQueue[rxHead] = msg;
+            rxHead = next;
+        } else {
+            // Queue full: drop oldest to keep freshest telemetry
+            rxTail = (rxTail + 1) % RX_QUEUE_SIZE;
+            rxQueue[rxHead] = msg;
+            rxHead = next;
+        }
+        portEXIT_CRITICAL(&rxMux);
+    }
+
+    bool dequeueBleJson(String& out) {
+        bool ok = false;
+        portENTER_CRITICAL(&rxMux);
+        if (rxTail != rxHead) {
+            out = rxQueue[rxTail];
+            rxQueue[rxTail] = "";
+            rxTail = (rxTail + 1) % RX_QUEUE_SIZE;
+            ok = true;
+        }
+        portEXIT_CRITICAL(&rxMux);
+        return ok;
+    }
 
     void begin(DeviceSettings* cfg, HudData* hudRef,
                void (*cfgCb)(), void (*scrCb)(const String&)) {
@@ -75,20 +113,8 @@ public:
         onSettingsChanged = cfgCb;
         onScreenRequest = scrCb;
 
-        // Critical ESP32 Wi-Fi + BLE coexistence settings
-        WiFi.persistent(false);
-        WiFi.setSleep(false);
-        WiFi.setAutoReconnect(true);
-
-        if (settings->bleEnabled) startBle();
-        setupHttpRoutes();
-        applyWifiMode(settings->wifiMode);
-    }
-
-    void ensureServerStarted() {
-        if (!serverStarted) {
-            server.begin();
-            serverStarted = true;
+        if (settings->bleEnabled) {
+            startBle();
         }
     }
 
@@ -97,16 +123,27 @@ public:
         CommsManager* mgr;
     public:
         explicit ServerCallbacks(CommsManager* m) : mgr(m) {}
-        void onConnect(BLEServer* pServer) override {
+        void onConnect(BLEServer* pServer, esp_ble_gatts_cb_param_t* param) override {
             mgr->bleConnected = true;
+            mgr->needRestartAdv = false;
             mgr->lastBlePeer = "Smartphone";
+            mgr->rxAccum = "";
+            // Request balanced connection params with generous 6s supervision timeout
+            // (prevents random scooter-mount / pocket RF dropouts)
+            pServer->updateConnParams(param->connect.remote_bda, 0x10, 0x28, 0, 600);
+            mgr->needNotifyAck = true;
         }
         void onDisconnect(BLEServer* pServer) override {
             mgr->bleConnected = false;
             mgr->lastBlePeer = "None";
-            if (mgr->settings->bleEnabled) {
-                delay(120);
-                pServer->startAdvertising();
+            mgr->rxAccum = "";
+            if (mgr->otaInProgress && !mgr->otaFinishedOk) {
+                mgr->otaOverflow = true; // Signal tick() to abort OTA safely
+            }
+            if (mgr->settings && mgr->settings->bleEnabled) {
+                // Defer advertising restart to loop tick() (never delay inside callback!)
+                mgr->needRestartAdv = true;
+                mgr->advRestartAtMs = millis() + 200UL;
             }
         }
     };
@@ -116,17 +153,72 @@ public:
     public:
         explicit RxCallbacks(CommsManager* m) : mgr(m) {}
         void onWrite(BLECharacteristic* pChar) override {
-            String val = pChar->getValue().c_str();
-            if (val.length() > 0) {
-                mgr->pendingBleJson = val;
-                mgr->hasPendingBleJson = true;
+            std::string raw = pChar->getValue();
+            if (raw.empty()) return;
+
+            for (size_t i = 0; i < raw.size(); i++) {
+                char c = raw[i];
+                if (c == '\r') continue;
+                if (c == '\n') {
+                    if (mgr->rxAccum.length() > 0) {
+                        mgr->enqueueBleJson(mgr->rxAccum);
+                        mgr->rxAccum = "";
+                    }
+                    continue;
+                }
+                if (mgr->rxAccum.length() < 512) {
+                    mgr->rxAccum += c;
+                } else {
+                    mgr->rxAccum = "";
+                }
+            }
+
+            // Fallback: if sender omitted newline and sent a complete JSON object
+            if (mgr->rxAccum.length() >= 2 &&
+                mgr->rxAccum[0] == '{' &&
+                mgr->rxAccum[mgr->rxAccum.length() - 1] == '}') {
+                mgr->enqueueBleJson(mgr->rxAccum);
+                mgr->rxAccum = "";
             }
         }
     };
 
+    class OtaDataCallbacks : public BLECharacteristicCallbacks {
+        CommsManager* mgr;
+    public:
+        explicit OtaDataCallbacks(CommsManager* m) : mgr(m) {}
+        void onWrite(BLECharacteristic* pChar) override {
+            if (!mgr->otaInProgress) return;
+            std::string raw = pChar->getValue();
+            if (raw.empty()) return;
+            const uint8_t* ptr = reinterpret_cast<const uint8_t*>(raw.data());
+            size_t len = raw.size();
+            portENTER_CRITICAL(&mgr->otaMux);
+            for (size_t i = 0; i < len; i++) {
+                size_t next = (mgr->otaRingHead + 1) % OTA_RING_SIZE;
+                if (next == mgr->otaRingTail) {
+                    mgr->otaOverflow = true;
+                    break;
+                }
+                mgr->otaRing[mgr->otaRingHead] = ptr[i];
+                mgr->otaRingHead = next;
+            }
+            portEXIT_CRITICAL(&mgr->otaMux);
+        }
+    };
+
     void startBle() {
+        if (bleServer) {
+            BLEDevice::startAdvertising();
+            return;
+        }
         BLEDevice::init(BLE_DEVICE_NAME);
         BLEDevice::setMTU(247);
+        // Max BLE TX power for reliable scooter-cockpit reception
+        esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, ESP_PWR_LVL_P9);
+        esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_P9);
+        esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_CONN_HDL0, ESP_PWR_LVL_P9);
+
         bleServer = BLEDevice::createServer();
         bleServer->setCallbacks(new ServerCallbacks(this));
 
@@ -141,12 +233,19 @@ public:
             BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR
         );
         rxChar->setCallbacks(new RxCallbacks(this));
+
+        BLECharacteristic* otaChar = service->createCharacteristic(
+            CHAR_UUID_OTA_DATA,
+            BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR
+        );
+        otaChar->setCallbacks(new OtaDataCallbacks(this));
         service->start();
 
         BLEAdvertising* adv = BLEDevice::getAdvertising();
         adv->addServiceUUID(SERVICE_UUID);
         adv->setScanResponse(true);
         adv->setMinPreferred(0x06);
+        adv->setMaxPreferred(0x12);
         adv->start();
     }
 
@@ -157,9 +256,15 @@ public:
             return;
         }
         if (bleServer) {
-            if (en) BLEDevice::startAdvertising();
-            else {
+            if (en) {
+                needRestartAdv = true;
+                advRestartAtMs = millis() + 80UL;
+            } else {
+                needRestartAdv = false;
                 BLEDevice::getAdvertising()->stop();
+                if (bleConnected) {
+                    bleServer->disconnect(bleServer->getConnId());
+                }
                 bleConnected = false;
             }
         }
@@ -170,7 +275,80 @@ public:
             bleServer->disconnect(bleServer->getConnId());
         }
         bleConnected = false;
-        if (settings->bleEnabled) BLEDevice::startAdvertising();
+        if (settings->bleEnabled) {
+            needRestartAdv = true;
+            advRestartAtMs = millis() + 200UL;
+        }
+    }
+
+    void notifyOta(const char* state, uint8_t pct, size_t rxBytes = 0, const char* msg = nullptr) {
+        if (!bleConnected || !txChar) return;
+        JsonDocument doc;
+        doc["t"] = "ota";
+        doc["st"] = state;
+        doc["p"] = pct;
+        if (rxBytes > 0) doc["rx"] = (uint32_t)rxBytes;
+        if (msg != nullptr) doc["m"] = msg;
+        String out;
+        serializeJson(doc, out);
+        txChar->setValue(out.c_str());
+        txChar->notify();
+    }
+
+    void resetOtaRing() {
+        portENTER_CRITICAL(&otaMux);
+        otaRingHead = 0;
+        otaRingTail = 0;
+        otaOverflow = false;
+        portEXIT_CRITICAL(&otaMux);
+    }
+
+    void flushOtaBuffer() {
+        if (!otaInProgress) return;
+        uint8_t local[512];
+        while (true) {
+            size_t count = 0;
+            portENTER_CRITICAL(&otaMux);
+            while (count < sizeof(local) && otaRingTail != otaRingHead) {
+                local[count++] = otaRing[otaRingTail];
+                otaRingTail = (otaRingTail + 1) % OTA_RING_SIZE;
+            }
+            portEXIT_CRITICAL(&otaMux);
+            if (count == 0) break;
+
+            size_t written = Update.write(local, count);
+            if (written != count) {
+                otaInProgress = false;
+                otaFinishedOk = false;
+                otaStatusText = "Flash write error";
+                Update.abort();
+                notifyOta("err", otaProgressPct, otaFlashedSize, "Flash write error");
+                return;
+            }
+            otaFlashedSize += written;
+            if (otaTotalSize > 0) {
+                otaProgressPct = (uint8_t)min<size_t>(100, (otaFlashedSize * 100) / otaTotalSize);
+            }
+            if (otaFlashedSize - otaLastNotifyBytes >= 4096 || otaFlashedSize >= otaTotalSize) {
+                otaLastNotifyBytes = otaFlashedSize;
+                notifyOta("prog", otaProgressPct, otaFlashedSize);
+            }
+        }
+    }
+
+    void abortOta(const char* reason) {
+        if (otaInProgress) {
+            Update.abort();
+        }
+        otaInProgress = false;
+        otaFinishedOk = false;
+        otaTotalSize = 0;
+        otaFlashedSize = 0;
+        otaLastNotifyBytes = 0;
+        otaProgressPct = 0;
+        otaStatusText = reason ? reason : "OTA aborted";
+        resetOtaRing();
+        notifyOta("err", 0, 0, otaStatusText.c_str());
     }
 
     void notifyStatus() {
@@ -183,123 +361,19 @@ public:
         doc["ad"] = settings->autoDim ? 1 : 0;
         doc["ui"] = settings->uiStyle;
         doc["vm"] = settings->voiceMuted ? 1 : 0;
-        doc["ip"] = currentIp;
-        doc["wf"] = wifiConnected ? 1 : 0;
-        doc["wm"] = settings->wifiMode;
-        doc["wst"] = wifiStatusText.substring(0, 24);
         String out;
         serializeJson(doc, out);
         txChar->setValue(out.c_str());
         txChar->notify();
-    }
-
-    void notifyWifiList() {
-        if (!bleConnected || !txChar) return;
-        JsonDocument doc;
-        doc["t"] = "wflist";
-        JsonArray arr = doc["nets"].to<JsonArray>();
-        for (int i = 0; i < scannedCount && i < 5; i++) {
-            JsonObject obj = arr.add<JsonObject>();
-            obj["s"] = scannedSsids[i].substring(0, 22);
-            obj["r"] = scannedRssi[i];
-        }
-        String out;
-        serializeJson(doc, out);
-        txChar->setValue(out.c_str());
-        txChar->notify();
-    }
-
-    // ---- Wi-Fi AP / STA Manager ----
-    void startSoftAp() {
-        IPAddress localIp(192, 168, 4, 1);
-        IPAddress gateway(192, 168, 4, 1);
-        IPAddress subnet(255, 255, 255, 0);
-        WiFi.softAPConfig(localIp, gateway, subnet);
-        WiFi.softAP(settings->apSsid.c_str(), settings->apPass.c_str(), 1, 0, 4);
-        WiFi.setTxPower(WIFI_POWER_15dBm); // Prevents USB brownout dips on CYD
-    }
-
-    void applyWifiMode(uint8_t mode) {
-        settings->wifiMode = mode;
-        staConnecting = false;
-        WiFi.setSleep(false);
-
-        if (mode == WIFI_OFF_MODE) {
-            WiFi.softAPdisconnect(true);
-            WiFi.disconnect(false);
-            WiFi.mode(WIFI_OFF);
-            wifiConnected = false;
-            currentIp = "OFF";
-            wifiStatusText = "Wi-Fi OFF";
-            return;
-        }
-
-        if (mode == WIFI_AP_MODE) {
-            WiFi.disconnect(false);
-            WiFi.mode(WIFI_AP);
-            delay(100);
-            startSoftAp();
-            currentIp = WiFi.softAPIP().toString();
-            wifiConnected = true;
-            wifiStatusText = "AP: CYD-MapHUD";
-            ensureServerStarted();
-            return;
-        }
-
-        // WIFI_STA_MODE: keep AP alive alongside STA so phone never loses access
-        WiFi.mode(WIFI_AP_STA);
-        delay(100);
-        startSoftAp();
-        ensureServerStarted();
-
-        if (settings->staSsid.length() > 0) {
-            WiFi.disconnect(false);
-            delay(80);
-            WiFi.begin(settings->staSsid.c_str(), settings->staPass.c_str());
-            WiFi.setTxPower(WIFI_POWER_15dBm);
-            staConnecting = true;
-            staConnectStartMs = millis();
-            wifiConnected = false;
-            currentIp = "192.168.4.1";
-            wifiStatusText = "Connecting " + settings->staSsid.substring(0, 14);
-        } else {
-            currentIp = WiFi.softAPIP().toString();
-            wifiConnected = true;
-            wifiStatusText = "No SSID / AP ON";
-        }
-    }
-
-    void startWifiScan() {
-        wifiScanning = true;
-        scannedCount = 0;
-        if (settings->wifiMode == WIFI_OFF_MODE) {
-            WiFi.mode(WIFI_STA);
-        } else if (settings->wifiMode == WIFI_AP_MODE) {
-            WiFi.mode(WIFI_AP_STA);
-            startSoftAp();
-        }
-        delay(60);
-        int n = WiFi.scanNetworks(false, false, false, 150);
-        for (int i = 0; i < n && scannedCount < 6; i++) {
-            String ssid = WiFi.SSID(i);
-            if (ssid.length() == 0) continue;
-            bool dup = false;
-            for (int j = 0; j < scannedCount; j++) {
-                if (scannedSsids[j] == ssid) { dup = true; break; }
-            }
-            if (dup) continue;
-            scannedSsids[scannedCount] = ssid;
-            scannedRssi[scannedCount] = WiFi.RSSI(i);
-            scannedCount++;
-        }
-        WiFi.scanDelete();
-        wifiScanning = false;
-        wifiStatusText = (scannedCount > 0) ? ("Found " + String(scannedCount) + " nets") : "No 2.4GHz found";
     }
 
     void parseIncomingJson(const String& payload) {
         JsonDocument doc;
-        if (deserializeJson(doc, payload) != DeserializationError::Ok) return;
+        DeserializationError err = deserializeJson(doc, payload);
+        if (err != DeserializationError::Ok) {
+            Serial.printf("[BLE] JSON error (%s): %s\n", err.c_str(), payload.c_str());
+            return;
+        }
         const char* type = doc["t"] | "hud";
 
         if (strcmp(type, "hud") == 0 && hud) {
@@ -321,14 +395,14 @@ public:
             if (doc["cl"].is<const char*>()) hud->clockText = doc["cl"].as<String>();
 
             bool cfgDirty = false;
-            if (doc["th"].is<int>() && settings->theme != (uint8_t)doc["th"]) {
-                settings->theme = constrain((int)doc["th"], 0, 3); cfgDirty = true;
+            if (doc["th"].is<int>() && settings->theme != (uint8_t)constrain((int)doc["th"], 0, 3)) {
+                settings->theme = (uint8_t)constrain((int)doc["th"], 0, 3); cfgDirty = true;
             }
-            if (doc["br"].is<int>() && settings->brightness != (uint8_t)doc["br"]) {
-                settings->brightness = constrain((int)doc["br"], 10, 100); cfgDirty = true;
+            if (doc["br"].is<int>() && settings->brightness != (uint8_t)constrain((int)doc["br"], 10, 100)) {
+                settings->brightness = (uint8_t)constrain((int)doc["br"], 10, 100); cfgDirty = true;
             }
-            if (doc["rt"].is<int>() && settings->rotation != (uint8_t)doc["rt"]) {
-                settings->rotation = constrain((int)doc["rt"], 0, 3); cfgDirty = true;
+            if (doc["rt"].is<int>() && settings->rotation != (uint8_t)constrain((int)doc["rt"], 0, 3)) {
+                settings->rotation = (uint8_t)constrain((int)doc["rt"], 0, 3); cfgDirty = true;
             }
             if (doc["ad"].is<int>()) {
                 bool ad = ((int)doc["ad"] == 1);
@@ -344,135 +418,101 @@ public:
             }
             if (cfgDirty && onSettingsChanged) onSettingsChanged();
         } else if (strcmp(type, "cfg") == 0 && settings) {
-            if (doc["th"].is<int>()) settings->theme = constrain((int)doc["th"], 0, 3);
-            if (doc["br"].is<int>()) settings->brightness = constrain((int)doc["br"], 10, 100);
-            if (doc["rt"].is<int>()) settings->rotation = constrain((int)doc["rt"], 0, 3);
+            if (doc["th"].is<int>()) settings->theme = (uint8_t)constrain((int)doc["th"], 0, 3);
+            if (doc["br"].is<int>()) settings->brightness = (uint8_t)constrain((int)doc["br"], 10, 100);
+            if (doc["rt"].is<int>()) settings->rotation = (uint8_t)constrain((int)doc["rt"], 0, 3);
             if (doc["ad"].is<int>()) settings->autoDim = ((int)doc["ad"] == 1);
             if (doc["ui"].is<int>()) settings->uiStyle = (uint8_t)constrain((int)doc["ui"], 0, 1);
             if (doc["vm"].is<int>()) settings->voiceMuted = ((int)doc["vm"] == 1);
             if (onSettingsChanged) onSettingsChanged();
-            notifyStatus();
-        } else if (strcmp(type, "wifi") == 0 && settings) {
-            // Configure Wi-Fi / Phone 4G Hotspot directly over Bluetooth BLE!
-            int mode = doc["m"].is<int>() ? constrain((int)doc["m"], 0, 2) : WIFI_STA_MODE;
-            if (doc["ssid"].is<const char*>()) settings->staSsid = doc["ssid"].as<String>();
-            if (doc["pass"].is<const char*>()) settings->staPass = doc["pass"].as<String>();
-            if (onSettingsChanged) onSettingsChanged();
-            applyWifiMode((uint8_t)mode);
-            notifyStatus();
-        } else if (strcmp(type, "wfscan") == 0) {
-            startWifiScan();
-            notifyWifiList();
-            notifyStatus();
+            needNotifyAck = true;
+        } else if (strcmp(type, "ota_begin") == 0) {
+            size_t sz = doc["sz"] | 0;
+            if (sz < 50000 || sz > 1966080) {
+                notifyOta("err", 0, 0, "Invalid firmware size");
+                return;
+            }
+            if (otaInProgress) {
+                Update.abort();
+            }
+            resetOtaRing();
+            otaFinishedOk = false;
+            otaTotalSize = sz;
+            otaFlashedSize = 0;
+            otaLastNotifyBytes = 0;
+            otaProgressPct = 0;
+            otaStatusText = "Preparing flash...";
+            if (!Update.begin(sz, U_FLASH)) {
+                otaInProgress = false;
+                otaStatusText = "No OTA slot. Flash 0x0 bin once!";
+                notifyOta("err", 0, 0, otaStatusText.c_str());
+                return;
+            }
+            otaInProgress = true;
+            otaStatusText = "Receiving firmware...";
+            notifyOta("ready", 0, 0);
+        } else if (strcmp(type, "ota_end") == 0) {
+            if (!otaInProgress) return;
+            flushOtaBuffer();
+            if (!otaInProgress) return;
+            if (otaTotalSize > 0 && otaFlashedSize != otaTotalSize) {
+                abortOta("Size mismatch");
+                return;
+            }
+            otaStatusText = "Verifying image...";
+            if (Update.end(true)) {
+                otaInProgress = false;
+                otaFinishedOk = true;
+                otaProgressPct = 100;
+                otaStatusText = "Update complete! Rebooting...";
+                notifyOta("ok", 100, otaFlashedSize);
+                otaRebootAtMs = millis() + 900UL;
+            } else {
+                abortOta("Verify failed");
+            }
+        } else if (strcmp(type, "ota_abort") == 0) {
+            abortOta("Cancelled");
         } else if (strcmp(type, "scr") == 0 && onScreenRequest) {
             onScreenRequest(doc["p"] | "hud");
+        } else if (strcmp(type, "ping") == 0) {
+            needNotifyAck = true;
         }
-    }
-
-    void addCorsHeaders() {
-        server.sendHeader("Access-Control-Allow-Origin", "*");
-        server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-        server.sendHeader("Access-Control-Allow-Headers", "Content-Type");
-    }
-
-    void setupHttpRoutes() {
-        server.on("/", HTTP_GET, [this]() {
-            String html = F(
-                "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'>"
-                "<title>CYD MapHUD Setup</title>"
-                "<style>body{background:#070B12;color:#E2E8F0;font-family:sans-serif;padding:20px;}"
-                ".card{background:#0E1522;border:1px solid #1F2F4A;border-radius:14px;padding:16px;max-width:420px;margin:auto;}"
-                "input,button{width:100%;padding:12px;margin-top:8px;border-radius:10px;border:1px solid #1F2F4A;box-sizing:border-box;}"
-                "input{background:#152033;color:#fff;}button{background:#22D3EE;color:#070B12;font-weight:bold;border:none;}"
-                ".note{font-size:12px;color:#8EA1BD;margin-top:10px;}</style></head><body><div class='card'>"
-                "<h2>ESP32-2432S028 MapHUD</h2>"
-                "<p>Configure 2.4GHz Wi-Fi or 4G Hotspot:</p>"
-                "<form method='POST' action='/api/wifi'>"
-                "<input name='ssid' placeholder='Wi-Fi / Hotspot Name (SSID)' required>"
-                "<input name='pass' type='password' placeholder='Password'>"
-                "<button type='submit'>Save & Connect</button></form>"
-                "<p class='note'>Note: ESP32 supports 2.4GHz networks only.</p>"
-                "</div></body></html>"
-            );
-            server.send(200, "text/html", html);
-        });
-
-        server.on("/api/status", HTTP_OPTIONS, [this]() { addCorsHeaders(); server.send(204); });
-        server.on("/api/status", HTTP_GET, [this]() {
-            addCorsHeaders();
-            JsonDocument doc;
-            doc["device"] = "ESP32-2432S028";
-            doc["fw"] = "2.1.0";
-            doc["ble"] = bleConnected;
-            doc["wifi"] = (settings->wifiMode == WIFI_AP_MODE) ? "AP" : (WiFi.status() == WL_CONNECTED ? "STA" : "AP_STA");
-            doc["ip"] = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : WiFi.softAPIP().toString();
-            doc["status"] = wifiStatusText;
-            doc["rssi"] = (WiFi.status() == WL_CONNECTED) ? WiFi.RSSI() : 0;
-            doc["theme"] = settings->theme;
-            doc["rot"] = settings->rotation;
-            doc["bright"] = settings->brightness;
-            doc["autoDim"] = settings->autoDim;
-            doc["ui"] = settings->uiStyle;
-            doc["vm"] = settings->voiceMuted;
-            String out;
-            serializeJson(doc, out);
-            server.send(200, "application/json", out);
-        });
-
-        server.on("/api/hud", HTTP_OPTIONS, [this]() { addCorsHeaders(); server.send(204); });
-        server.on("/api/hud", HTTP_POST, [this]() {
-            addCorsHeaders();
-            if (server.hasArg("plain")) parseIncomingJson(server.arg("plain"));
-            server.send(200, "application/json", "{\"ok\":true}");
-        });
-
-        server.on("/api/wifi", HTTP_POST, [this]() {
-            addCorsHeaders();
-            if (server.hasArg("plain") && server.arg("plain").startsWith("{")) {
-                JsonDocument doc;
-                if (deserializeJson(doc, server.arg("plain")) == DeserializationError::Ok) {
-                    settings->staSsid = doc["ssid"] | "";
-                    settings->staPass = doc["pass"] | "";
-                }
-            } else {
-                settings->staSsid = server.arg("ssid");
-                settings->staPass = server.arg("pass");
-            }
-            if (onSettingsChanged) onSettingsChanged();
-            applyWifiMode(WIFI_STA_MODE);
-            server.send(200, "application/json", "{\"ok\":true,\"status\":\"connecting\"}");
-        });
     }
 
     void tick() {
-        if (hasPendingBleJson) {
-            hasPendingBleJson = false;
-            parseIncomingJson(pendingBleJson);
+        String msg;
+        int processed = 0;
+        while (processed < 4 && dequeueBleJson(msg)) {
+            parseIncomingJson(msg);
+            processed++;
         }
-        if (settings->wifiMode == WIFI_STA_MODE) {
-            wl_status_t st = WiFi.status();
-            if (st == WL_CONNECTED) {
-                if (!wifiConnected || staConnecting) {
-                    wifiConnected = true;
-                    staConnecting = false;
-                    currentIp = WiFi.localIP().toString();
-                    wifiStatusText = "STA Connected";
-                    notifyStatus();
-                }
-            } else if (staConnecting && millis() - staConnectStartMs > 15000UL) {
-                staConnecting = false;
-                wifiConnected = false;
-                currentIp = WiFi.softAPIP().toString();
-                wifiStatusText = (st == WL_NO_SSID_AVAIL) ? "SSID not found" :
-                                 (st == WL_CONNECT_FAILED) ? "Wrong password" : "Timeout (2.4GHz)";
-                notifyStatus();
-            } else if (!staConnecting && wifiConnected) {
-                wifiConnected = false;
-                currentIp = WiFi.softAPIP().toString();
-                wifiStatusText = "STA Disconnected";
-                notifyStatus();
+
+        if (otaOverflow) {
+            abortOta(bleConnected ? "Buffer overflow" : "BLE disconnected");
+        } else if (otaInProgress) {
+            flushOtaBuffer();
+        }
+
+        if (otaFinishedOk && otaRebootAtMs > 0 && millis() >= otaRebootAtMs) {
+            ESP.restart();
+        }
+
+        if (needRestartAdv && millis() >= advRestartAtMs) {
+            needRestartAdv = false;
+            if (settings && settings->bleEnabled && !bleConnected) {
+                BLEDevice::startAdvertising();
             }
         }
-        if (serverStarted) server.handleClient();
+
+        if (!otaInProgress && !otaFinishedOk && needNotifyAck && bleConnected) {
+            needNotifyAck = false;
+            notifyStatus();
+        }
+
+        // Gentle 12s heartbeat while connected so Android knows firmware is alive
+        if (!otaInProgress && !otaFinishedOk && bleConnected && millis() - lastHeartbeatMs > 12000UL) {
+            lastHeartbeatMs = millis();
+            notifyStatus();
+        }
     }
 };

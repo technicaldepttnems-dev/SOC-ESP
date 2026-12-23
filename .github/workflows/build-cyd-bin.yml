@@ -35,8 +35,10 @@ jobs:
       - name: Build & merge ST7789 (2 cổng USB-C + Micro)
         run: pio run -e cyd_st7789
 
-      - name: Upload merged 0x0 BIN files
+      - name: Upload merged 0x0 & wireless BLE OTA BIN files
         uses: actions/upload-artifact@v4
         with:
-          name: CYD_MapMirror_0x0_Bins
-          path: esp32_firmware/CYD_MapMirror_*_0x0.bin
+          name: CYD_MapMirror_Bins
+          path: |
+            esp32_firmware/CYD_MapMirror_*_0x0.bin
+            esp32_firmware/CYD_MapMirror_*_ota.bin

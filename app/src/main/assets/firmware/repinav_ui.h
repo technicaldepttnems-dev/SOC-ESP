@@ -36,6 +36,8 @@ public:
     String   lastDistUnit    = "";
     bool     lastMuted       = false;
     bool     lastActiveNav   = false;
+    uint8_t  lastRoadSign    = 255;
+    int32_t  lastSignDist    = -1;
     uint8_t  dashPhase       = 0;
     unsigned long lastDashMs = 0;
 
@@ -46,6 +48,8 @@ public:
         lastClock = "";
         lastManeuver = 255;
         lastDist = -1;
+        lastRoadSign = 255;
+        lastSignDist = -1;
     }
 
     static uint16_t blend565(uint16_t c0, uint16_t c1, uint8_t t) {
@@ -169,6 +173,51 @@ public:
         }
     }
 
+    // Camera AI / Alert badge drawn directly beneath the red speed-limit circle
+    void drawCameraAlertSlot(TFT_eSPI& tft, int cx, int cy, int r, uint8_t sign, int32_t distMeters) {
+        // Erase only the badge bounding box (stays completely clear of the blue lane line!)
+        int bw = (int)roundf(r * 2.5f) + 6;
+        int bh = (int)roundf(r * 2.65f) + 6;
+        tft.fillRect(cx - bw / 2, cy - r - 3, bw, bh, COL_WHITE);
+
+        if (sign == SIGN_NONE) return;
+
+        const uint16_t RING_ORANGE = 0xEA63; // #EA4E1B
+        const uint16_t PILL_ORANGE = 0xF440; // #F58A07
+        const uint16_t BLACK       = 0x0000;
+        const uint16_t RED         = 0xE084;
+        const uint16_t AMBER       = 0xFFE0;
+
+        if (sign == SIGN_RED_LIGHT_CAM) {
+            int ringW = max(3, r / 5);
+            tft.fillCircle(cx, cy, r, RING_ORANGE);
+            tft.fillCircle(cx, cy, r - ringW, COL_WHITE);
+            int th = (int)roundf(r * 1.15f);
+            int tw = max(8, (int)roundf(r * 0.56f));
+            tft.fillRoundRect(cx - tw / 2, cy - th / 2, tw, th, 3, BLACK);
+            int lr = max(2, r / 7);
+            tft.fillCircle(cx, cy - th / 3, lr, RED);
+            tft.fillCircle(cx, cy, lr, AMBER);
+            tft.fillCircle(cx, cy + th / 3, lr, 0x07E0);
+            if (distMeters > 0) {
+                char distBuf[16];
+                if (distMeters >= 1000) snprintf(distBuf, sizeof(distBuf), "%.1fkm", distMeters / 1000.0f);
+                else snprintf(distBuf, sizeof(distBuf), "%ldm", (long)distMeters);
+                int pw = max(38, (int)roundf(r * 2.15f));
+                int ph = max(14, (int)roundf(r * 0.72f));
+                int px = cx - pw / 2;
+                int py = cy + r - ph + max(3, r / 4);
+                tft.fillRoundRect(px, py, pw, ph, ph / 2, PILL_ORANGE);
+                tft.setTextDatum(MC_DATUM);
+                tft.setTextColor(COL_WHITE);
+                tft.drawString(distBuf, cx, py + ph / 2 + 1, 1);
+            }
+        } else {
+            // Exact CCTV Speed / AI Camera badge (default for SIGN_SPEED_CAM and camera-style alerts)
+            HudUiRenderer::drawCameraAlertBadge(tft, cx, cy, r, distMeters);
+        }
+    }
+
     void drawRightButtons(TFT_eSPI& tft, int bx, int topY, int botY, int size, bool muted) {
         tft.fillRoundRect(bx, topY, size, size, 8, COL_GREEN);
         drawLayersIcon(tft, bx + size / 2, topY + size / 2, COL_WHITE);
@@ -270,6 +319,8 @@ public:
             lastClock = "";
             lastManeuver = 255;
             lastDist = -1;
+            lastRoadSign = 255;
+            lastSignDist = -1;
             lastMuted = voiceMuted;
             lastActiveNav = !activeNav;
             needsFullRedraw = false;
@@ -289,6 +340,14 @@ public:
             if (!landscape) drawSpeedLimitBadge(tft, 45, 75, 39, data.speedLimit);
             else            drawSpeedLimitBadge(tft, 48, 69, 35, data.speedLimit);
             lastLimit = data.speedLimit;
+        }
+
+        // Camera AI / Speed Cam badge directly below the red speed-limit circle
+        if (data.roadSign != lastRoadSign || data.signDist != lastSignDist) {
+            if (!landscape) drawCameraAlertSlot(tft, 36, 146, 19, data.roadSign, data.signDist);
+            else            drawCameraAlertSlot(tft, 44, 136, 21, data.roadSign, data.signDist);
+            lastRoadSign = data.roadSign;
+            lastSignDist = data.signDist;
         }
 
         if (spd != lastSpeed || data.speedUnit != lastUnit) {

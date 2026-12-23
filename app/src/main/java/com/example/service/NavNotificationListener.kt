@@ -19,7 +19,8 @@ import java.util.Locale
 import java.util.regex.Pattern
 
 data class ParsedNavUpdate(
-  val source: String, // "MAPS" or "GOFA"
+  val source: String, // "MAPS" or "GOFA" (covers Gofa, VietMap Live, WYN)
+  val appLabel: String = source,
   val packageName: String,
   val timestamp: String,
   val rawSummary: String,
@@ -87,7 +88,31 @@ object NavNotificationParser {
 
   fun isGofaPackage(pkg: String): Boolean {
     val low = pkg.lowercase(Locale.ROOT)
-    return low.contains("gofa") || low.contains("vietmap")
+    return low.contains("gofa") || low.contains("vietmap") || low.contains("wyn")
+  }
+
+  fun alertAppLabel(pkg: String): String {
+    val low = pkg.lowercase(Locale.ROOT)
+    return when {
+      low.contains("vietmap") -> "VietMap Live"
+      low.contains("gofa") -> "Gofa"
+      low.contains("wyn") -> "WYN"
+      else -> "Maps"
+    }
+  }
+
+  private fun parseManeuver(folded: String): ManeuverType? = when {
+    folded.contains("quay dau") || folded.contains("u-turn") || folded.contains("u turn") -> ManeuverType.UTURN
+    folded.contains("vong xuyen") || folded.contains("roundabout") || folded.contains("bung binh") -> ManeuverType.ROUNDABOUT
+    folded.contains("re gat trai") || folded.contains("sharp left") -> ManeuverType.SHARP_LEFT
+    folded.contains("re gat phai") || folded.contains("sharp right") -> ManeuverType.SHARP_RIGHT
+    folded.contains("chech trai") || folded.contains("slight left") || folded.contains("keep left") -> ManeuverType.SLIGHT_LEFT
+    folded.contains("chech phai") || folded.contains("slight right") || folded.contains("keep right") -> ManeuverType.SLIGHT_RIGHT
+    folded.contains("re trai") || folded.contains("turn left") -> ManeuverType.LEFT
+    folded.contains("re phai") || folded.contains("turn right") -> ManeuverType.RIGHT
+    folded.contains("den noi") || folded.contains("arriving") || folded.contains("destination") -> ManeuverType.ARRIVE
+    folded.contains("di thang") || folded.contains("continue") || folded.contains("head ") -> ManeuverType.STRAIGHT
+    else -> null
   }
 
   fun parseGoogleMaps(pkg: String, title: String, text: String, subText: String): ParsedNavUpdate? {
@@ -95,7 +120,6 @@ object NavNotificationParser {
     if (combined.isBlank()) return null
     val folded = foldAscii(combined)
 
-    // Distance to next turn (prefer title first)
     val distMatcher = DIST_PATTERN.matcher(title.ifBlank { text })
     var distVal: Int? = null
     var distUnit: String? = null
@@ -109,22 +133,8 @@ object NavNotificationParser {
       }
     }
 
-    // Maneuver detection (Vietnamese + English)
-    val maneuver = when {
-      folded.contains("quay dau") || folded.contains("u-turn") || folded.contains("u turn") -> ManeuverType.UTURN
-      folded.contains("vong xuyen") || folded.contains("roundabout") || folded.contains("bung binh") -> ManeuverType.ROUNDABOUT
-      folded.contains("re gat trai") || folded.contains("sharp left") -> ManeuverType.SHARP_LEFT
-      folded.contains("re gat phai") || folded.contains("sharp right") -> ManeuverType.SHARP_RIGHT
-      folded.contains("chech trai") || folded.contains("slight left") || folded.contains("keep left") -> ManeuverType.SLIGHT_LEFT
-      folded.contains("chech phai") || folded.contains("slight right") || folded.contains("keep right") -> ManeuverType.SLIGHT_RIGHT
-      folded.contains("re trai") || folded.contains("turn left") -> ManeuverType.LEFT
-      folded.contains("re phai") || folded.contains("turn right") -> ManeuverType.RIGHT
-      folded.contains("den noi") || folded.contains("arriving") || folded.contains("destination") -> ManeuverType.ARRIVE
-      folded.contains("di thang") || folded.contains("continue") || folded.contains("head ") -> ManeuverType.STRAIGHT
-      else -> null
-    }
+    val maneuver = parseManeuver(folded)
 
-    // ETA & remaining distance from subText/text
     val metaText = "$subText $text"
     val etaMatcher = ETA_PATTERN.matcher(metaText)
     val eta = if (etaMatcher.find()) etaMatcher.group(0) else null
@@ -146,6 +156,7 @@ object NavNotificationParser {
 
     return ParsedNavUpdate(
       source = "MAPS",
+      appLabel = "Google Maps",
       packageName = pkg,
       timestamp = timeFmt.format(Date()),
       rawSummary = combined.take(96),
@@ -175,7 +186,7 @@ object NavNotificationParser {
       }
     }
 
-    // Traffic sign / alert detection
+    // Traffic sign / alert detection (all 16 signs)
     val roadSign = when {
       folded.contains("het moi lenh cam") || folded.contains("het tat ca") || folded.contains("het lenh cam") || folded.contains("end of all") -> RoadSignType.END_ALL_RESTRICTIONS
       folded.contains("het gioi han") || folded.contains("het han che toc do") || folded.contains("end speed limit") -> RoadSignType.END_SPEED_LIMIT
@@ -195,27 +206,38 @@ object NavNotificationParser {
       else -> null
     }
 
-    // Distance to alert/camera
+    // Distance to alert/camera or turn
     var signDist: Int? = null
+    var turnDistVal: Int? = null
+    var turnDistUnit: String? = null
     val dm = DIST_PATTERN.matcher(folded)
     if (dm.find()) {
       val n = dm.group(1)?.replace(',', '.')?.toFloatOrNull()
       val u = dm.group(2)?.lowercase(Locale.ROOT) ?: "m"
       if (n != null) {
         signDist = if (u == "km") (n * 1000f).toInt() else n.toInt()
+        turnDistVal = if (u == "km" || u == "mi") n.toInt().coerceAtLeast(1) else n.toInt()
+        turnDistUnit = u
       }
     }
 
-    if (speedLimit == null && roadSign == null) return null
+    // VietMap Live / WYN may also emit turn-by-turn maneuvers directly
+    val maneuver = parseManeuver(folded)
+
+    if (speedLimit == null && roadSign == null && maneuver == null) return null
 
     return ParsedNavUpdate(
       source = "GOFA",
+      appLabel = alertAppLabel(pkg),
       packageName = pkg,
       timestamp = timeFmt.format(Date()),
       rawSummary = combined.take(96),
+      maneuver = maneuver,
+      turnDistValue = if (maneuver != null) turnDistVal else null,
+      turnDistUnit = if (maneuver != null) turnDistUnit else null,
       speedLimit = speedLimit,
       roadSign = roadSign,
-      signDistMeters = signDist,
+      signDistMeters = if (roadSign != null) signDist else null,
     )
   }
 }
@@ -235,9 +257,9 @@ class NavNotificationListener : NotificationListenerService() {
     sbn ?: return
     val pkg = sbn.packageName ?: return
     val isMaps = NavNotificationParser.isGoogleMapsPackage(pkg)
-    val isGofa = NavNotificationParser.isGofaPackage(pkg)
+    val isAlertApp = NavNotificationParser.isGofaPackage(pkg)
     // Strictly ignore all non-navigation apps immediately
-    if (!isMaps && !isGofa) return
+    if (!isMaps && !isAlertApp) return
 
     val extras = sbn.notification?.extras ?: return
     val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()

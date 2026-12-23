@@ -115,13 +115,13 @@ fun HudScreen(
   val gps by viewModel.gpsTelemetry.collectAsStateWithLifecycle()
   val destination by viewModel.activeDestination.collectAsStateWithLifecycle()
   val bleState by viewModel.bleConnectionState.collectAsStateWithLifecycle()
-  val wifiState by viewModel.wifiConnectionState.collectAsStateWithLifecycle()
+  val bgRunning by viewModel.bgServiceRunning.collectAsStateWithLifecycle()
   val touchPage by viewModel.touchPreviewPage.collectAsStateWithLifecycle()
   val listenerStatus by viewModel.listenerStatus.collectAsStateWithLifecycle()
   val appSettings by viewModel.settings.collectAsStateWithLifecycle()
 
   val bleConnected = bleState is EspConnectionState.Connected
-  val wifiConnected = wifiState is EspConnectionState.Connected
+  val wifiConnected = false
 
   val lifecycleOwner = LocalLifecycleOwner.current
   var hasNotifAccess by remember { mutableStateOf(NavigationNotificationHub.isPermissionGranted(context)) }
@@ -234,21 +234,21 @@ fun HudScreen(
           }
           StatusPill(
             text = when {
+              bleConnected && bgRunning -> "BLE • Nền"
               bleConnected -> "BLE"
-              wifiConnected -> "Wi-Fi"
               else -> "Chưa nối"
             },
             color = when {
-              bleConnected || wifiConnected -> MaterialTheme.colorScheme.secondary
+              bleConnected -> MaterialTheme.colorScheme.secondary
               else -> MaterialTheme.colorScheme.tertiary
             },
             backgroundColor = when {
-              bleConnected || wifiConnected -> MaterialTheme.colorScheme.secondaryContainer
+              bleConnected -> MaterialTheme.colorScheme.secondaryContainer
               else -> MaterialTheme.colorScheme.tertiaryContainer
             },
             onClick = onNavigateDevices,
             modifier = Modifier.testTag("header_connection_pill"),
-            contentDesc = "Trạng thái kết nối ESP32",
+            contentDesc = "Trạng thái kết nối Bluetooth ESP32",
           )
         }
       }
@@ -262,7 +262,7 @@ fun HudScreen(
           wifiConnected = wifiConnected,
           onSelectPage = viewModel::setTouchPreviewPage,
           onToggleBlePreview = viewModel::toggleCydBlePreview,
-          onSetWifiModePreview = viewModel::setCydWifiModePreview,
+          onSetWifiModePreview = {},
           onSelectTheme = viewModel::setHudTheme,
           onAdjustBrightness = viewModel::setHudBrightness,
           onToggleAutoDim = { viewModel.setAutoDimLdr(!hud.autoDimLdr) },
@@ -472,11 +472,11 @@ fun HudScreen(
         }
       }
 
-      // Auto-read Google Maps & Gofa Notifications Card (Personal Use)
+      // Auto-read Google Maps, VietMap Live, Gofa & WYN Notifications Card
       item {
         CockpitCard {
           SectionHeader(
-            title = "Tự động đọc Google Maps & Gofa",
+            title = "Tự động đọc Maps, VietMap, Gofa & WYN",
             icon = Icons.Rounded.NotificationsActive,
             trailing = {
               StatusPill(
@@ -487,6 +487,20 @@ fun HudScreen(
               )
             },
           )
+          Spacer(Modifier.height(8.dp))
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = "KHÔNG CẦN nhấn Chia sẻ! Sau khi cấp quyền đọc thông báo, bạn chỉ cần mở Google Maps, VietMap Live, Gofa hoặc WYN rồi bấm Bắt đầu dẫn đường — app sẽ tự động đọc và đẩy mũi tên, khoảng cách, tốc độ tối đa & biển báo qua Bluetooth sang ESP32.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurface,
+              modifier = Modifier.padding(10.dp),
+            )
+          }
           Spacer(Modifier.height(10.dp))
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -495,11 +509,11 @@ fun HudScreen(
           ) {
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = "Tự động đẩy lên ESP32",
+                text = "Tự động đẩy qua Bluetooth sang ESP32",
                 style = MaterialTheme.typography.bodyMedium,
               )
               Text(
-                text = "Chỉ đọc thông báo từ Google Maps và Gofa/VietMap trên máy",
+                text = "Chỉ đọc thông báo từ 4 app dẫn đường trên máy (không gửi đi đâu)",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -539,13 +553,13 @@ fun HudScreen(
               LiveNotifRow(
                 badge = "MAPS",
                 content = listenerStatus.lastMapsUpdate?.let { "${it.timestamp} • ${it.rawSummary}" }
-                  ?: "Đang chờ chỉ đường từ Google Maps...",
+                  ?: "Đang chờ thông báo dẫn đường từ Google Maps...",
                 active = listenerStatus.lastMapsUpdate != null,
               )
               LiveNotifRow(
-                badge = "GOFA",
+                badge = listenerStatus.lastGofaUpdate?.appLabel?.uppercase() ?: "CẢNH BÁO",
                 content = listenerStatus.lastGofaUpdate?.let { "${it.timestamp} • ${it.rawSummary}" }
-                  ?: "Đang chờ biển báo / tốc độ từ Gofa hoặc VietMap...",
+                  ?: "Đang chờ biển báo / tốc độ từ VietMap Live, Gofa hoặc WYN...",
                 active = listenerStatus.lastGofaUpdate != null,
               )
             }
@@ -553,11 +567,11 @@ fun HudScreen(
         }
       }
 
-      // GPS Permission / Destination Card (Google Maps Share compliant)
+      // GPS Permission / Optional Quick Google Maps Card
       item {
         CockpitCard {
           SectionHeader(
-            title = "Điểm đến & Google Maps",
+            title = "GPS & Mở nhanh Google Maps",
             icon = Icons.Rounded.Map,
             trailing = {
               if (!hasLocationPerm) {
@@ -583,8 +597,8 @@ fun HudScreen(
               val coords = if (it.latitude != null && it.longitude != null) {
                 " (${String.format(java.util.Locale.US, "%.4f, %.4f", it.latitude, it.longitude)})"
               } else ""
-              "Đang dẫn tới: ${it.label}$coords"
-            } ?: "Mở Google Maps → chọn Chia sẻ địa điểm → gửi vào CYD MapHUD để tự động tính khoảng cách, góc hướng la bàn và ETA.",
+              "Điểm đến ghim sẵn: ${it.label}$coords"
+            } ?: "Chia sẻ địa điểm là TÙY CHỌN (chỉ dùng để tính sẵn khoảng cách chim bay). Bình thường bạn chỉ cần bấm Dẫn đường trực tiếp trên Maps / VietMap / Gofa / WYN là app tự đọc.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -818,7 +832,7 @@ fun HudScreen(
             )
             Spacer(Modifier.width(10.dp))
             Text(
-              text = "Bản dùng cá nhân: ứng dụng đã bật đọc thông báo chỉ từ Google Maps và Gofa/VietMap ngay trên máy để đẩy sang ESP32-2432S028 (không gửi dữ liệu ra ngoài). Do sử dụng quyền đọc thông báo, bản APK này không đủ điều kiện đăng Google Play Creator Program.",
+              text = "Bản dùng cá nhân: ứng dụng chỉ đọc thông báo dẫn đường từ Google Maps, VietMap Live, Gofa và WYN ngay trên máy để truyền qua Bluetooth BLE sang ESP32-2432S028 (không gửi dữ liệu ra ngoài).",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

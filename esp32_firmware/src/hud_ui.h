@@ -88,7 +88,7 @@ public:
     }
 
     void drawStatusBar(TFT_eSprite& spr, int w, const HudTheme& th,
-                       bool bleConn, bool wifiConn, bool gpsLive, const String& clockTxt) {
+                       bool bleConn, bool gpsLive, const String& clockTxt) {
         spr.fillRect(0, 0, w, 26, th.surface);
         spr.drawFastHLine(0, 26, w, th.border);
 
@@ -98,19 +98,14 @@ public:
         spr.setTextColor(bleConn ? th.primary : th.textMuted);
         spr.drawString("BLE", x + 11, 13, 1);
 
-        x += 38;
-        spr.fillCircle(x + 4, 13, 3, wifiConn ? th.secondary : th.textMuted);
-        spr.setTextColor(wifiConn ? th.secondary : th.textMuted);
-        spr.drawString("WF", x + 11, 13, 1);
-
-        x += 32;
+        x += 40;
         spr.fillCircle(x + 4, 13, 3, gpsLive ? th.secondary : th.warning);
         spr.setTextColor(gpsLive ? th.secondary : th.warning);
         spr.drawString("GPS", x + 11, 13, 1);
 
         spr.setTextDatum(MC_DATUM);
         spr.setTextColor(th.textMain);
-        spr.drawString(clockTxt, w / 2 + 10, 13, 2);
+        spr.drawString(clockTxt, w / 2 + 8, 13, 2);
 
         // Touch Settings Gear badge (top-right hit area: x > w-48, y < 38)
         int gx = w - 21;
@@ -211,12 +206,107 @@ public:
         }
     }
 
+    // Shared exact Speed/AI Camera icon matching reference (orange-red ring + tilted black CCTV)
+    template <typename Gfx>
+    static void drawCctvCameraIcon(Gfx& g, int cx, int cy, int r) {
+        const uint16_t RING_ORANGE = 0xEA63; // #EA4E1B thick outer ring
+        const uint16_t WHITE       = 0xFFFF;
+        const uint16_t BLACK       = 0x0000;
+
+        int ringW = max(3, r / 5);
+        g.fillCircle(cx, cy, r, RING_ORANGE);
+        g.fillCircle(cx, cy, r - ringW, WHITE);
+
+        float s = (float)r / 30.0f; // Normalized to r=30 design grid
+        // Helper to transform camera-local coords (tilted +28 deg down-right)
+        const float cosA = 0.8829f; // cos(28 deg)
+        const float sinA = 0.4695f; // sin(28 deg)
+        auto rotX = [&](float lx, float ly) -> int {
+            return cx + (int)roundf((lx * cosA - ly * sinA) * s);
+        };
+        auto rotY = [&](float lx, float ly) -> int {
+            return cy + (int)roundf((lx * sinA + ly * cosA) * s);
+        };
+
+        // Main CCTV camera body (tilted rounded block)
+        int bx0 = rotX(-11, -7), by0 = rotY(-11, -7);
+        int bx1 = rotX(  9, -7), by1 = rotY(  9, -7);
+        int bx2 = rotX(  9,  5), by2 = rotY(  9,  5);
+        int bx3 = rotX(-11,  5), by3 = rotY(-11,  5);
+        g.fillTriangle(bx0, by0, bx1, by1, bx2, by2, BLACK);
+        g.fillTriangle(bx0, by0, bx2, by2, bx3, by3, BLACK);
+        // Slightly softened corner caps for body silhouette
+        int capR = max(1, (int)roundf(1.8f * s));
+        g.fillCircle(rotX(-10, -5), rotY(-10, -5), capR, BLACK);
+        g.fillCircle(rotX(  8, -5), rotY(  8, -5), capR, BLACK);
+        g.fillCircle(rotX(  8,  3), rotY(  8,  3), capR, BLACK);
+        g.fillCircle(rotX(-10,  3), rotY(-10,  3), capR, BLACK);
+
+        // Lens hood protruding down-right
+        int lx0 = rotX(10, -3.5f), ly0 = rotY(10, -3.5f);
+        int lx1 = rotX(15, -4.5f), ly1 = rotY(15, -4.5f);
+        int lx2 = rotX(15,  3.5f), ly2 = rotY(15,  3.5f);
+        int lx3 = rotX(10,  2.5f), ly3 = rotY(10,  2.5f);
+        g.fillTriangle(lx0, ly0, lx1, ly1, lx2, ly2, BLACK);
+        g.fillTriangle(lx0, ly0, lx2, ly2, lx3, ly3, BLACK);
+
+        // Small white indicator dot near bottom-right of camera body
+        g.fillCircle(rotX(5.0f, 1.0f), rotY(5.0f, 1.0f), max(1, (int)roundf(1.2f * s)), WHITE);
+
+        // Curved wall-mount arm + vertical wall plate (bottom-left, upright)
+        int mx = cx - (int)roundf(15.0f * s);
+        int myTop = cy + (int)roundf(2.0f * s);
+        int myBot = cy + (int)roundf(13.0f * s);
+        int plateW = max(2, (int)roundf(2.6f * s));
+        g.fillRoundRect(mx, myTop, plateW, myBot - myTop, 1, BLACK);
+
+        // Curved elbow from mount plate to camera belly
+        int ax0 = mx + plateW - 1, ay0 = cy + (int)roundf(7.5f * s);
+        int ax1 = cx - (int)roundf(8.5f * s), ay1 = cy + (int)roundf(7.0f * s);
+        int ax2 = cx - (int)roundf(5.5f * s), ay2 = cy + (int)roundf(2.5f * s);
+        g.drawWideLine(ax0, ay0, ax1, ay1, max(2, (int)roundf(4.0f * s)), BLACK, WHITE);
+        g.drawWideLine(ax1, ay1, ax2, ay2, max(2, (int)roundf(3.6f * s)), BLACK, WHITE);
+        // Collar plate under camera belly
+        g.drawWideLine(rotX(-6.0f, 5.5f), rotY(-6.0f, 5.5f),
+                       rotX(-0.5f, 5.5f), rotY(-0.5f, 5.5f),
+                       max(2, (int)roundf(2.6f * s)), BLACK, WHITE);
+    }
+
+    // Complete Speed/AI Camera badge with overlapping warm-orange distance pill
+    template <typename Gfx>
+    static void drawCameraAlertBadge(Gfx& g, int cx, int cy, int r, int32_t distMeters) {
+        const uint16_t PILL_ORANGE = 0xF440; // #F58A07 warm amber-orange
+        const uint16_t WHITE       = 0xFFFF;
+        drawCctvCameraIcon(g, cx, cy, r);
+        if (distMeters > 0) {
+            char distBuf[16];
+            if (distMeters >= 1000) {
+                snprintf(distBuf, sizeof(distBuf), "%.1fkm", distMeters / 1000.0f);
+            } else {
+                snprintf(distBuf, sizeof(distBuf), "%ldm", (long)distMeters);
+            }
+            int pw = max(38, (int)roundf(r * 2.15f));
+            int ph = max(14, (int)roundf(r * 0.72f));
+            int px = cx - pw / 2;
+            int py = cy + r - ph + max(3, r / 4);
+            g.fillRoundRect(px, py, pw, ph, ph / 2, PILL_ORANGE);
+            g.setTextDatum(MC_DATUM);
+            g.setTextColor(WHITE); // transparent bg
+            g.drawString(distBuf, cx, py + ph / 2 + 1, (r >= 26) ? 2 : 1);
+        }
+    }
+
     // Icon-only Road / Traffic Sign Card (NO text label clutter!)
     void drawRoadSignCard(TFT_eSprite& spr, int x, int y, int cw, int ch,
                           const HudData& data, const HudTheme& th) {
         bool hasAlert = (data.roadSign != SIGN_NONE);
+        bool isCamSign = (data.roadSign == SIGN_SPEED_CAM || data.roadSign == SIGN_RED_LIGHT_CAM);
+        const uint16_t RING_ORANGE = 0xEA63;
+        const uint16_t PILL_ORANGE = 0xF440;
         uint16_t borderCol = th.border;
-        if (data.roadSign == SIGN_SPEED_CAM || data.roadSign == SIGN_RED_LIGHT_CAM ||
+        if (data.roadSign == SIGN_SPEED_CAM) {
+            borderCol = RING_ORANGE;
+        } else if (data.roadSign == SIGN_RED_LIGHT_CAM ||
             data.roadSign == SIGN_NO_OVERTAKE || data.roadSign == SIGN_NO_ENTRY ||
             data.roadSign == SIGN_NO_LEFT_TURN || data.roadSign == SIGN_NO_RIGHT_TURN ||
             data.roadSign == SIGN_NO_UTURN || data.roadSign == SIGN_NO_PARKING) {
@@ -232,9 +322,9 @@ public:
 
         bool showDist = hasAlert && (data.signDist > 0);
         int cx = x + cw / 2;
-        int cy = showDist ? (y + ch / 2 - 10) : (y + ch / 2);
-        int r = min(cw / 2 - 12, showDist ? (ch / 2 - 20) : (ch / 2 - 12));
-        r = constrain(r, 26, 42);
+        int cy = showDist ? (y + ch / 2 - 7) : (y + ch / 2);
+        int r = min(cw / 2 - 12, showDist ? (ch / 2 - 16) : (ch / 2 - 12));
+        r = constrain(r, 26, 40);
 
         const uint16_t WHITE = 0xFFFF;
         const uint16_t BLACK = 0x0000;
@@ -245,17 +335,11 @@ public:
 
         switch (data.roadSign) {
             case SIGN_SPEED_CAM: {
-                spr.fillCircle(cx, cy, r, RED);
-                spr.fillCircle(cx, cy, r - 6, WHITE);
-                spr.fillRoundRect(cx - 15, cy - 9, 25, 18, 3, BLACK);
-                spr.fillTriangle(cx + 9, cy - 5, cx + 19, cy - 10, cx + 19, cy + 10, BLACK);
-                spr.fillTriangle(cx + 9, cy + 5, cx + 19, cy + 10, cx + 9, cy - 5, BLACK);
-                spr.fillCircle(cx - 3, cy, 6, th.primary);
-                spr.fillCircle(cx - 3, cy, 2, BLACK);
-                break;
+                drawCameraAlertBadge(spr, cx, cy, r, showDist ? data.signDist : 0);
+                return; // Badge already draws the overlapping orange distance pill!
             }
             case SIGN_RED_LIGHT_CAM: {
-                spr.fillCircle(cx, cy, r, RED);
+                spr.fillCircle(cx, cy, r, RING_ORANGE);
                 spr.fillCircle(cx, cy, r - 6, WHITE);
                 spr.fillRoundRect(cx - 10, cy - 20, 20, 40, 5, BLACK);
                 spr.fillCircle(cx, cy - 11, 5, RED);
@@ -392,12 +476,22 @@ public:
         // Only show distance pill if alert has a real distance
         if (showDist) {
             char distBuf[16];
-            snprintf(distBuf, sizeof(distBuf), "%ldm", (long)data.signDist);
-            spr.fillRoundRect(x + cw / 2 - 26, y + ch - 22, 52, 16, 6, th.surfaceAlt);
-            spr.drawRoundRect(x + cw / 2 - 26, y + ch - 22, 52, 16, 6, borderCol);
+            if (data.signDist >= 1000) {
+                snprintf(distBuf, sizeof(distBuf), "%.1fkm", data.signDist / 1000.0f);
+            } else {
+                snprintf(distBuf, sizeof(distBuf), "%ldm", (long)data.signDist);
+            }
+            int pw = max(52, (int)roundf(r * 1.9f));
+            int ph = 18;
+            int px = cx - pw / 2;
+            int py = isCamSign ? (cy + r - ph + 6) : (y + ch - 23);
+            uint16_t pillBg = isCamSign ? PILL_ORANGE : th.surfaceAlt;
+            uint16_t pillFg = isCamSign ? WHITE : th.textMain;
+            spr.fillRoundRect(px, py, pw, ph, ph / 2, pillBg);
+            if (!isCamSign) spr.drawRoundRect(px, py, pw, ph, ph / 2, borderCol);
             spr.setTextDatum(MC_DATUM);
-            spr.setTextColor(th.textMain); // transparent bg
-            spr.drawString(distBuf, cx, y + ch - 14, 1);
+            spr.setTextColor(pillFg); // transparent bg
+            spr.drawString(distBuf, cx, py + ph / 2 + 1, isCamSign ? 2 : 1);
         }
     }
 
@@ -440,10 +534,10 @@ public:
     }
 
     void renderHud(TFT_eSprite& spr, int w, int h, const HudData& data,
-                   uint8_t themeIdx, bool bleConn, bool wifiConn) {
+                   uint8_t themeIdx, bool bleConn) {
         const HudTheme& th = HUD_THEMES[themeIdx % 4];
         spr.fillSprite(th.bg);
-        drawStatusBar(spr, w, th, bleConn, wifiConn, data.gpsLive, data.clockText);
+        drawStatusBar(spr, w, th, bleConn, data.gpsLive, data.clockText);
 
         bool landscape = (w > h);
         if (landscape) {

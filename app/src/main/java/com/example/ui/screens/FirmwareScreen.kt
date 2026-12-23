@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,17 +32,24 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
@@ -71,6 +79,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.model.CydHardwareVariant
 import com.example.model.Esp32Protocol
+import com.example.model.EspConnectionState
+import com.example.model.OtaState
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.JetBrainsMonoFont
@@ -82,9 +92,27 @@ fun FirmwareScreen(viewModel: MainViewModel) {
   val variant by viewModel.selectedVariant.collectAsStateWithLifecycle()
   val files by viewModel.firmwareFiles.collectAsStateWithLifecycle()
   val selectedIdx by viewModel.selectedFileIndex.collectAsStateWithLifecycle()
+  val bleConn by viewModel.bleConnectionState.collectAsStateWithLifecycle()
+  val otaState by viewModel.otaState.collectAsStateWithLifecycle()
   val activeFile = files.getOrNull(selectedIdx)
   val pinout = remember(variant) { viewModel.pinoutRows() }
   val mergeCmd = remember { viewModel.mergeCommand() }
+
+  var selectedOtaUri by remember { mutableStateOf<Uri?>(null) }
+  var selectedOtaName by remember { mutableStateOf("") }
+  var selectedOtaSizeKb by remember { mutableStateOf(0L) }
+
+  val pickOtaBinLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.OpenDocument()
+  ) { uri ->
+    if (uri != null) {
+      selectedOtaUri = uri
+      viewModel.resetOtaState()
+      val meta = queryFileNameAndSize(context, uri)
+      selectedOtaName = meta.first
+      selectedOtaSizeKb = meta.second / 1024L
+    }
+  }
 
   var pendingExportContent by remember { mutableStateOf("") }
   val saveDocLauncher = rememberLauncherForActivityResult(
@@ -146,12 +174,12 @@ fun FirmwareScreen(viewModel: MainViewModel) {
                 .padding(16.dp),
             ) {
               Text(
-                text = "Firmware ESP32-2432S028 v2.0",
+                text = "Firmware ESP32-2432S028 v2.4 • BLE OTA",
                 style = MaterialTheme.typography.titleLarge,
                 color = Color.White,
               )
               Text(
-                text = "HUD tốc độ • Ngã rẽ • La bàn mượt • Cài đặt cảm ứng BLE/Wi-Fi",
+                text = "Cập nhật không dây qua Bluetooth • Camera AI • REPINAV & Classic HUD",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color(0xFF9ADCF0),
               )
@@ -160,15 +188,232 @@ fun FirmwareScreen(viewModel: MainViewModel) {
         }
       }
 
-      // Flash via esptool-js (0x0) Card
+      // Wireless BLE OTA Updater Card (Phone -> ESP32)
+      item {
+        val isBleConnected = bleConn is EspConnectionState.Connected
+        val isOtaBusy = otaState is OtaState.Preparing || otaState is OtaState.Sending || otaState is OtaState.Verifying
+        val looksLikeMerged0x0 = selectedOtaName.contains("_0x0", ignoreCase = true)
+
+        CockpitCard(borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)) {
+          SectionHeader(title = "Cập nhật Firmware không dây (BLE OTA)", icon = Icons.Rounded.SystemUpdateAlt)
+          Spacer(Modifier.height(6.dp))
+          Text(
+            text = "Chỉ cần nạp file *_0x0.bin qua máy tính 1 lần duy nhất (để bật 2 phân vùng OTA). Các lần sau chỉ cần tải CYD_MapMirror_*_ota.bin về điện thoại và nạp trực tiếp qua Bluetooth!",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Spacer(Modifier.height(10.dp))
+
+          // Connection badge
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = if (isBleConnected) {
+              MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+            } else {
+              MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+            },
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Bluetooth,
+                contentDescription = null,
+                tint = if (isBleConnected) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(Modifier.width(8.dp))
+              Text(
+                text = if (isBleConnected) {
+                  "Đã kết nối BLE: ${(bleConn as EspConnectionState.Connected).name}"
+                } else {
+                  "Chưa kết nối Bluetooth — hãy ghép nối ở tab Kết nối trước"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+              )
+            }
+          }
+
+          Spacer(Modifier.height(10.dp))
+
+          // Pick *_ota.bin button
+          OutlinedButton(
+            onClick = { pickOtaBinLauncher.launch(arrayOf("*/*")) },
+            enabled = !isOtaBusy,
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("pick_ota_bin_btn"),
+          ) {
+            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(if (selectedOtaUri == null) "Chọn file CYD_MapMirror_*_ota.bin" else "Đổi file .bin khác")
+          }
+
+          if (selectedOtaUri != null) {
+            Spacer(Modifier.height(8.dp))
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = MaterialTheme.colorScheme.surfaceContainerLowest,
+              border = BorderStroke(
+                1.dp,
+                if (looksLikeMerged0x0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
+              ),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(modifier = Modifier.padding(10.dp)) {
+                Text(
+                  text = selectedOtaName,
+                  fontFamily = JetBrainsMonoFont,
+                  fontSize = 11.sp,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = if (looksLikeMerged0x0) {
+                    "Cảnh báo: Tên file có '_0x0' — hãy chọn file *_ota.bin!"
+                  } else {
+                    "Dung lượng: ${selectedOtaSizeKb} KB (giới hạn OTA: 1875 KB)"
+                  },
+                  style = MaterialTheme.typography.labelSmall,
+                  color = if (looksLikeMerged0x0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                )
+              }
+            }
+          }
+
+          Spacer(Modifier.height(10.dp))
+
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Button(
+              onClick = {
+                selectedOtaUri?.let { viewModel.startBleOta(it, context) }
+              },
+              enabled = isBleConnected && selectedOtaUri != null && !isOtaBusy && !looksLikeMerged0x0,
+              colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.secondary,
+                contentColor = MaterialTheme.colorScheme.onSecondary,
+              ),
+              modifier = Modifier
+                .weight(1f)
+                .testTag("start_ble_ota_btn"),
+            ) {
+              Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.width(6.dp))
+              Text(if (isOtaBusy) "Đang nạp..." else "Cập nhật qua BLE")
+            }
+
+            if (isOtaBusy) {
+              OutlinedButton(
+                onClick = { viewModel.cancelBleOta() },
+                modifier = Modifier.testTag("cancel_ble_ota_btn"),
+              ) {
+                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Hủy")
+              }
+            }
+          }
+
+          // Live OTA Progress / Result Feedback
+          when (val st = otaState) {
+            OtaState.Idle -> Unit
+            OtaState.Preparing -> {
+              Spacer(Modifier.height(10.dp))
+              LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+              Spacer(Modifier.height(4.dp))
+              Text(
+                text = "Đang kiểm tra file & chuẩn bị flash ESP32...",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+            is OtaState.Sending -> {
+              Spacer(Modifier.height(10.dp))
+              LinearProgressIndicator(
+                progress = { (st.progressPct / 100f).coerceIn(0f, 1f) },
+                modifier = Modifier.fillMaxWidth(),
+              )
+              Spacer(Modifier.height(4.dp))
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = st.statusText,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+                Text(
+                  text = "${st.sentKb} / ${st.totalKb} KB",
+                  fontFamily = JetBrainsMonoFont,
+                  fontSize = 10.sp,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+            OtaState.Verifying -> {
+              Spacer(Modifier.height(10.dp))
+              LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+              Spacer(Modifier.height(4.dp))
+              Text(
+                text = "Đang xác minh ảnh firmware trên ESP32...",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+              )
+            }
+            is OtaState.Success -> {
+              Spacer(Modifier.height(10.dp))
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                  imageVector = Icons.Rounded.CheckCircle,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.secondary,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                  text = st.message,
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.secondary,
+                )
+              }
+            }
+            is OtaState.Error -> {
+              Spacer(Modifier.height(10.dp))
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                  imageVector = Icons.Rounded.ErrorOutline,
+                  contentDescription = null,
+                  tint = MaterialTheme.colorScheme.error,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                  text = st.message,
+                  style = MaterialTheme.typography.labelMedium,
+                  color = MaterialTheme.colorScheme.error,
+                )
+              }
+            }
+          }
+        }
+      }
+
+      // Flash via esptool-js (0x0) Card — Initial Setup Once
       item {
         CockpitCard(borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)) {
-          SectionHeader(title = "Nạp BIN tại địa chỉ 0x0 qua Web", icon = Icons.Rounded.Usb)
+          SectionHeader(title = "Nạp lần đầu tại 0x0 qua Web (esptool-js)", icon = Icons.Rounded.Usb)
           Spacer(Modifier.height(8.dp))
-          FlashStepRow("1", "Tải bộ mã nguồn bên dưới (hoặc dùng workflow GitHub Actions) để build thành 1 file CYD_MapMirror_0x0.bin.")
+          FlashStepRow("1", "GitHub Actions tự xuất cả 2 file: *_0x0.bin (nạp lần đầu) và *_ota.bin (cập nhật qua điện thoại).")
           FlashStepRow("2", "Cắm bo ESP32-2432S028 vào máy tính qua cáp USB truyền dữ liệu (driver CH340/CP2102).")
           FlashStepRow("3", "Mở esptool-js bằng Chrome/Edge → Connect → Chọn tốc độ 921600 baud.")
-          FlashStepRow("4", "Nhập Flash Address: 0x0 → Chọn file CYD_MapMirror_0x0.bin → Nhấn Program!")
+          FlashStepRow("4", "Nhập Flash Address: 0x0 → Chọn file CYD_MapMirror_*_0x0.bin → Nhấn Program!")
 
           Spacer(Modifier.height(10.dp))
           Surface(
@@ -435,4 +680,20 @@ private fun copyToClipboard(context: Context, label: String, text: String) {
   val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
   cm?.setPrimaryClip(ClipData.newPlainText(label, text))
   Toast.makeText(context, "Đã sao chép $label", Toast.LENGTH_SHORT).show()
+}
+
+private fun queryFileNameAndSize(context: Context, uri: Uri): Pair<String, Long> {
+  var name = uri.lastPathSegment?.substringAfterLast('/') ?: "firmware.bin"
+  var size = 0L
+  runCatching {
+    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+      if (cursor.moveToFirst()) {
+        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+        if (nameIdx >= 0) name = cursor.getString(nameIdx) ?: name
+        if (sizeIdx >= 0) size = cursor.getLong(sizeIdx)
+      }
+    }
+  }
+  return name to size
 }

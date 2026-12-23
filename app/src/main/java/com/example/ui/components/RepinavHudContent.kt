@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.HudState
+import com.example.model.RoadSignType
 import com.example.ui.theme.BeVietnamProFont
 
 private val RepinavGreen = Color(0xFF0F8A4D)
@@ -309,6 +310,24 @@ fun RepinavHudContent(
             .fillMaxSize(if (landscape) 0.88f else 0.82f)
             .padding(top = if (landscape) 8.dp else 18.dp),
         )
+
+        if (hud.roadSign != RoadSignType.NONE) {
+          val camSize = if (landscape) 38.dp else if (fullScreen) 64.dp else 44.dp
+          CameraAlertBadge(
+            sign = hud.roadSign,
+            distanceMeters = hud.signDistanceMeters,
+            badgeSize = camSize,
+            primary = RepinavLaneBlue,
+            secondary = RepinavGreen,
+            surfaceAlt = RepinavBtnGray,
+            modifier = Modifier
+              .align(Alignment.TopStart)
+              .padding(start = if (fullScreen) 4.dp else 2.dp, top = if (landscape) 0.dp else 2.dp)
+              .semantics {
+                contentDescription = "Cảnh báo ${hud.roadSign.labelVi} ${hud.signDistanceMeters} mét"
+              },
+          )
+        }
       }
 
       // Bottom Row: Green Add-Location Pin | Vietnamese Live Map Status | Gray Gear

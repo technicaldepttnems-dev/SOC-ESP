@@ -258,7 +258,6 @@ private fun CydHudContent(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         MiniDotLabel("BLE", if (bleConnected) th.primary else th.textMuted)
-        MiniDotLabel("WF", if (wifiConnected) th.secondary else th.textMuted)
         MiniDotLabel("GPS", if (hud.gpsLive) th.secondary else th.warning)
       }
       Text(
@@ -516,8 +515,10 @@ private fun NextTurnWidget(hud: HudState, modifier: Modifier = Modifier) {
 private fun RoadSignWidgetCard(hud: HudState, modifier: Modifier = Modifier) {
   val th = hud.themePreset
   val hasAlert = hud.roadSign != RoadSignType.NONE
+  val isCamSign = hud.roadSign == RoadSignType.SPEED_CAM || hud.roadSign == RoadSignType.RED_LIGHT_CAM
+  val ringOrange = Color(0xFFEA4E1B)
   val borderCol = when (hud.roadSign) {
-    RoadSignType.SPEED_CAM,
+    RoadSignType.SPEED_CAM -> ringOrange
     RoadSignType.RED_LIGHT_CAM,
     RoadSignType.NO_OVERTAKE,
     RoadSignType.NO_ENTRY,
@@ -544,29 +545,95 @@ private fun RoadSignWidgetCard(hud: HudState, modifier: Modifier = Modifier) {
       .semantics { contentDescription = "Biển báo ${hud.roadSign.labelVi}" },
     contentAlignment = Alignment.Center,
   ) {
+    if (isCamSign) {
+      CameraAlertBadge(
+        sign = hud.roadSign,
+        distanceMeters = hud.signDistanceMeters,
+        badgeSize = 68.dp,
+        primary = th.primary,
+        secondary = th.secondary,
+        surfaceAlt = th.surfaceAlt,
+      )
+    } else {
+      RoadSignCanvas(
+        sign = hud.roadSign,
+        primary = th.primary,
+        secondary = th.secondary,
+        surfaceAlt = th.surfaceAlt,
+        size = 64.dp,
+      )
+      if (hasAlert && hud.signDistanceMeters > 0) {
+        Surface(
+          shape = RoundedCornerShape(50),
+          color = th.surfaceAlt.copy(alpha = 0.92f),
+          border = BorderStroke(0.8.dp, borderCol.copy(alpha = 0.7f)),
+          modifier = Modifier.align(Alignment.BottomEnd),
+        ) {
+          Text(
+            text = formatAlertDistance(hud.signDistanceMeters),
+            fontFamily = JetBrainsMonoFont,
+            fontSize = 8.sp,
+            fontWeight = FontWeight.Bold,
+            color = th.textMain,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+private fun formatAlertDistance(meters: Int): String {
+  return if (meters >= 1000) {
+    String.format(java.util.Locale.US, "%.1fkm", meters / 1000f)
+  } else {
+    "${meters}m"
+  }
+}
+
+@Composable
+fun CameraAlertBadge(
+  sign: RoadSignType,
+  distanceMeters: Int,
+  badgeSize: Dp,
+  primary: Color,
+  secondary: Color,
+  surfaceAlt: Color,
+  modifier: Modifier = Modifier,
+) {
+  val pillOrange = Color(0xFFF58A07)
+  val showDist = distanceMeters > 0
+  Box(
+    modifier = modifier.width(badgeSize * 1.12f),
+    contentAlignment = Alignment.TopCenter,
+  ) {
     RoadSignCanvas(
-      sign = hud.roadSign,
-      primary = th.primary,
-      secondary = th.secondary,
-      surfaceAlt = th.surfaceAlt,
-      size = 64.dp,
+      sign = if (sign == RoadSignType.RED_LIGHT_CAM) RoadSignType.RED_LIGHT_CAM else RoadSignType.SPEED_CAM,
+      primary = primary,
+      secondary = secondary,
+      surfaceAlt = surfaceAlt,
+      size = badgeSize,
     )
-    if (hasAlert && hud.signDistanceMeters > 0) {
+    if (showDist) {
       Surface(
         shape = RoundedCornerShape(50),
-        color = th.surfaceAlt.copy(alpha = 0.92f),
-        border = BorderStroke(0.8.dp, borderCol.copy(alpha = 0.7f)),
+        color = pillOrange,
         modifier = Modifier
-          .align(Alignment.BottomEnd),
+          .align(Alignment.BottomCenter)
+          .padding(top = badgeSize * 0.74f),
       ) {
         Text(
-          text = "${hud.signDistanceMeters}m",
-          fontFamily = JetBrainsMonoFont,
-          fontSize = 8.sp,
+          text = formatAlertDistance(distanceMeters),
+          fontFamily = SpaceGroteskFont,
+          fontSize = (badgeSize.value * 0.21f).coerceIn(8.5f, 15f).sp,
           fontWeight = FontWeight.Bold,
-          color = th.textMain,
+          color = Color.White,
           maxLines = 1,
-          modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+          modifier = Modifier.padding(
+            horizontal = (badgeSize * 0.14f).coerceAtLeast(6.dp),
+            vertical = (badgeSize * 0.03f).coerceAtLeast(1.5.dp),
+          ),
         )
       }
     }
@@ -633,23 +700,71 @@ fun RoadSignCanvas(
 
     when (sign) {
       RoadSignType.SPEED_CAM -> {
-        drawCircle(red, radius = r, center = Offset(cx, cy))
-        drawCircle(Color.White, radius = r * 0.80f, center = Offset(cx, cy))
-        drawRoundRect(dark, topLeft = Offset(cx - r * 0.48f, cy - r * 0.28f), size = Size(r * 0.72f, r * 0.56f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f))
-        val lens = Path().apply {
-          moveTo(cx + r * 0.22f, cy - r * 0.14f)
-          lineTo(cx + r * 0.54f, cy - r * 0.30f)
-          lineTo(cx + r * 0.54f, cy + r * 0.30f)
-          lineTo(cx + r * 0.22f, cy + r * 0.14f)
+        val ringOrange = Color(0xFFEA4E1B)
+        drawCircle(ringOrange, radius = r, center = Offset(cx, cy))
+        drawCircle(Color.White, radius = r * 0.78f, center = Offset(cx, cy))
+
+        val s = r / 30f
+        val cosA = cos(28.0 * PI / 180.0).toFloat()
+        val sinA = sin(28.0 * PI / 180.0).toFloat()
+        fun pt(lx: Float, ly: Float) = Offset(
+          cx + (lx * cosA - ly * sinA) * s,
+          cy + (lx * sinA + ly * cosA) * s,
+        )
+
+        // Tilted black CCTV camera body
+        val body = Path().apply {
+          val p0 = pt(-11f, -7f)
+          val p1 = pt(9f, -7f)
+          val p2 = pt(9f, 5f)
+          val p3 = pt(-11f, 5f)
+          moveTo(p0.x, p0.y)
+          lineTo(p1.x, p1.y)
+          lineTo(p2.x, p2.y)
+          lineTo(p3.x, p3.y)
           close()
         }
-        drawPath(lens, dark)
-        drawCircle(primary, radius = r * 0.17f, center = Offset(cx - r * 0.12f, cy))
-        drawCircle(dark, radius = r * 0.08f, center = Offset(cx - r * 0.12f, cy))
+        drawPath(body, Color.Black)
+        listOf(pt(-10f, -5.5f), pt(8f, -5.5f), pt(8f, 3.5f), pt(-10f, 3.5f)).forEach {
+          drawCircle(Color.Black, radius = 1.8f * s, center = it)
+        }
+
+        // Angled lens hood protruding bottom-right
+        val hood = Path().apply {
+          val h0 = pt(10.5f, -3.5f)
+          val h1 = pt(15.5f, -4.5f)
+          val h2 = pt(15.5f, 3.5f)
+          val h3 = pt(10.5f, 2.5f)
+          moveTo(h0.x, h0.y)
+          lineTo(h1.x, h1.y)
+          lineTo(h2.x, h2.y)
+          lineTo(h3.x, h3.y)
+          close()
+        }
+        drawPath(hood, Color.Black)
+
+        // Small white indicator dot near bottom-right of body
+        drawCircle(Color.White, radius = 1.25f * s, center = pt(5.0f, 1.0f))
+
+        // Vertical wall-mount plate + curved elbow arm on bottom-left
+        val plateX = cx - 15.2f * s
+        drawRoundRect(
+          color = Color.Black,
+          topLeft = Offset(plateX, cy + 1.8f * s),
+          size = Size(2.7f * s, 11.5f * s),
+          cornerRadius = androidx.compose.ui.geometry.CornerRadius(1.2f * s),
+        )
+        val arm = Path().apply {
+          moveTo(plateX + 2.0f * s, cy + 7.5f * s)
+          quadraticTo(cx - 8.0f * s, cy + 8.0f * s, cx - 5.2f * s, cy + 2.2f * s)
+        }
+        drawPath(arm, Color.Black, style = Stroke(width = 4.2f * s, cap = StrokeCap.Round))
+        drawLine(Color.Black, pt(-6.5f, 5.8f), pt(-0.2f, 5.8f), strokeWidth = 2.6f * s, cap = StrokeCap.Round)
       }
       RoadSignType.RED_LIGHT_CAM -> {
-        drawCircle(red, radius = r, center = Offset(cx, cy))
-        drawCircle(Color.White, radius = r * 0.80f, center = Offset(cx, cy))
+        val ringOrange = Color(0xFFEA4E1B)
+        drawCircle(ringOrange, radius = r, center = Offset(cx, cy))
+        drawCircle(Color.White, radius = r * 0.78f, center = Offset(cx, cy))
         drawRoundRect(dark, topLeft = Offset(cx - r * 0.28f, cy - r * 0.56f), size = Size(r * 0.56f, r * 1.12f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(8f))
         drawCircle(red, radius = r * 0.14f, center = Offset(cx, cy - r * 0.31f))
         drawCircle(amber, radius = r * 0.14f, center = Offset(cx, cy))
@@ -997,7 +1112,7 @@ private fun CydTouchSettingsOverlay(
           Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TouchMenuTile(
               title = "Bluetooth",
-              subtitle = if (bleConnected) "Đã ghép nối" else if (hud.bleEnabledOnCyd) "Đang phát..." else "Đã tắt",
+              subtitle = if (bleConnected) "Connected" else if (hud.bleEnabledOnCyd) "Ready..." else "Disabled",
               icon = Icons.Rounded.Bluetooth,
               accent = th.primary,
               th = th,
@@ -1005,18 +1120,7 @@ private fun CydTouchSettingsOverlay(
               modifier = Modifier.weight(1f).fillMaxHeight(),
             )
             TouchMenuTile(
-              title = "Wi-Fi",
-              subtitle = hud.cydIp,
-              icon = Icons.Rounded.Wifi,
-              accent = th.secondary,
-              th = th,
-              onClick = { onSelectPage(CydTouchPage.WIFI_SETUP) },
-              modifier = Modifier.weight(1f).fillMaxHeight(),
-            )
-          }
-          Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TouchMenuTile(
-              title = "Màn hình",
+              title = "Display",
               subtitle = "${th.label} • ${hud.brightness}%",
               icon = Icons.Rounded.Palette,
               accent = th.warning,
@@ -1024,10 +1128,21 @@ private fun CydTouchSettingsOverlay(
               onClick = { onSelectPage(CydTouchPage.DISPLAY) },
               modifier = Modifier.weight(1f).fillMaxHeight(),
             )
+          }
+          Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TouchMenuTile(
-              title = "Về HUD",
-              subtitle = "Dẫn đường trực tiếp",
+              title = "UI Mode",
+              subtitle = hud.layoutMode.label,
               icon = Icons.Rounded.BrightnessMedium,
+              accent = th.secondary,
+              th = th,
+              onClick = { onSelectPage(CydTouchPage.HUD) },
+              modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+            TouchMenuTile(
+              title = "Back HUD",
+              subtitle = "Navigation",
+              icon = Icons.Rounded.Settings,
               accent = th.primary,
               th = th,
               onClick = { onSelectPage(CydTouchPage.HUD) },

@@ -219,14 +219,14 @@ data class HudState(
   val gpsLive: Boolean = false,
   val themePreset: HudThemePreset = HudThemePreset.OBSIDIAN_CYAN,
   val brightness: Int = 88,
-  val rotation: Int = 1, // 1 = 90° Landscape (320x240)
+  val rotation: Int = 0, // 0 = 0° Portrait (240x320)
   val autoDimLdr: Boolean = false,
   val layoutMode: HudLayoutMode = HudLayoutMode.CLASSIC,
   val voiceMuted: Boolean = false,
   val clockText: String = "00:00",
   val bleEnabledOnCyd: Boolean = true,
-  val wifiModeOnCyd: Int = 1, // 0=OFF, 1=AP, 2=STA
-  val cydIp: String = "192.168.4.1",
+  val wifiModeOnCyd: Int = 0,
+  val cydIp: String = "BLE",
 ) {
   fun isLandscape(): Boolean = (rotation == 1 || rotation == 3)
 
@@ -274,10 +274,27 @@ data class PinoutRow(
   val note: String,
 )
 
+sealed interface OtaState {
+  data object Idle : OtaState
+  data object Preparing : OtaState
+  data class Sending(
+    val progressPct: Int,
+    val sentKb: Int,
+    val totalKb: Int,
+    val statusText: String,
+  ) : OtaState
+  data object Verifying : OtaState
+  data class Success(val message: String) : OtaState
+  data class Error(val message: String) : OtaState
+}
+
 object Esp32Protocol {
   const val BLE_DEVICE_NAME = "ESP32-CYD-HUD"
   const val SERVICE_UUID = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
   const val CHAR_UUID_RX = "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
   const val CHAR_UUID_TX = "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
+  const val CHAR_UUID_OTA_DATA = "6E400004-B5A3-F393-E0A9-E50E24DCCA9E"
   const val ESPTOOL_JS_URL = "https://espressif.github.io/esptool-js/"
+  const val MAX_OTA_BYTES = 1_966_080 // 1.875 MB (min_spiffs.csv dual-OTA slot)
+  const val MIN_OTA_BYTES = 50_000
 }

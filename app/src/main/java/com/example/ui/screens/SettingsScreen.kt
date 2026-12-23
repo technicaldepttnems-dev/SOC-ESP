@@ -126,7 +126,7 @@ fun SettingsScreen(
           Spacer(Modifier.height(8.dp))
           ToggleRow(
             title = "Tự động đẩy dữ liệu định kỳ",
-            subtitle = "Gửi tốc độ, ngã rẽ, la bàn khi đã kết nối BLE/Wi-Fi",
+            subtitle = "Gửi tốc độ, ngã rẽ, biển báo qua Bluetooth BLE",
             checked = settings.autoSync,
             onCheckedChange = viewModel::updateAutoSync,
             testTag = "auto_sync_switch",

@@ -1,10 +1,10 @@
 // ============================================================================
-// main.cpp — ESP32-2432S028 (CYD 2.8" 240x320) Luxury MapHUD Firmware v2.0
-// Features:
-//   - Anti-flicker TFT_eSprite luxury HUD (Speed, Next Turn, Smooth Compass)
-//   - Dual-stack Bluetooth BLE GATT + Wi-Fi AP/STA + Web Setup Portal
-//   - Touch-screen Settings & Pairing UI (XPT2046 HSPI pins)
-//   - Persistent NVS Preferences + LDR Auto-Dimming + RGB Status LED
+// main.cpp — ESP32-2432S028 (CYD 2.8" 240x320) BLE-Only MapHUD Firmware v2.3
+// Fixes:
+//   - BLE-only (no Wi-Fi): frees ~100KB heap, eliminates RF dropouts
+//   - Default Classic HUD orientation = 0 deg (Portrait 240x320)
+//   - Instant REPINAV <-> Classic HUD switching (safe sprite reuse, never hangs!)
+//   - Full redraw forced whenever screen or uiStyle changes
 // ============================================================================
 #include <Arduino.h>
 #include <SPI.h>
@@ -44,8 +44,69 @@ TouchSettingsUi touchUi;
 
 unsigned long lastFrameMs = 0;
 unsigned long lastTouchMs = 0;
-int screenW = 320;
-int screenH = 240;
+int screenW = 240;
+int screenH = 320;
+int curSprW = 0;
+int curSprH = 0;
+int lastPwm = -1;
+uint8_t lastUiStyle = 255;
+UiScreen lastUiScreen = SCR_HUD;
+bool otaScreenShown = false;
+int lastOtaPct = -1;
+String lastOtaText = "";
+
+void drawOtaProgressScreen(uint8_t pct, size_t rxBytes, size_t totalBytes, const String& statusText, bool doneOk) {
+    const uint16_t BG     = 0x0042;
+    const uint16_t CARD   = 0x08A4;
+    const uint16_t ACCENT = doneOk ? 0x0DE0 : 0x269D;
+    const uint16_t TRACK  = 0x19B0;
+    const uint16_t WHITE  = 0xFFFF;
+    const uint16_t MUTED  = 0x84B4;
+
+    if (!otaScreenShown) {
+        tft.setSwapBytes(false);
+        tft.fillScreen(BG);
+        tft.setTextDatum(MC_DATUM);
+        tft.setTextColor(ACCENT);
+        tft.drawString("FIRMWARE UPDATE", screenW / 2, screenH / 2 - 64, 4);
+        tft.fillRoundRect(20, screenH / 2 - 14, screenW - 40, 22, 11, TRACK);
+        tft.setTextColor(MUTED);
+        tft.drawString("Do not power off ESP32", screenW / 2, screenH / 2 + 58, 2);
+        otaScreenShown = true;
+        lastOtaPct = -1;
+        lastOtaText = "";
+    }
+
+    if ((int)pct != lastOtaPct) {
+        int barW = screenW - 44;
+        int fillW = (barW * constrain((int)pct, 0, 100)) / 100;
+        tft.fillRoundRect(22, screenH / 2 - 12, barW, 18, 9, TRACK);
+        if (fillW > 4) {
+            tft.fillRoundRect(22, screenH / 2 - 12, fillW, 18, 9, ACCENT);
+        }
+        char pBuf[24];
+        snprintf(pBuf, sizeof(pBuf), "%u%%", pct);
+        tft.fillRect(screenW / 2 - 50, screenH / 2 - 44, 100, 24, BG);
+        tft.setTextDatum(MC_DATUM);
+        tft.setTextColor(WHITE);
+        tft.drawString(pBuf, screenW / 2, screenH / 2 - 32, 4);
+
+        char kbBuf[32];
+        snprintf(kbBuf, sizeof(kbBuf), "%u / %u KB", (unsigned)(rxBytes / 1024), (unsigned)(totalBytes / 1024));
+        tft.fillRect(16, screenH / 2 + 16, screenW - 32, 18, BG);
+        tft.setTextColor(MUTED);
+        tft.drawString(kbBuf, screenW / 2, screenH / 2 + 25, 2);
+        lastOtaPct = (int)pct;
+    }
+
+    if (statusText != lastOtaText) {
+        tft.fillRect(10, screenH / 2 + 34, screenW - 20, 16, BG);
+        tft.setTextDatum(MC_DATUM);
+        tft.setTextColor(doneOk ? 0x0DE0 : WHITE);
+        tft.drawString(statusText, screenW / 2, screenH / 2 + 42, 1);
+        lastOtaText = statusText;
+    }
+}
 
 void setLed(bool r, bool g, bool b) {
     // Active LOW on ESP32-2432S028
@@ -63,9 +124,6 @@ void saveSettings() {
     prefs.putUChar("uiStyle", settings.uiStyle);
     prefs.putBool("voiceMute", settings.voiceMuted);
     prefs.putBool("bleEn", settings.bleEnabled);
-    prefs.putUChar("wifiMode", settings.wifiMode);
-    prefs.putString("staSsid", settings.staSsid);
-    prefs.putString("staPass", settings.staPass);
     prefs.end();
 }
 
@@ -73,15 +131,33 @@ void loadSettings() {
     prefs.begin("cyd_hud", true);
     settings.theme = prefs.getUChar("theme", 0);
     settings.brightness = prefs.getUChar("bright", 88);
-    settings.rotation = prefs.getUChar("rot", 1);
+    // Default Classic HUD orientation = 0 deg (Portrait 240x320)
+    settings.rotation = prefs.getUChar("rot", 0);
     settings.autoDim = prefs.getBool("autoDim", false);
     settings.uiStyle = prefs.getUChar("uiStyle", 0);
     settings.voiceMuted = prefs.getBool("voiceMute", false);
     settings.bleEnabled = prefs.getBool("bleEn", true);
-    settings.wifiMode = prefs.getUChar("wifiMode", WIFI_AP_MODE);
-    settings.staSsid = prefs.getString("staSsid", "");
-    settings.staPass = prefs.getString("staPass", "");
     prefs.end();
+}
+
+void ensureSpriteMatchesScreen() {
+    if (spr.created() && curSprW == screenW && curSprH == screenH) {
+        return; // Reuse existing sprite — zero heap fragmentation!
+    }
+    if (spr.created()) {
+        spr.deleteSprite();
+    }
+    spr.setColorDepth(8);
+    void* ptr = spr.createSprite(screenW, screenH);
+    if (ptr != nullptr) {
+        curSprW = screenW;
+        curSprH = screenH;
+    } else {
+        curSprW = 0;
+        curSprH = 0;
+        Serial.printf("[TFT] Sprite alloc failed (%dx%d), free heap=%u\n",
+                      screenW, screenH, ESP.getFreeHeap());
+    }
 }
 
 void applyRotation(uint8_t rot) {
@@ -90,11 +166,9 @@ void applyRotation(uint8_t rot) {
     ts.setRotation(settings.rotation);
     screenW = tft.width();
     screenH = tft.height();
-    spr.deleteSprite();
-    // 8-bit sprite uses ~76 KB RAM (safe alongside simultaneous BLE + Wi-Fi stacks)
-    spr.setColorDepth(8);
-    spr.createSprite(screenW, screenH);
+    ensureSpriteMatchesScreen();
     repinavRenderer.invalidate();
+    lastUiStyle = 255; // Force immediate full redraw on next frame
 }
 
 void applyBacklight() {
@@ -104,7 +178,10 @@ void applyBacklight() {
         pct = map(constrain(ldr, 100, 3800), 100, 3800, 100, 22);
     }
     int pwm = map(constrain(pct, 10, 100), 0, 100, 0, 255);
-    ledcWrite(0, pwm);
+    if (pwm != lastPwm) {
+        lastPwm = pwm;
+        ledcWrite(0, pwm);
+    }
 }
 
 void handleTouchInput() {
@@ -113,7 +190,6 @@ void handleTouchInput() {
     lastTouchMs = millis();
 
     TS_Point p = ts.getPoint();
-    // Standard CYD resistive calibration mapped to active rotation
     int tx = map(p.x, 220, 3750, 0, screenW);
     int ty = map(p.y, 240, 3820, 0, screenH);
     tx = constrain(tx, 0, screenW - 1);
@@ -124,11 +200,12 @@ void handleTouchInput() {
     bool dirty = touchUi.handleTouch(tx, ty, screenW, screenH, settings, comms, applyRotation);
     if (touchUi.currentScreen != prevScreen || settings.uiStyle != prevUi) {
         repinavRenderer.invalidate();
+        lastUiStyle = 255;
     }
     if (dirty) {
         saveSettings();
         applyBacklight();
-        comms.notifyStatus();
+        comms.needNotifyAck = true;
     }
 }
 
@@ -168,47 +245,80 @@ void setup() {
             applyRotation(settings.rotation);
             applyBacklight();
             repinavRenderer.invalidate();
+            lastUiStyle = 255;
             saveSettings();
         },
         [](const String& page) {
             touchUi.currentScreen = (page == "settings") ? SCR_SETTINGS : SCR_HUD;
             repinavRenderer.invalidate();
+            lastUiStyle = 255;
         }
     );
 
     lastFrameMs = millis();
-    Serial.println("[CYD MapHUD v2.2] Ready! Flash offset 0x0 via esptool-js.");
+    Serial.printf("[CYD MapHUD v2.3 BLE-Only] Ready! Free heap=%u\n", ESP.getFreeHeap());
 }
 
 void loop() {
     comms.tick();
+
+    if (comms.otaInProgress || comms.otaFinishedOk) {
+        drawOtaProgressScreen(comms.otaProgressPct, comms.otaFlashedSize,
+                              comms.otaTotalSize, comms.otaStatusText, comms.otaFinishedOk);
+        setLed(false, comms.otaFinishedOk, !comms.otaFinishedOk); // Blue while flashing, Green when done
+        return;
+    } else if (otaScreenShown) {
+        otaScreenShown = false;
+        lastUiStyle = 255;
+        repinavRenderer.invalidate();
+    }
+
     handleTouchInput();
 
     unsigned long now = millis();
-    if (now - lastFrameMs >= 33) { // ~30 FPS smooth gauges & compass
+    if (now - lastFrameMs >= 33) { // ~30 FPS smooth HUD
         float dt = (now - lastFrameMs) / 1000.0f;
         lastFrameMs = now;
 
         applyBacklight();
         hudRenderer.updateSmoothing(hudData, dt);
 
+        bool modeChanged = (settings.uiStyle != lastUiStyle || touchUi.currentScreen != lastUiScreen);
+
         if (touchUi.currentScreen == SCR_HUD) {
             if (settings.uiStyle == 1) {
+                if (modeChanged) repinavRenderer.invalidate();
                 repinavRenderer.render(tft, screenW, screenH, hudData,
                                        hudRenderer.smoothSpeed, settings.voiceMuted);
             } else {
-                hudRenderer.renderHud(spr, screenW, screenH, hudData,
-                                      settings.theme, comms.bleConnected, comms.wifiConnected);
-                spr.pushSprite(0, 0);
+                ensureSpriteMatchesScreen();
+                if (modeChanged) {
+                    tft.setSwapBytes(false);
+                    tft.fillScreen(HUD_THEMES[settings.theme % 4].bg);
+                }
+                if (spr.created()) {
+                    hudRenderer.renderHud(spr, screenW, screenH, hudData,
+                                          settings.theme, comms.bleConnected);
+                    spr.pushSprite(0, 0);
+                }
             }
         } else {
-            touchUi.render(spr, screenW, screenH, settings, comms);
-            spr.pushSprite(0, 0);
+            ensureSpriteMatchesScreen();
+            if (modeChanged) {
+                tft.setSwapBytes(false);
+                tft.fillScreen(HUD_THEMES[settings.theme % 4].bg);
+            }
+            if (spr.created()) {
+                touchUi.render(spr, screenW, screenH, settings, comms);
+                spr.pushSprite(0, 0);
+            }
         }
 
-        // Subtle RGB status indicator
+        lastUiStyle = settings.uiStyle;
+        lastUiScreen = touchUi.currentScreen;
+
+        // Subtle RGB status indicator: Green = BLE Connected, Red = Waiting
         if (comms.bleConnected) setLed(false, true, false);
-        else if (comms.wifiConnected) setLed(false, false, true);
         else setLed(true, false, false);
     }
 }

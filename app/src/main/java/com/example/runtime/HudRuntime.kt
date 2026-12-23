@@ -1,0 +1,709 @@
+package com.example.runtime
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.Manifest
+import android.net.Uri
+import androidx.core.content.ContextCompat
+import com.example.data.GoogleMapsShareParser
+import com.example.data.PreferencesRepository
+import com.example.data.StoredSettings
+import com.example.hardware.Esp32BleClient
+import com.example.hardware.GpsTelemetryEngine
+import com.example.model.BleDeviceItem
+import com.example.model.CydTouchPage
+import com.example.model.DestinationTarget
+import com.example.model.EspConnectionState
+import com.example.model.Esp32Protocol
+import com.example.model.GpsTelemetry
+import com.example.model.HudLayoutMode
+import com.example.model.HudState
+import com.example.model.HudThemePreset
+import com.example.model.ManeuverType
+import com.example.model.OtaState
+import com.example.model.PacketLogEntry
+import com.example.model.RoadSignType
+import com.example.service.HudSyncService
+import com.example.service.ListenerStatus
+import com.example.service.NavigationNotificationHub
+import com.example.ui.theme.AppThemeMode
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/**
+ * Process-scoped runtime hosting BLE GATT, GPS telemetry, NotificationListener
+ * aggregation, and the periodic ESP32 push loop so background syncing keeps
+ * working seamlessly even when the screen turns off or Google Maps is open.
+ */
+object HudRuntime {
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+  private val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+  private val logTimeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+
+  @Volatile
+  private var initialized = false
+  private var appContext: Context? = null
+
+  lateinit var prefsRepo: PreferencesRepository
+    private set
+  lateinit var gpsEngine: GpsTelemetryEngine
+    private set
+  lateinit var bleClient: Esp32BleClient
+    private set
+
+  private val _settings = MutableStateFlow(StoredSettings())
+  val settings: StateFlow<StoredSettings> = _settings.asStateFlow()
+
+  private val _hudState = MutableStateFlow(HudState(clockText = timeFmt.format(Date())))
+  val hudState: StateFlow<HudState> = _hudState.asStateFlow()
+
+  private val _activeDestination = MutableStateFlow<DestinationTarget?>(null)
+  val activeDestination: StateFlow<DestinationTarget?> = _activeDestination.asStateFlow()
+
+  private val _packetLog = MutableStateFlow<List<PacketLogEntry>>(emptyList())
+  val packetLog: StateFlow<List<PacketLogEntry>> = _packetLog.asStateFlow()
+
+  private val _touchPreviewPage = MutableStateFlow(CydTouchPage.HUD)
+  val touchPreviewPage: StateFlow<CydTouchPage> = _touchPreviewPage.asStateFlow()
+
+  private val _toastMessage = MutableStateFlow<String?>(null)
+  val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
+
+  private val _bgServiceRunning = MutableStateFlow(false)
+  val bgServiceRunning: StateFlow<Boolean> = _bgServiceRunning.asStateFlow()
+
+  private val _otaState = MutableStateFlow<OtaState>(OtaState.Idle)
+  val otaState: StateFlow<OtaState> = _otaState.asStateFlow()
+
+  val gpsTelemetry: StateFlow<GpsTelemetry> get() = gpsEngine.telemetry
+  val bleDevices: StateFlow<List<BleDeviceItem>> get() = bleClient.devices
+  val bleConnectionState: StateFlow<EspConnectionState> get() = bleClient.connectionState
+  val listenerStatus: StateFlow<ListenerStatus> get() = NavigationNotificationHub.status
+
+  private var syncLoopJob: Job? = null
+  private var otaJob: Job? = null
+  @Volatile
+  private var otaBusy = false
+  @Volatile
+  private var otaReadySignal: CompletableDeferred<Pair<Boolean, String?>>? = null
+  @Volatile
+  private var otaDoneSignal: CompletableDeferred<Pair<Boolean, String?>>? = null
+
+  @Synchronized
+  fun init(context: Context) {
+    if (initialized) return
+    val app = context.applicationContext
+    appContext = app
+    prefsRepo = PreferencesRepository(app)
+    gpsEngine = GpsTelemetryEngine(app)
+    bleClient = Esp32BleClient(app)
+    initialized = true
+
+    scope.launch {
+      prefsRepo.settingsFlow.collect { stored ->
+        _settings.value = stored
+        _hudState.update {
+          it.copy(
+            speedUnit = if (stored.useMph) "mph" else "km/h",
+            distanceUnit = if (stored.useImperialDist) "ft" else "m",
+            themePreset = HudThemePreset.fromCode(stored.hudThemeCode),
+            brightness = stored.hudBrightness,
+            rotation = stored.hudRotation,
+            autoDimLdr = stored.hudAutoDim,
+            layoutMode = HudLayoutMode.fromCode(stored.hudLayoutCode),
+            voiceMuted = stored.hudVoiceMuted,
+          )
+        }
+      }
+    }
+
+    // Real GPS telemetry with +4 km/h calibration offset while moving
+    scope.launch {
+      gpsEngine.telemetry.collect { gps ->
+        val stored = _settings.value
+        val calibratedKmh = if (gps.speedKmh >= 1.0f) gps.speedKmh + 4.0f else 0f
+        val displaySpeed = if (stored.useMph) (calibratedKmh * 0.621371f) else calibratedKmh
+        val dest = _activeDestination.value
+        var distVal = _hudState.value.distanceValue
+        var distUnit = _hudState.value.distanceUnit
+        var bearing = -1f
+        var remainText = _hudState.value.remainingText
+        var etaText = _hudState.value.etaText
+        var progress = _hudState.value.distanceProgress
+
+        if (gps.hasFix && gps.latitude != null && gps.longitude != null &&
+          dest?.latitude != null && dest.longitude != null
+        ) {
+          val (distMeters, destBearing) = GpsTelemetryEngine.distanceAndBearing(
+            gps.latitude, gps.longitude, dest.latitude, dest.longitude
+          )
+          bearing = destBearing
+          if (stored.useImperialDist) {
+            val miles = distMeters / 1609.34f
+            if (miles >= 0.5f) {
+              distVal = (miles * 10f).roundToInt() / 10
+              distUnit = "mi"
+              remainText = String.format(Locale.US, "%.1f mi", miles)
+            } else {
+              distVal = (distMeters * 3.28084f).roundToInt()
+              distUnit = "ft"
+              remainText = "$distVal ft"
+            }
+          } else {
+            if (distMeters >= 1000f) {
+              val km = distMeters / 1000f
+              distVal = km.roundToInt()
+              distUnit = "km"
+              remainText = String.format(Locale.US, "%.1f km", km)
+            } else {
+              distVal = distMeters.roundToInt()
+              distUnit = "m"
+              remainText = "$distVal m"
+            }
+          }
+          progress = (1f - (distMeters / 1000f).coerceIn(0f, 1f))
+          val speedMps = (gps.speedKmh / 3.6f).coerceAtLeast(1.5f)
+          val etaMillis = System.currentTimeMillis() + ((distMeters / speedMps) * 1000f).toLong()
+          etaText = timeFmt.format(Date(etaMillis))
+        }
+
+        _hudState.update {
+          it.copy(
+            speedValue = displaySpeed.roundToInt(),
+            speedUnit = if (stored.useMph) "mph" else "km/h",
+            headingDeg = gps.headingDeg,
+            bearingDeg = bearing,
+            distanceValue = distVal,
+            distanceUnit = distUnit,
+            distanceProgress = progress,
+            remainingText = remainText,
+            etaText = etaText,
+            gpsLive = gps.hasFix,
+            clockText = timeFmt.format(Date()),
+          )
+        }
+      }
+    }
+
+    // Receive touch-screen setting changes & OTA events from ESP32 via BLE Notify
+    scope.launch {
+      bleClient.incomingAck.collect { ackJson ->
+        logPacket("BLE", "RX", ackJson, true)
+        runCatching {
+          val obj = JSONObject(ackJson)
+          if (obj.optString("t") == "ota") {
+            val st = obj.optString("st")
+            val pct = obj.optInt("p", 0)
+            val msg = obj.optString("m").takeIf { it.isNotBlank() }
+            when (st) {
+              "ready" -> otaReadySignal?.complete(true to null)
+              "prog" -> {
+                val cur = _otaState.value
+                if (cur is OtaState.Sending) {
+                  _otaState.value = cur.copy(
+                    progressPct = pct.coerceIn(0, 100),
+                    statusText = "Đang ghi flash trên ESP32 ($pct%)...",
+                  )
+                }
+              }
+              "ok" -> otaDoneSignal?.complete(true to null)
+              "err" -> {
+                val errText = msg ?: "Lỗi OTA trên ESP32"
+                otaReadySignal?.complete(false to errText)
+                otaDoneSignal?.complete(false to errText)
+                if (otaBusy) {
+                  _otaState.value = OtaState.Error(errText)
+                }
+              }
+            }
+            return@collect
+          }
+          val th = obj.optInt("th", _hudState.value.themePreset.code)
+          val br = obj.optInt("br", _hudState.value.brightness)
+          val rt = obj.optInt("rt", _hudState.value.rotation)
+          val ad = obj.optInt("ad", if (_hudState.value.autoDimLdr) 1 else 0) == 1
+          val ui = obj.optInt("ui", _hudState.value.layoutMode.code)
+          val vm = obj.optInt("vm", if (_hudState.value.voiceMuted) 1 else 0) == 1
+          _hudState.update {
+            it.copy(
+              themePreset = HudThemePreset.fromCode(th),
+              brightness = br,
+              rotation = rt,
+              autoDimLdr = ad,
+              layoutMode = HudLayoutMode.fromCode(ui),
+              voiceMuted = vm,
+            )
+          }
+          prefsRepo.updateHudConfig(th, br, rt, ad)
+          prefsRepo.updateHudLayout(ui, vm)
+        }
+      }
+    }
+
+    // Auto-read navigation notifications from Google Maps, VietMap Live, Gofa, WYN
+    scope.launch {
+      NavigationNotificationHub.latestEvent.collect { update ->
+        if (update == null || !_settings.value.autoReadNotifications) return@collect
+        _hudState.update { current ->
+          val nextDistVal = update.turnDistValue ?: current.distanceValue
+          val nextDistUnit = update.turnDistUnit ?: current.distanceUnit
+          val nextProgress = if (update.turnDistValue != null && update.turnDistUnit != null) {
+            val distMeters = when (update.turnDistUnit) {
+              "km" -> update.turnDistValue * 1000f
+              "mi" -> update.turnDistValue * 1609.34f
+              "ft" -> update.turnDistValue * 0.3048f
+              else -> update.turnDistValue.toFloat()
+            }
+            (1f - (distMeters / 1000f).coerceIn(0f, 1f)).coerceIn(0.08f, 1f)
+          } else {
+            current.distanceProgress
+          }
+          current.copy(
+            maneuver = update.maneuver ?: current.maneuver,
+            distanceValue = nextDistVal,
+            distanceUnit = nextDistUnit,
+            distanceProgress = nextProgress,
+            streetLabel = update.streetLabel?.takeIf { it.isNotBlank() } ?: current.streetLabel,
+            etaText = update.etaText ?: current.etaText,
+            remainingText = update.remainText ?: current.remainingText,
+            speedLimit = update.speedLimit ?: current.speedLimit,
+            roadSign = update.roadSign ?: current.roadSign,
+            signDistanceMeters = update.signDistMeters ?: current.signDistanceMeters,
+          )
+        }
+        pushHudNow(silent = true)
+      }
+    }
+
+    startPeriodicSync()
+  }
+
+  private fun startPeriodicSync() {
+    syncLoopJob?.cancel()
+    syncLoopJob = scope.launch {
+      while (true) {
+        val interval = _settings.value.refreshIntervalMs.coerceIn(250, 2000).toLong()
+        _hudState.update { it.copy(clockText = timeFmt.format(Date())) }
+        if (!otaBusy && _settings.value.autoSync && isConnected()) {
+          pushHudNow(silent = true)
+        }
+        delay(interval)
+      }
+    }
+  }
+
+  fun setBgServiceRunning(running: Boolean) {
+    _bgServiceRunning.value = running
+  }
+
+  fun startBackgroundService(context: Context) {
+    init(context)
+    val intent = Intent(context, HudSyncService::class.java).apply {
+      action = HudSyncService.ACTION_START
+    }
+    ContextCompat.startForegroundService(context, intent)
+    // Start GPS if permission is already granted
+    val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+      ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    if (hasLoc) gpsEngine.start()
+  }
+
+  fun stopBackgroundService(context: Context, disconnectBle: Boolean = false) {
+    val intent = Intent(context, HudSyncService::class.java).apply {
+      action = HudSyncService.ACTION_STOP
+    }
+    runCatching { context.stopService(intent) }
+    _bgServiceRunning.value = false
+    if (disconnectBle) {
+      stopFromNotification()
+    }
+  }
+
+  fun stopFromNotification() {
+    _bgServiceRunning.value = false
+    if (initialized) {
+      gpsEngine.stop()
+      bleClient.disconnect()
+      _toastMessage.value = "Đã dừng chạy nền & ngắt Bluetooth"
+    }
+  }
+
+  fun isConnected(): Boolean =
+    initialized && bleClient.connectionState.value is EspConnectionState.Connected
+
+  fun handleIncomingIntent(intent: Intent?) {
+    val parsed = GoogleMapsShareParser.parseIntent(intent) ?: return
+    setDestination(parsed, saveRecent = true)
+    _toastMessage.value = "Đã nhận điểm đến: ${parsed.label}"
+  }
+
+  fun setDestination(target: DestinationTarget, saveRecent: Boolean = true) {
+    _activeDestination.value = target
+    _hudState.update {
+      it.copy(
+        streetLabel = target.label,
+        maneuver = ManeuverType.STRAIGHT,
+      )
+    }
+    if (saveRecent) {
+      scope.launch { prefsRepo.addRecentDestination(target) }
+    }
+    pushHudNow(silent = true)
+  }
+
+  fun removeRecentDestination(target: DestinationTarget) {
+    scope.launch { prefsRepo.removeRecentDestination(target) }
+  }
+
+  fun setManualManeuver(maneuver: ManeuverType) {
+    _hudState.update { it.copy(maneuver = maneuver) }
+    pushHudNow(silent = true)
+  }
+
+  fun setSpeedLimit(limit: Int) {
+    _hudState.update { it.copy(speedLimit = limit.coerceIn(0, 200)) }
+    pushHudNow(silent = true)
+  }
+
+  fun setRoadSign(sign: RoadSignType, distanceMeters: Int = _hudState.value.signDistanceMeters) {
+    _hudState.update {
+      it.copy(
+        roadSign = sign,
+        signDistanceMeters = if (sign == RoadSignType.NONE) 0 else distanceMeters.coerceAtLeast(0),
+      )
+    }
+    pushHudNow(silent = true)
+  }
+
+  fun setManualTurnInfo(label: String, distanceValue: Int, progress: Float = 0.65f) {
+    _hudState.update {
+      it.copy(
+        streetLabel = label.ifBlank { "Đang dẫn đường" },
+        distanceValue = distanceValue.coerceAtLeast(0),
+        distanceProgress = progress.coerceIn(0f, 1f),
+      )
+    }
+    pushHudNow(silent = false)
+  }
+
+  fun setHudTheme(preset: HudThemePreset) {
+    _hudState.update { it.copy(themePreset = preset) }
+    scope.launch {
+      prefsRepo.updateHudConfig(preset.code, _hudState.value.brightness, _hudState.value.rotation, _hudState.value.autoDimLdr)
+    }
+    sendConfigCommand()
+  }
+
+  fun setHudBrightness(value: Int) {
+    val clamped = value.coerceIn(10, 100)
+    _hudState.update { it.copy(brightness = clamped, autoDimLdr = false) }
+    scope.launch {
+      prefsRepo.updateHudConfig(_hudState.value.themePreset.code, clamped, _hudState.value.rotation, false)
+    }
+    sendConfigCommand()
+  }
+
+  fun setAutoDimLdr(enabled: Boolean) {
+    _hudState.update { it.copy(autoDimLdr = enabled) }
+    scope.launch {
+      prefsRepo.updateHudConfig(_hudState.value.themePreset.code, _hudState.value.brightness, _hudState.value.rotation, enabled)
+    }
+    sendConfigCommand()
+  }
+
+  fun setHudRotation(rotation: Int) {
+    val rot = rotation and 3
+    _hudState.update { it.copy(rotation = rot) }
+    scope.launch {
+      prefsRepo.updateHudConfig(_hudState.value.themePreset.code, _hudState.value.brightness, rot, _hudState.value.autoDimLdr)
+    }
+    sendConfigCommand()
+  }
+
+  fun rotateHudNext() {
+    setHudRotation((_hudState.value.rotation + 1) % 4)
+  }
+
+  fun setHudLayoutMode(mode: HudLayoutMode) {
+    // Both Classic HUD & REPINAV default cleanly to 0° (240x320 portrait)
+    // so switching never reallocates the sprite on ESP32 and stays instant!
+    val targetRot = 0
+    _hudState.update { it.copy(layoutMode = mode, rotation = targetRot) }
+    scope.launch {
+      prefsRepo.updateHudLayout(mode.code, _hudState.value.voiceMuted)
+      prefsRepo.updateHudConfig(
+        _hudState.value.themePreset.code,
+        _hudState.value.brightness,
+        targetRot,
+        _hudState.value.autoDimLdr,
+      )
+    }
+    _touchPreviewPage.value = CydTouchPage.HUD
+    sendConfigCommand()
+    _toastMessage.value = if (mode == HudLayoutMode.REPINAV) {
+      "Đã chuyển sang giao diện REPINAV (0°)"
+    } else {
+      "Đã quay lại Classic HUD (0°)"
+    }
+  }
+
+  fun toggleHudLayoutMode() {
+    val next = if (_hudState.value.layoutMode == HudLayoutMode.REPINAV) {
+      HudLayoutMode.CLASSIC
+    } else {
+      HudLayoutMode.REPINAV
+    }
+    setHudLayoutMode(next)
+  }
+
+  fun toggleVoiceMuted() {
+    val next = !_hudState.value.voiceMuted
+    _hudState.update { it.copy(voiceMuted = next) }
+    scope.launch {
+      prefsRepo.updateHudLayout(_hudState.value.layoutMode.code, next)
+    }
+    sendConfigCommand()
+  }
+
+  fun setTouchPreviewPage(page: CydTouchPage) {
+    _touchPreviewPage.value = page
+    val screenKey = if (page == CydTouchPage.HUD) "hud" else "settings"
+    val json = JSONObject().apply {
+      put("t", "scr")
+      put("p", screenKey)
+    }.toString()
+    sendRawPayload(json, silent = true)
+  }
+
+  fun toggleCydBlePreview() {
+    _hudState.update { it.copy(bleEnabledOnCyd = !it.bleEnabledOnCyd) }
+  }
+
+  fun connectBleDevice(device: BleDeviceItem) {
+    bleClient.connect(device)
+    appContext?.let { ctx ->
+      // Keep BLE alive even if user locks screen or switches to Maps
+      if (!_bgServiceRunning.value) {
+        startBackgroundService(ctx)
+      }
+    }
+  }
+
+  fun disconnectBle() {
+    bleClient.disconnect()
+  }
+
+  fun setAutoReconnectBle(enabled: Boolean) {
+    bleClient.autoReconnectEnabled = enabled
+  }
+
+  private fun sendConfigCommand() {
+    val h = _hudState.value
+    val json = JSONObject().apply {
+      put("t", "cfg")
+      put("th", h.themePreset.code)
+      put("br", h.brightness)
+      put("rt", h.rotation)
+      put("ad", if (h.autoDimLdr) 1 else 0)
+      put("ui", h.layoutMode.code)
+      put("vm", if (h.voiceMuted) 1 else 0)
+    }.toString()
+    sendRawPayload(json, silent = true)
+  }
+
+  fun pushHudNow(silent: Boolean = false) {
+    val h = _hudState.value
+    val asciiStreet = GoogleMapsShareParser.toAsciiHud(h.streetLabel)
+    val json = h.toCompactJson(asciiStreet)
+    sendRawPayload(json, silent = silent)
+  }
+
+  private fun sendRawPayload(json: String, silent: Boolean) {
+    if (!initialized) return
+    if (otaBusy) return
+    val bleConnected = bleClient.connectionState.value is EspConnectionState.Connected
+    if (bleConnected) {
+      val ok = bleClient.sendJson(json)
+      logPacket("BLE", "TX", json, ok)
+      if (!silent) _toastMessage.value = if (ok) "Đã gửi khung HUD qua Bluetooth" else "Gửi BLE thất bại"
+    } else if (!silent) {
+      logPacket("LOCAL", "TX", json, false)
+      _toastMessage.value = "Chưa kết nối Bluetooth — đã cập nhật xem trước"
+    }
+  }
+
+  fun startBleOta(uri: Uri, context: Context) {
+    init(context)
+    if (otaBusy) return
+    if (!isConnected()) {
+      _otaState.value = OtaState.Error("Hãy kết nối Bluetooth với ESP32-CYD-HUD trước.")
+      return
+    }
+    if (!bleClient.hasOtaCharacteristic()) {
+      _otaState.value = OtaState.Error(
+        "Firmware hiện tại trên ESP32 chưa hỗ trợ OTA. Hãy nạp file *_0x0.bin mới nhất qua esptool-js 1 lần trước!"
+      )
+      return
+    }
+
+    otaJob = scope.launch(Dispatchers.IO) {
+      otaBusy = true
+      _otaState.value = OtaState.Preparing
+      try {
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+          ?: throw IllegalStateException("Không đọc được file .bin đã chọn.")
+
+        if (bytes.size < Esp32Protocol.MIN_OTA_BYTES) {
+          throw IllegalStateException("File quá nhỏ (${bytes.size / 1024} KB). Không đúng firmware ESP32.")
+        }
+        if (bytes.size > Esp32Protocol.MAX_OTA_BYTES) {
+          throw IllegalStateException("File quá lớn (${bytes.size / 1024} KB). Giới hạn OTA là 1875 KB.")
+        }
+        // ESP32 app-only firmware.bin always begins with magic byte 0xE9
+        if ((bytes[0].toInt() and 0xFF) != 0xE9) {
+          throw IllegalStateException(
+            "Đây không phải file *_ota.bin (có thể bạn chọn nhầm *_0x0.bin). Hãy chọn file CYD_MapMirror_*_ota.bin!"
+          )
+        }
+
+        bleClient.setHighPriority(true)
+        delay(80L)
+
+        val ready = CompletableDeferred<Pair<Boolean, String?>>()
+        otaReadySignal = ready
+        val beginJson = JSONObject().apply {
+          put("t", "ota_begin")
+          put("sz", bytes.size)
+        }.toString()
+        if (!bleClient.sendJson(beginJson)) {
+          throw IllegalStateException("Không gửi được lệnh bắt đầu OTA qua Bluetooth.")
+        }
+        val (okBegin, beginErr) = withTimeoutOrNull(8000L) { ready.await() }
+          ?: throw IllegalStateException("ESP32 không phản hồi lệnh OTA (hãy kiểm tra bản *_0x0.bin mới).")
+        if (!okBegin) {
+          throw IllegalStateException(beginErr ?: "ESP32 từ chối OTA.")
+        }
+
+        val chunkSize = bleClient.otaChunkSize()
+        val totalKb = (bytes.size + 1023) / 1024
+        var offset = 0
+        var lastUiPct = -1
+        while (offset < bytes.size) {
+          val end = (offset + chunkSize).coerceAtMost(bytes.size)
+          val chunk = bytes.copyOfRange(offset, end)
+          val sentOk = bleClient.writeOtaChunk(chunk)
+          if (!sentOk) {
+            throw IllegalStateException("Gửi gói dữ liệu OTA thất bại tại ${offset / 1024} KB.")
+          }
+          offset = end
+          val pct = ((offset.toLong() * 100L) / bytes.size.toLong()).toInt().coerceIn(0, 99)
+          if (pct != lastUiPct || offset == bytes.size) {
+            lastUiPct = pct
+            _otaState.value = OtaState.Sending(
+              progressPct = pct,
+              sentKb = offset / 1024,
+              totalKb = totalKb,
+              statusText = "Đang nạp qua Bluetooth ($pct%)...",
+            )
+          }
+        }
+
+        _otaState.value = OtaState.Verifying
+        val done = CompletableDeferred<Pair<Boolean, String?>>()
+        otaDoneSignal = done
+        val endJson = JSONObject().apply { put("t", "ota_end") }.toString()
+        bleClient.sendJson(endJson)
+
+        val (okEnd, endErr) = withTimeoutOrNull(15_000L) { done.await() }
+          ?: throw IllegalStateException("Hết thời gian chờ ESP32 xác minh firmware.")
+        if (!okEnd) {
+          throw IllegalStateException(endErr ?: "ESP32 xác minh firmware thất bại.")
+        }
+
+        _otaState.value = OtaState.Success("Cập nhật thành công! ESP32 đang tự khởi động lại...")
+        _toastMessage.value = "OTA hoàn tất! ESP32 đang khởi động lại"
+      } catch (e: kotlinx.coroutines.CancellationException) {
+        bleClient.sendJson(JSONObject().apply { put("t", "ota_abort") }.toString())
+        _otaState.value = OtaState.Error("Đã hủy cập nhật firmware.")
+      } catch (e: Exception) {
+        bleClient.sendJson(JSONObject().apply { put("t", "ota_abort") }.toString())
+        _otaState.value = OtaState.Error(e.message ?: "Lỗi cập nhật OTA không xác định.")
+      } finally {
+        otaReadySignal = null
+        otaDoneSignal = null
+        bleClient.setHighPriority(false)
+        otaBusy = false
+      }
+    }
+  }
+
+  fun cancelBleOta() {
+    otaJob?.cancel()
+    otaJob = null
+  }
+
+  fun resetOtaState() {
+    if (!otaBusy) {
+      _otaState.value = OtaState.Idle
+    }
+  }
+
+  fun logPacket(transport: String, direction: String, payload: String, ok: Boolean) {
+    val entry = PacketLogEntry(
+      timestamp = logTimeFmt.format(Date()),
+      transport = transport,
+      direction = direction,
+      payload = payload,
+      ok = ok,
+    )
+    _packetLog.update { (listOf(entry) + it).take(40) }
+  }
+
+  fun clearPacketLog() {
+    _packetLog.value = emptyList()
+  }
+
+  fun updateAppTheme(mode: AppThemeMode) {
+    scope.launch { prefsRepo.updateThemeMode(mode) }
+  }
+
+  fun updateUnits(useMph: Boolean, useImperialDist: Boolean) {
+    scope.launch { prefsRepo.updateUnits(useMph, useImperialDist) }
+  }
+
+  fun updateRefreshInterval(ms: Int) {
+    scope.launch { prefsRepo.updateRefreshInterval(ms) }
+  }
+
+  fun updateKeepAwake(enabled: Boolean) {
+    scope.launch { prefsRepo.updateKeepAwake(enabled) }
+  }
+
+  fun updateAutoSync(enabled: Boolean) {
+    scope.launch { prefsRepo.updateAutoSync(enabled) }
+  }
+
+  fun updateAutoReadNotifications(enabled: Boolean) {
+    scope.launch { prefsRepo.updateAutoReadNotifications(enabled) }
+  }
+
+  fun clearToast() {
+    _toastMessage.value = null
+  }
+}
