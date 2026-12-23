@@ -47,6 +47,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -107,6 +108,19 @@ fun RepinavHudContent(
 
   val activeNav = hud.distanceValue > 0
   val overSpeed = hud.speedLimit > 0 && hud.speedValue > hud.speedLimit
+  var roadBlinkOn by remember { mutableStateOf(false) }
+  LaunchedEffect(overSpeed) {
+    if (!overSpeed) {
+      roadBlinkOn = false
+      return@LaunchedEffect
+    }
+    while (true) {
+      roadBlinkOn = true
+      delay(280L)
+      roadBlinkOn = false
+      delay(280L)
+    }
+  }
 
   val scale = if (fullScreen) 1.45f else 1f
   val circleSize = if (landscape) 58.dp else (74.dp * scale)
@@ -277,19 +291,52 @@ fun RepinavHudContent(
           val botRightX = w - botLeftX
           val strokeW = if (fullScreen) 12f else 6.5f
 
-          val laneBrush = Brush.verticalGradient(
-            0f to RepinavLanePale,
-            0.55f to RepinavLaneBlue,
-            0.85f to RepinavLaneBlue,
-            1f to RepinavLanePale,
-            startY = topY,
-            endY = botY,
-          )
+          if (overSpeed) {
+            val roadPath = Path().apply {
+              moveTo(topLeftX, topY)
+              lineTo(topRightX, topY)
+              lineTo(botRightX, botY)
+              lineTo(botLeftX, botY)
+              close()
+            }
+            val topAlpha = if (roadBlinkOn) 0.16f else 0.08f
+            val midAlpha = if (roadBlinkOn) 0.34f else 0.22f
+            val botAlpha = if (roadBlinkOn) 0.48f else 0.32f
+            val roadBrush = Brush.verticalGradient(
+              0f to Color(0xFFFF172E).copy(alpha = topAlpha),
+              0.55f to Color(0xFFFF172E).copy(alpha = midAlpha),
+              1f to Color(0xFFFF172E).copy(alpha = botAlpha),
+              startY = topY,
+              endY = botY,
+            )
+            drawPath(path = roadPath, brush = roadBrush)
+          }
+
+          val laneBrush = if (overSpeed) {
+            Brush.verticalGradient(
+              0f to Color(0xFFFFB3BC),
+              0.55f to Color(0xFFFF172E),
+              0.85f to Color(0xFFFF172E),
+              1f to Color(0xFFFFB3BC),
+              startY = topY,
+              endY = botY,
+            )
+          } else {
+            Brush.verticalGradient(
+              0f to RepinavLanePale,
+              0.55f to RepinavLaneBlue,
+              0.85f to RepinavLaneBlue,
+              1f to RepinavLanePale,
+              startY = topY,
+              endY = botY,
+            )
+          }
 
           drawLine(laneBrush, Offset(topLeftX, topY), Offset(botLeftX, botY), strokeWidth = strokeW, cap = StrokeCap.Round)
           drawLine(laneBrush, Offset(topRightX, topY), Offset(botRightX, botY), strokeWidth = strokeW, cap = StrokeCap.Round)
 
           // Inner subtle perspective dashes (static screenshot positions when stopped)
+          val dashColor = if (overSpeed) Color(0xFFFFD6DC) else RepinavDashBlue
           listOf(0.24f, 0.72f).forEach { base ->
             val tStart = if (isMoving) (base + dashProgress) % 0.88f else base
             val tEnd = (tStart + 0.11f).coerceAtMost(0.96f)
@@ -300,8 +347,8 @@ fun RepinavHudContent(
             val lx1 = topLeftX + (botLeftX - topLeftX) * tEnd + inset * 1.15f
             val rx0 = topRightX + (botRightX - topRightX) * tStart - inset
             val rx1 = topRightX + (botRightX - topRightX) * tEnd - inset * 1.15f
-            drawLine(RepinavDashBlue, Offset(lx0, y0), Offset(lx1, y1), strokeWidth = strokeW * 0.42f, cap = StrokeCap.Round)
-            drawLine(RepinavDashBlue, Offset(rx0, y0), Offset(rx1, y1), strokeWidth = strokeW * 0.42f, cap = StrokeCap.Round)
+            drawLine(dashColor, Offset(lx0, y0), Offset(lx1, y1), strokeWidth = strokeW * 0.42f, cap = StrokeCap.Round)
+            drawLine(dashColor, Offset(rx0, y0), Offset(rx1, y1), strokeWidth = strokeW * 0.42f, cap = StrokeCap.Round)
           }
         }
 
