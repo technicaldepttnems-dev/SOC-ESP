@@ -89,19 +89,36 @@ public:
         smoothProgress += (constrain(data.distProgress, 0.0f, 1.0f) - smoothProgress) * kSpeed;
     }
 
-    void drawStatusBar(TFT_eSprite& spr, int w, const HudTheme& th,
-                       bool bleConn, bool gpsLive, const String& clockTxt) {
+    bool lastClassicBorderRed = false;
+
+    void invalidateClassic() {
+        lastClassicBorderRed = false;
+    }
+
+    // Crisp 1px anti-aliased rounded rectangle usable on BOTH TFT_eSprite and TFT_eSPI
+    template <typename Gfx>
+    static void fillBorderedRoundRect(Gfx& g, int x, int y, int w, int h, int r,
+                                      uint16_t fillCol, uint16_t borderCol, uint16_t outerBg) {
+        g.fillSmoothRoundRect(x, y, w, h, r, borderCol, outerBg);
+        if (w > 2 && h > 2) {
+            g.fillSmoothRoundRect(x + 1, y + 1, w - 2, h - 2, max(1, r - 1), fillCol, borderCol);
+        }
+    }
+
+    template <typename Gfx>
+    static void drawStatusBar(Gfx& spr, int w, const HudTheme& th,
+                              bool bleConn, bool gpsLive, const String& clockTxt) {
         spr.fillRect(0, 0, w, 26, th.surface);
         spr.drawFastHLine(0, 26, w, th.border);
 
         int x = 8;
-        spr.fillCircle(x + 4, 13, 3, bleConn ? th.primary : th.textMuted);
+        spr.fillSmoothCircle(x + 4, 13, 3, bleConn ? th.primary : th.textMuted, th.surface);
         spr.setTextDatum(ML_DATUM);
         spr.setTextColor(bleConn ? th.primary : th.textMuted);
         spr.drawString("BLE", x + 11, 13, 1);
 
         x += 40;
-        spr.fillCircle(x + 4, 13, 3, gpsLive ? th.secondary : th.warning);
+        spr.fillSmoothCircle(x + 4, 13, 3, gpsLive ? th.secondary : th.warning, th.surface);
         spr.setTextColor(gpsLive ? th.secondary : th.warning);
         spr.drawString("GPS", x + 11, 13, 1);
 
@@ -111,13 +128,12 @@ public:
 
         // Touch Settings Gear badge (top-right hit area: x > w-48, y < 38)
         int gx = w - 21;
-        spr.fillRoundRect(w - 36, 4, 30, 18, 5, th.surfaceAlt);
-        spr.drawRoundRect(w - 36, 4, 30, 18, 5, th.border);
-        spr.drawCircle(gx, 13, 4, th.primary);
-        spr.fillCircle(gx, 13, 1, th.textMain);
+        fillBorderedRoundRect(spr, w - 36, 4, 30, 18, 5, th.surfaceAlt, th.border, th.surface);
+        spr.drawSmoothCircle(gx, 13, 4, th.primary, th.surfaceAlt);
+        spr.fillSmoothCircle(gx, 13, 1, th.textMain, th.surfaceAlt);
         for (int a = 0; a < 360; a += 60) {
             float rad = a * DEG_TO_RAD;
-            spr.drawPixel(gx + (int)(cosf(rad) * 6), 13 + (int)(sinf(rad) * 6), th.primary);
+            spr.drawPixel(gx + (int)roundf(cosf(rad) * 6.0f), 13 + (int)roundf(sinf(rad) * 6.0f), th.primary);
         }
     }
 
@@ -187,8 +203,8 @@ public:
                 arrowHead(cx + s - 2, cy - s + 2, -45, headLen - 2);
                 break;
             case 9: // ARRIVE
-                spr.fillCircle(cx, cy - s / 4, s / 2, color);
-                spr.fillCircle(cx, cy - s / 4, s / 4, bg);
+                spr.fillSmoothCircle(cx, cy - s / 4, s / 2, color, bg);
+                spr.fillSmoothCircle(cx, cy - s / 4, s / 4, bg, color);
                 spr.fillTriangle(cx - s / 2 + 2, cy, cx + s / 2 - 2, cy, cx, cy + s, color);
                 break;
         }
@@ -227,8 +243,7 @@ public:
             case SIGN_RESIDENTIAL_OUT: {
                 int bw = r * 2;
                 int bh = (int)roundf(r * 1.52f);
-                g.fillRoundRect(cx - bw / 2, cy - bh / 2, bw, bh, max(3, (int)roundf(5 * s)), BLUE);
-                g.drawRoundRect(cx - bw / 2, cy - bh / 2, bw, bh, max(3, (int)roundf(5 * s)), WHITE);
+                fillBorderedRoundRect(g, cx - bw / 2, cy - bh / 2, bw, bh, max(3, (int)roundf(5 * s)), BLUE, WHITE, WHITE);
                 g.fillRect(cx - (int)roundf(20 * s), cy + (int)roundf(2 * s), max(3, (int)roundf(11 * s)), max(4, (int)roundf(14 * s)), WHITE);
                 g.fillTriangle(cx - (int)roundf(22 * s), cy + (int)roundf(2 * s),
                                cx - (int)roundf(14 * s), cy - (int)roundf(8 * s),
@@ -242,20 +257,19 @@ public:
                 break;
             }
             case SIGN_NO_OVERTAKE: {
-                g.fillCircle(cx, cy, r, RED);
-                g.fillCircle(cx, cy, r - ringW, WHITE);
-                g.fillRoundRect(cx - (int)roundf(15 * s), cy - (int)roundf(4 * s), max(4, (int)roundf(12 * s)), max(4, (int)roundf(12 * s)), 2, RED);
-                g.fillRoundRect(cx + (int)roundf(3 * s),  cy - (int)roundf(4 * s), max(4, (int)roundf(12 * s)), max(4, (int)roundf(12 * s)), 2, BLACK);
+                g.fillSmoothCircle(cx, cy, r, RED, WHITE);
+                g.fillSmoothCircle(cx, cy, r - ringW, WHITE, RED);
+                g.fillSmoothRoundRect(cx - (int)roundf(15 * s), cy - (int)roundf(4 * s), max(4, (int)roundf(12 * s)), max(4, (int)roundf(12 * s)), 2, RED, WHITE);
+                g.fillSmoothRoundRect(cx + (int)roundf(3 * s),  cy - (int)roundf(4 * s), max(4, (int)roundf(12 * s)), max(4, (int)roundf(12 * s)), 2, BLACK, WHITE);
                 g.fillRect(cx - (int)roundf(13 * s), cy - (int)roundf(10 * s), max(3, (int)roundf(8 * s)), max(2, (int)roundf(6 * s)), RED);
                 g.fillRect(cx + (int)roundf(5 * s),  cy - (int)roundf(10 * s), max(3, (int)roundf(8 * s)), max(2, (int)roundf(6 * s)), BLACK);
                 break;
             }
             case SIGN_END_NO_OVERTAKE: {
-                g.fillCircle(cx, cy, r, WHITE);
-                g.drawCircle(cx, cy, r, BLACK);
-                g.drawCircle(cx, cy, r - 1, BLACK);
-                g.fillRoundRect(cx - (int)roundf(15 * s), cy - (int)roundf(4 * s), max(4, (int)roundf(12 * s)), max(4, (int)roundf(11 * s)), 2, GRAY);
-                g.fillRoundRect(cx + (int)roundf(3 * s),  cy - (int)roundf(4 * s), max(4, (int)roundf(12 * s)), max(4, (int)roundf(11 * s)), 2, GRAY);
+                g.fillSmoothCircle(cx, cy, r, BLACK, WHITE);
+                g.fillSmoothCircle(cx, cy, max(2, r - 2), WHITE, BLACK);
+                g.fillSmoothRoundRect(cx - (int)roundf(15 * s), cy - (int)roundf(4 * s), max(4, (int)roundf(12 * s)), max(4, (int)roundf(11 * s)), 2, GRAY, WHITE);
+                g.fillSmoothRoundRect(cx + (int)roundf(3 * s),  cy - (int)roundf(4 * s), max(4, (int)roundf(12 * s)), max(4, (int)roundf(11 * s)), 2, GRAY, WHITE);
                 drawEndStripes(g, cx, cy, r, 4);
                 break;
             }
@@ -271,17 +285,15 @@ public:
                 int inPad = max(5, (int)roundf(8 * s));
                 g.fillTriangle(cx, cy - r, cx - r, cy + (int)roundf(r * 0.82f), cx + r, cy + (int)roundf(r * 0.82f), RED);
                 g.fillTriangle(cx, cy - r + inPad, cx - r + inPad, cy + (int)roundf(r * 0.65f), cx + r - inPad, cy + (int)roundf(r * 0.65f), AMBER);
-                g.fillCircle(cx - (int)roundf(5 * s), cy - (int)roundf(2 * s), max(2, (int)roundf(3.5f * s)), BLACK);
+                g.fillSmoothCircle(cx - (int)roundf(5 * s), cy - (int)roundf(2 * s), max(2, (int)roundf(3.5f * s)), BLACK, AMBER);
                 g.fillRect(cx - (int)roundf(8 * s), cy + (int)roundf(3 * s), max(3, (int)roundf(6 * s)), max(4, (int)roundf(10 * s)), BLACK);
-                g.fillCircle(cx + (int)roundf(6 * s), cy + (int)roundf(3 * s), max(1, (int)roundf(2.6f * s)), BLACK);
+                g.fillSmoothCircle(cx + (int)roundf(6 * s), cy + (int)roundf(3 * s), max(1, (int)roundf(2.6f * s)), BLACK, AMBER);
                 g.fillRect(cx + (int)roundf(3 * s), cy + (int)roundf(7 * s), max(2, (int)roundf(5 * s)), max(3, (int)roundf(6 * s)), BLACK);
                 break;
             }
             case SIGN_END_SPEED_LIMIT: {
-                g.fillCircle(cx, cy, r, WHITE);
-                g.drawCircle(cx, cy, r, BLACK);
-                g.drawCircle(cx, cy, r - 1, BLACK);
-                g.drawCircle(cx, cy, r - 2, GRAY);
+                g.fillSmoothCircle(cx, cy, r, BLACK, WHITE);
+                g.fillSmoothCircle(cx, cy, max(2, r - 2), WHITE, BLACK);
                 char numBuf[8];
                 if (speedLimit > 0) snprintf(numBuf, sizeof(numBuf), "%u", speedLimit);
                 else snprintf(numBuf, sizeof(numBuf), "60");
@@ -292,23 +304,20 @@ public:
                 break;
             }
             case SIGN_END_ALL_RESTRICTIONS: {
-                g.fillCircle(cx, cy, r, WHITE);
-                g.drawCircle(cx, cy, r, BLACK);
-                g.drawCircle(cx, cy, r - 1, BLACK);
-                g.drawCircle(cx, cy, r - 2, GRAY);
+                g.fillSmoothCircle(cx, cy, r, BLACK, WHITE);
+                g.fillSmoothCircle(cx, cy, max(2, r - 2), WHITE, BLACK);
                 drawEndStripes(g, cx, cy, r, 5);
                 break;
             }
             case SIGN_NO_ENTRY: {
-                g.fillCircle(cx, cy, r, RED);
-                g.drawCircle(cx, cy, r, WHITE);
+                g.fillSmoothCircle(cx, cy, r, RED, WHITE);
                 int bh = max(5, (int)roundf(r * 0.36f));
-                g.fillRoundRect(cx - (int)(r * 0.65f), cy - bh / 2, (int)(r * 1.3f), bh, 3, WHITE);
+                g.fillSmoothRoundRect(cx - (int)(r * 0.65f), cy - bh / 2, (int)(r * 1.3f), bh, 3, WHITE, RED);
                 break;
             }
             case SIGN_NO_LEFT_TURN: {
-                g.fillCircle(cx, cy, r, RED);
-                g.fillCircle(cx, cy, r - ringW, WHITE);
+                g.fillSmoothCircle(cx, cy, r, RED, WHITE);
+                g.fillSmoothCircle(cx, cy, r - ringW, WHITE, RED);
                 int lw = max(2, (int)roundf(4.5f * s));
                 g.drawWideLine(cx + (int)roundf(7 * s), cy + (int)roundf(13 * s), cx + (int)roundf(7 * s), cy - (int)roundf(4 * s), lw, BLACK, WHITE);
                 g.drawWideLine(cx + (int)roundf(7 * s), cy - (int)roundf(4 * s), cx - (int)roundf(9 * s), cy - (int)roundf(4 * s), lw, BLACK, WHITE);
@@ -317,8 +326,8 @@ public:
                 break;
             }
             case SIGN_NO_RIGHT_TURN: {
-                g.fillCircle(cx, cy, r, RED);
-                g.fillCircle(cx, cy, r - ringW, WHITE);
+                g.fillSmoothCircle(cx, cy, r, RED, WHITE);
+                g.fillSmoothCircle(cx, cy, r - ringW, WHITE, RED);
                 int lw = max(2, (int)roundf(4.5f * s));
                 g.drawWideLine(cx - (int)roundf(7 * s), cy + (int)roundf(13 * s), cx - (int)roundf(7 * s), cy - (int)roundf(4 * s), lw, BLACK, WHITE);
                 g.drawWideLine(cx - (int)roundf(7 * s), cy - (int)roundf(4 * s), cx + (int)roundf(9 * s), cy - (int)roundf(4 * s), lw, BLACK, WHITE);
@@ -327,20 +336,20 @@ public:
                 break;
             }
             case SIGN_NO_UTURN: {
-                g.fillCircle(cx, cy, r, RED);
-                g.fillCircle(cx, cy, r - ringW, WHITE);
+                g.fillSmoothCircle(cx, cy, r, RED, WHITE);
+                g.fillSmoothCircle(cx, cy, r - ringW, WHITE, RED);
                 int lw = max(2, (int)roundf(3.8f * s));
                 int ur = max(5, (int)roundf(8.5f * s));
                 g.drawWideLine(cx + ur, cy + (int)roundf(12 * s), cx + ur, cy - (int)roundf(3 * s), lw, BLACK, WHITE);
-                g.drawArc(cx, cy - (int)roundf(3 * s), ur, max(2, ur - lw), 90, 270, BLACK, WHITE, true);
+                g.drawSmoothArc(cx, cy - (int)roundf(3 * s), ur, max(2, ur - lw), 90, 270, BLACK, WHITE, true);
                 g.drawWideLine(cx - ur, cy - (int)roundf(3 * s), cx - ur, cy + (int)roundf(8 * s), lw, BLACK, WHITE);
                 g.fillTriangle(cx - ur, cy + (int)roundf(14 * s), cx - ur - (int)roundf(5 * s), cy + (int)roundf(5 * s), cx - ur + (int)roundf(5 * s), cy + (int)roundf(5 * s), BLACK);
                 g.drawWideLine(cx - r + (int)roundf(9 * s), cy - r + (int)roundf(9 * s), cx + r - (int)roundf(9 * s), cy + r - (int)roundf(9 * s), max(2, (int)roundf(4.5f * s)), RED, WHITE);
                 break;
             }
             case SIGN_NO_PARKING: {
-                g.fillCircle(cx, cy, r, RED);
-                g.fillCircle(cx, cy, max(4, r - ringW - 1), BLUE);
+                g.fillSmoothCircle(cx, cy, r, RED, WHITE);
+                g.fillSmoothCircle(cx, cy, max(4, r - ringW - 1), BLUE, RED);
                 g.drawWideLine(cx - r + (int)roundf(9 * s), cy - r + (int)roundf(9 * s), cx + r - (int)roundf(9 * s), cy + r - (int)roundf(9 * s), max(3, (int)roundf(5 * s)), RED, BLUE);
                 break;
             }
@@ -357,8 +366,8 @@ public:
         const uint16_t BLACK       = 0x0000;
 
         int ringW = max(3, r / 5);
-        g.fillCircle(cx, cy, r, RING_ORANGE);
-        g.fillCircle(cx, cy, r - ringW, WHITE);
+        g.fillSmoothCircle(cx, cy, r, RING_ORANGE, WHITE);
+        g.fillSmoothCircle(cx, cy, r - ringW, WHITE, RING_ORANGE);
 
         float s = (float)r / 30.0f; // Normalized to r=30 design grid
         // Helper to transform camera-local coords (tilted +28 deg down-right)
@@ -380,10 +389,10 @@ public:
         g.fillTriangle(bx0, by0, bx2, by2, bx3, by3, BLACK);
         // Slightly softened corner caps for body silhouette
         int capR = max(1, (int)roundf(1.8f * s));
-        g.fillCircle(rotX(-10, -5), rotY(-10, -5), capR, BLACK);
-        g.fillCircle(rotX(  8, -5), rotY(  8, -5), capR, BLACK);
-        g.fillCircle(rotX(  8,  3), rotY(  8,  3), capR, BLACK);
-        g.fillCircle(rotX(-10,  3), rotY(-10,  3), capR, BLACK);
+        g.fillSmoothCircle(rotX(-10, -5), rotY(-10, -5), capR, BLACK, WHITE);
+        g.fillSmoothCircle(rotX(  8, -5), rotY(  8, -5), capR, BLACK, WHITE);
+        g.fillSmoothCircle(rotX(  8,  3), rotY(  8,  3), capR, BLACK, WHITE);
+        g.fillSmoothCircle(rotX(-10,  3), rotY(-10,  3), capR, BLACK, WHITE);
 
         // Lens hood protruding down-right
         int lx0 = rotX(10, -3.5f), ly0 = rotY(10, -3.5f);
@@ -394,14 +403,14 @@ public:
         g.fillTriangle(lx0, ly0, lx2, ly2, lx3, ly3, BLACK);
 
         // Small white indicator dot near bottom-right of camera body
-        g.fillCircle(rotX(5.0f, 1.0f), rotY(5.0f, 1.0f), max(1, (int)roundf(1.2f * s)), WHITE);
+        g.fillSmoothCircle(rotX(5.0f, 1.0f), rotY(5.0f, 1.0f), max(1, (int)roundf(1.2f * s)), WHITE, BLACK);
 
         // Curved wall-mount arm + vertical wall plate (bottom-left, upright)
         int mx = cx - (int)roundf(15.0f * s);
         int myTop = cy + (int)roundf(2.0f * s);
         int myBot = cy + (int)roundf(13.0f * s);
         int plateW = max(2, (int)roundf(2.6f * s));
-        g.fillRoundRect(mx, myTop, plateW, myBot - myTop, 1, BLACK);
+        g.fillSmoothRoundRect(mx, myTop, plateW, myBot - myTop, 1, BLACK, WHITE);
 
         // Curved elbow from mount plate to camera belly
         int ax0 = mx + plateW - 1, ay0 = cy + (int)roundf(7.5f * s);
@@ -432,7 +441,7 @@ public:
             int ph = max(14, (int)roundf(r * 0.72f));
             int px = cx - pw / 2;
             int py = cy + r - ph + max(3, r / 4);
-            g.fillRoundRect(px, py, pw, ph, ph / 2, PILL_ORANGE);
+            g.fillSmoothRoundRect(px, py, pw, ph, ph / 2, PILL_ORANGE, WHITE);
             g.setTextDatum(MC_DATUM);
             g.setTextColor(WHITE); // transparent bg
             g.drawString(distBuf, cx, py + ph / 2 + 1, (r >= 26) ? 2 : 1);
@@ -448,15 +457,15 @@ public:
         const uint16_t RED         = 0xE084;
         const uint16_t AMBER       = 0xFFE0;
         int ringW = max(3, r / 5);
-        g.fillCircle(cx, cy, r, RING_ORANGE);
-        g.fillCircle(cx, cy, r - ringW, WHITE);
+        g.fillSmoothCircle(cx, cy, r, RING_ORANGE, WHITE);
+        g.fillSmoothCircle(cx, cy, r - ringW, WHITE, RING_ORANGE);
         int th = (int)roundf(r * 1.15f);
         int tw = max(8, (int)roundf(r * 0.56f));
-        g.fillRoundRect(cx - tw / 2, cy - th / 2, tw, th, 3, BLACK);
+        g.fillSmoothRoundRect(cx - tw / 2, cy - th / 2, tw, th, 3, BLACK, WHITE);
         int lr = max(2, r / 7);
-        g.fillCircle(cx, cy - th / 3, lr, RED);
-        g.fillCircle(cx, cy, lr, AMBER);
-        g.fillCircle(cx, cy + th / 3, lr, 0x07E0);
+        g.fillSmoothCircle(cx, cy - th / 3, lr, RED, BLACK);
+        g.fillSmoothCircle(cx, cy, lr, AMBER, BLACK);
+        g.fillSmoothCircle(cx, cy + th / 3, lr, 0x07E0, BLACK);
     }
 
     // Icon-only Road / Traffic Sign Card (supports simultaneous sign + camera badge!)
@@ -497,8 +506,7 @@ public:
             }
         }
 
-        spr.fillRoundRect(x, y, cw, ch, 12, th.surface);
-        spr.drawRoundRect(x, y, cw, ch, 12, borderCol);
+        fillBorderedRoundRect(spr, x, y, cw, ch, 12, th.surface, borderCol, th.bg);
 
         bool showDist = camOnly ? (activeCamDist > 0) : (hasSign && activeSignDist > 0);
         int cx = x + cw / 2;
@@ -518,13 +526,13 @@ public:
                 drawCameraAlertBadge(spr, cx, cy, r, showDist ? activeCamDist : 0);
                 return; // Badge already draws the overlapping orange distance pill!
             }
-            // Full-size orange-ring red-light camera badge
-            spr.fillCircle(cx, cy, r, RING_ORANGE);
-            spr.fillCircle(cx, cy, r - 6, WHITE);
-            spr.fillRoundRect(cx - 10, cy - 20, 20, 40, 5, BLACK);
-            spr.fillCircle(cx, cy - 11, 5, RED);
-            spr.fillCircle(cx, cy, 5, AMBER);
-            spr.fillCircle(cx, cy + 11, 5, 0x07E0);
+            // Full-size orange-ring red-light camera badge (anti-aliased)
+            spr.fillSmoothCircle(cx, cy, r, RING_ORANGE, th.surface);
+            spr.fillSmoothCircle(cx, cy, r - 6, WHITE, RING_ORANGE);
+            spr.fillSmoothRoundRect(cx - 10, cy - 20, 20, 40, 5, BLACK, WHITE);
+            spr.fillSmoothCircle(cx, cy - 11, 5, RED, BLACK);
+            spr.fillSmoothCircle(cx, cy, 5, AMBER, BLACK);
+            spr.fillSmoothCircle(cx, cy + 11, 5, 0x07E0, BLACK);
             if (showDist) {
                 char distBuf[16];
                 if (activeCamDist >= 1000) snprintf(distBuf, sizeof(distBuf), "%.1fkm", activeCamDist / 1000.0f);
@@ -533,7 +541,7 @@ public:
                 int ph = 18;
                 int px = cx - pw / 2;
                 int py = cy + r - ph + 6;
-                spr.fillRoundRect(px, py, pw, ph, ph / 2, PILL_ORANGE);
+                spr.fillSmoothRoundRect(px, py, pw, ph, ph / 2, PILL_ORANGE, th.surface);
                 spr.setTextDatum(MC_DATUM);
                 spr.setTextColor(WHITE);
                 spr.drawString(distBuf, cx, py + ph / 2 + 1, 2);
@@ -715,8 +723,7 @@ public:
         bool overSpeed = hasLimit && ((int)roundf(smoothSpeed) > (int)data.speedLimit);
         bool blink = overSpeed && ((millis() / 280) % 2 == 0);
 
-        spr.fillRoundRect(x, y, cw, ch, 12, blink ? 0x4000 : th.surface);
-        spr.drawRoundRect(x, y, cw, ch, 12, overSpeed ? 0xF800 : th.border);
+        fillBorderedRoundRect(spr, x, y, cw, ch, 12, blink ? 0x4000 : th.surface, overSpeed ? 0xF800 : th.border, th.bg);
 
         int cx = x + cw / 2;
         int cy = y + ch / 2;
@@ -727,8 +734,9 @@ public:
         const uint16_t SIGN_WHITE = 0xFFFF;
         const uint16_t SIGN_BLACK = 0x0841;
 
-        spr.fillCircle(cx, cy, r, hasLimit ? SIGN_RED : th.border);
-        spr.fillCircle(cx, cy, r - 8, hasLimit ? SIGN_WHITE : th.surfaceAlt);
+        uint16_t cardBg = blink ? 0x4000 : th.surface;
+        spr.fillSmoothCircle(cx, cy, r, hasLimit ? SIGN_RED : th.border, cardBg);
+        spr.fillSmoothCircle(cx, cy, r - 8, hasLimit ? SIGN_WHITE : th.surfaceAlt, hasLimit ? SIGN_RED : th.border);
 
         char limBuf[10];
         if (hasLimit) snprintf(limBuf, sizeof(limBuf), "%u", data.speedLimit);
@@ -829,5 +837,126 @@ public:
         if (overSpeed && ((millis() / 280) % 2 == 0)) {
             drawOverspeedBorder(spr, w, h, 5, 0xF800);
         }
+    }
+
+    // Native 16-bit RGB565 (65,536 colors, zero banding!) anti-aliased card renderer.
+    // Pushes each card independently from one reusable card sprite -> ultra crisp & less heap!
+    void renderHud16(TFT_eSPI& tft, TFT_eSprite& cardSpr, int w, int h,
+                     const HudData& data, uint8_t themeIdx, bool bleConn, bool fullClear) {
+        const HudTheme& th = HUD_THEMES[themeIdx % 4];
+        bool landscape = (w > h);
+        if (fullClear) {
+            tft.setSwapBytes(false);
+            tft.fillScreen(th.bg);
+            lastClassicBorderRed = false;
+        }
+
+        auto pushCard = [&](int tx, int ty, int cw, int ch) {
+            cardSpr.pushSprite(tx, ty, 0, 0, cw, ch);
+        };
+
+        // 1) Status bar (draw straight to tft in 16-bit if wider than cardSpr)
+        if (cardSpr.width() >= w && cardSpr.height() >= 27) {
+            cardSpr.fillRect(0, 0, w, 27, th.surface);
+            drawStatusBar(cardSpr, w, th, bleConn, data.gpsLive, data.clockText);
+            pushCard(0, 0, w, 27);
+        } else {
+            drawStatusBar(tft, w, th, bleConn, data.gpsLive, data.clockText);
+        }
+
+        if (landscape) {
+            // 2) Hero turn card (304x76)
+            int hw = w - 16, hh = 76;
+            cardSpr.fillRect(0, 0, hw, hh, th.bg);
+            fillBorderedRoundRect(cardSpr, 0, 0, hw, hh, 12, th.surface, th.border, th.bg);
+            drawManeuverArrow(cardSpr, 46, 38, 26, data.maneuver, th.primary, th.surface);
+
+            char dBuf[20];
+            snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
+            cardSpr.setTextDatum(ML_DATUM);
+            cardSpr.setTextColor(th.textMain);
+            cardSpr.drawString(dBuf, 94, 32, 4);
+
+            char sBuf[16];
+            snprintf(sBuf, sizeof(sBuf), "%d %s", (int)roundf(smoothSpeed), data.speedUnit.c_str());
+            fillBorderedRoundRect(cardSpr, hw - 78, 14, 68, 28, 8, th.surfaceAlt, th.border, th.surface);
+            cardSpr.setTextDatum(MC_DATUM);
+            cardSpr.setTextColor(th.primary);
+            cardSpr.drawString(sBuf, hw - 44, 28, 2);
+
+            int barX = 94, barY = 60, barW = hw - 106;
+            cardSpr.fillSmoothRoundRect(barX, barY, barW, 6, 3, th.surfaceAlt, th.surface);
+            int fillW = (int)(barW * smoothProgress);
+            if (fillW > 2) cardSpr.fillSmoothRoundRect(barX, barY, fillW, 6, 3, th.primary, th.surfaceAlt);
+            pushCard(8, 32, hw, hh);
+
+            // 3) Road sign card (150x118)
+            cardSpr.fillRect(0, 0, 150, 118, th.bg);
+            drawRoadSignCard(cardSpr, 0, 0, 150, 118, data, th);
+            pushCard(8, 114, 150, 118);
+
+            // 4) Speed limit card (w-172 x 118)
+            int lw = w - 172;
+            cardSpr.fillRect(0, 0, lw, 118, th.bg);
+            drawSpeedLimitCard(cardSpr, 0, 0, lw, 118, data, th);
+            pushCard(164, 114, lw, 118);
+        } else {
+            // 2) Hero turn card (224x112)
+            int hw = w - 16, hh = 112;
+            cardSpr.fillRect(0, 0, hw, hh, th.bg);
+            fillBorderedRoundRect(cardSpr, 0, 0, hw, hh, 12, th.surface, th.border, th.bg);
+            drawManeuverArrow(cardSpr, 50, 50, 32, data.maneuver, th.primary, th.surface);
+
+            char dBuf[20];
+            snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
+            cardSpr.setTextDatum(MC_DATUM);
+            cardSpr.setTextColor(th.textMain);
+            cardSpr.drawString(dBuf, 152, 40, 4);
+
+            char sBuf[16];
+            snprintf(sBuf, sizeof(sBuf), "%d %s", (int)roundf(smoothSpeed), data.speedUnit.c_str());
+            cardSpr.setTextColor(th.primary);
+            cardSpr.drawString(sBuf, 152, 70, 2);
+
+            cardSpr.fillSmoothRoundRect(10, 95, hw - 20, 7, 3, th.surfaceAlt, th.surface);
+            int fw = (int)((hw - 20) * smoothProgress);
+            if (fw > 2) cardSpr.fillSmoothRoundRect(10, 95, fw, 7, 3, th.primary, th.surfaceAlt);
+            pushCard(8, 32, hw, hh);
+
+            // 3) Road sign card (110x122)
+            cardSpr.fillRect(0, 0, 110, 122, th.bg);
+            drawRoadSignCard(cardSpr, 0, 0, 110, 122, data, th);
+            pushCard(8, 152, 110, 122);
+
+            // 4) Speed limit card (w-132 x 122)
+            int lw = w - 132;
+            cardSpr.fillRect(0, 0, lw, 122, th.bg);
+            drawSpeedLimitCard(cardSpr, 0, 0, lw, 122, data, th);
+            pushCard(124, 152, lw, 122);
+
+            // 5) Bottom ETA bar (224x30)
+            cardSpr.fillRect(0, 0, hw, 30, th.bg);
+            fillBorderedRoundRect(cardSpr, 0, 0, hw, 30, 10, th.surface, th.border, th.bg);
+            cardSpr.setTextDatum(ML_DATUM);
+            cardSpr.setTextColor(th.secondary);
+            cardSpr.drawString("ETA " + data.eta, 10, 15, 2);
+            cardSpr.setTextDatum(MR_DATUM);
+            cardSpr.setTextColor(th.textMain);
+            cardSpr.drawString(data.remain, hw - 10, 15, 2);
+            pushCard(8, 282, hw, 30);
+        }
+
+        // Flash crisp 5px bright vivid red border around entire screen when exceeding speed limit
+        bool overSpeed = (data.speedLimit > 0) && ((int)roundf(smoothSpeed) > (int)data.speedLimit);
+        bool borderRed = overSpeed && ((millis() / 280) % 2 == 0);
+        if (borderRed) {
+            drawOverspeedBorder(tft, w, h, 5, 0xF800);
+        } else if (lastClassicBorderRed) {
+            drawOverspeedBorder(tft, w, h, 5, th.bg);
+            tft.fillRect(0, 0, w, 5, th.surface);
+            tft.fillRect(0, 5, 5, 22, th.surface);
+            tft.fillRect(w - 5, 5, 5, 22, th.surface);
+        }
+        lastClassicBorderRed = borderRed;
     }
 };

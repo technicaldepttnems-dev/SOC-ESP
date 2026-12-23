@@ -6,6 +6,8 @@ import android.content.pm.PackageManager
 import android.Manifest
 import android.net.Uri
 import androidx.core.content.ContextCompat
+import com.example.audio.VoiceAlertSpeaker
+import com.example.audio.VoiceStatus
 import com.example.data.GoogleMapsShareParser
 import com.example.data.PreferencesRepository
 import com.example.data.StoredSettings
@@ -66,6 +68,8 @@ object HudRuntime {
     private set
   lateinit var bleClient: Esp32BleClient
     private set
+  lateinit var voiceSpeaker: VoiceAlertSpeaker
+    private set
 
   private val _settings = MutableStateFlow(StoredSettings())
   val settings: StateFlow<StoredSettings> = _settings.asStateFlow()
@@ -91,6 +95,10 @@ object HudRuntime {
   private val _otaState = MutableStateFlow<OtaState>(OtaState.Idle)
   val otaState: StateFlow<OtaState> = _otaState.asStateFlow()
 
+  private val _defaultVoiceStatus = MutableStateFlow(VoiceStatus())
+  val voiceStatus: StateFlow<VoiceStatus>
+    get() = if (initialized) voiceSpeaker.status else _defaultVoiceStatus
+
   val gpsTelemetry: StateFlow<GpsTelemetry> get() = gpsEngine.telemetry
   val bleDevices: StateFlow<List<BleDeviceItem>> get() = bleClient.devices
   val bleConnectionState: StateFlow<EspConnectionState> get() = bleClient.connectionState
@@ -105,6 +113,18 @@ object HudRuntime {
   @Volatile
   private var otaDoneSignal: CompletableDeferred<Pair<Boolean, String?>>? = null
 
+  // Voice alert anti-spam tracking
+  private var lastSpokenLimit = -1
+  private var wasOverSpeed = false
+  private var lastOverspeedSpeakMs = 0L
+  private var lastSpokenCam = RoadSignType.NONE
+  private var lastCamSpeakMs = 0L
+  private var lastSpokenSign = RoadSignType.NONE
+  private var lastSignSpeakMs = 0L
+  private var lastSpokenManeuver: ManeuverType? = null
+  private var lastTurnSpeakMs = 0L
+  private var voiceBaselineCaptured = false
+
   @Synchronized
   fun init(context: Context) {
     if (initialized) return
@@ -113,6 +133,7 @@ object HudRuntime {
     prefsRepo = PreferencesRepository(app)
     gpsEngine = GpsTelemetryEngine(app)
     bleClient = Esp32BleClient(app)
+    voiceSpeaker = VoiceAlertSpeaker(app)
     initialized = true
 
     scope.launch {
@@ -129,6 +150,76 @@ object HudRuntime {
             layoutMode = HudLayoutMode.fromCode(stored.hudLayoutCode),
             voiceMuted = stored.hudVoiceMuted,
           )
+        }
+        voiceSpeaker.setMuted(stored.hudVoiceMuted)
+      }
+    }
+
+    // Automatic spoken Vietnamese alert observer (works even when screen is locked!)
+    scope.launch {
+      _hudState.collect { hud ->
+        if (!voiceBaselineCaptured) {
+          lastSpokenLimit = hud.speedLimit
+          lastSpokenCam = hud.cameraAlert
+          lastSpokenSign = hud.roadSign
+          lastSpokenManeuver = hud.maneuver
+          voiceBaselineCaptured = true
+          return@collect
+        }
+        if (hud.voiceMuted || otaBusy) {
+          wasOverSpeed = (hud.speedLimit > 0 && hud.speedValue > hud.speedLimit)
+          return@collect
+        }
+        val now = System.currentTimeMillis()
+
+        // 1) Overspeed alert (highest priority — immediate + repeat every 15s)
+        val overSpeed = hud.speedLimit > 0 && hud.speedValue > hud.speedLimit
+        if (overSpeed && (!wasOverSpeed || now - lastOverspeedSpeakMs >= 15_000L)) {
+          lastOverspeedSpeakMs = now
+          voiceSpeaker.speak(VoiceAlertSpeaker.buildOverspeedPhrase(hud.speedLimit), interrupt = true)
+        }
+        wasOverSpeed = overSpeed
+
+        // 2) Speed limit change
+        if (hud.speedLimit != lastSpokenLimit) {
+          val newLim = hud.speedLimit
+          lastSpokenLimit = newLim
+          if (newLim > 0) {
+            voiceSpeaker.speak(VoiceAlertSpeaker.buildSpeedLimitPhrase(newLim, hud.speedUnit))
+          }
+        }
+
+        // 3) Camera / traffic-light alert
+        if (hud.cameraAlert != lastSpokenCam) {
+          lastSpokenCam = hud.cameraAlert
+          if (hud.cameraAlert.isCameraAlert() && now - lastCamSpeakMs >= 4_000L) {
+            lastCamSpeakMs = now
+            VoiceAlertSpeaker.buildCameraPhrase(hud.cameraAlert, hud.cameraDistanceMeters)?.let {
+              voiceSpeaker.speak(it)
+            }
+          }
+        }
+
+        // 4) Non-camera road sign alert
+        if (hud.roadSign != lastSpokenSign) {
+          lastSpokenSign = hud.roadSign
+          if (hud.roadSign != RoadSignType.NONE && !hud.roadSign.isCameraAlert() && now - lastSignSpeakMs >= 4_000L) {
+            lastSignSpeakMs = now
+            VoiceAlertSpeaker.buildRoadSignPhrase(hud.roadSign, hud.signDistanceMeters)?.let {
+              voiceSpeaker.speak(it)
+            }
+          }
+        }
+
+        // 5) Turn-by-turn maneuver change when actively navigating
+        if (hud.distanceValue > 0 && hud.maneuver != lastSpokenManeuver) {
+          lastSpokenManeuver = hud.maneuver
+          if (now - lastTurnSpeakMs >= 6_000L) {
+            lastTurnSpeakMs = now
+            voiceSpeaker.speak(VoiceAlertSpeaker.buildTurnPhrase(hud.maneuver, hud.distanceValue, hud.distanceUnit))
+          }
+        } else if (hud.distanceValue <= 0) {
+          lastSpokenManeuver = hud.maneuver
         }
       }
     }
@@ -250,6 +341,7 @@ object HudRuntime {
               voiceMuted = vm,
             )
           }
+          voiceSpeaker.setMuted(vm)
           prefsRepo.updateHudConfig(th, br, rt, ad)
           prefsRepo.updateHudLayout(ui, vm)
         }
@@ -340,6 +432,7 @@ object HudRuntime {
   fun stopFromNotification() {
     _bgServiceRunning.value = false
     if (initialized) {
+      voiceSpeaker.stop()
       gpsEngine.stop()
       bleClient.disconnect()
       _toastMessage.value = "Đã dừng chạy nền & ngắt Bluetooth"
@@ -516,10 +609,20 @@ object HudRuntime {
   fun toggleVoiceMuted() {
     val next = !_hudState.value.voiceMuted
     _hudState.update { it.copy(voiceMuted = next) }
+    if (initialized) {
+      voiceSpeaker.setMuted(next)
+    }
     scope.launch {
       prefsRepo.updateHudLayout(_hudState.value.layoutMode.code, next)
     }
     sendConfigCommand()
+    _toastMessage.value = if (next) "Đã tắt tiếng cảnh báo" else "Đã bật đọc cảnh báo ra loa"
+  }
+
+  fun testVoiceAlert() {
+    if (!initialized) return
+    voiceSpeaker.testSpeak()
+    _toastMessage.value = "Đang đọc thử cảnh báo qua loa"
   }
 
   fun setTouchPreviewPage(page: CydTouchPage) {

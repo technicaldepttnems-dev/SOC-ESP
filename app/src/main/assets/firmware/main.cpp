@@ -48,6 +48,8 @@ int screenW = 240;
 int screenH = 320;
 int curSprW = 0;
 int curSprH = 0;
+bool sprIs16Bit = false;
+uint8_t lastClassicTheme = 255;
 int lastPwm = -1;
 uint8_t lastUiStyle = 255;
 UiScreen lastUiScreen = SCR_HUD;
@@ -140,23 +142,35 @@ void loadSettings() {
     prefs.end();
 }
 
-void ensureSpriteMatchesScreen() {
-    if (spr.created() && curSprW == screenW && curSprH == screenH) {
+void ensureSpriteMatchesScreen(bool wantCard16) {
+    int targetW = wantCard16 ? ((screenW > screenH) ? (screenW - 16) : screenW) : screenW;
+    int targetH = wantCard16 ? ((screenW > screenH) ? 118 : 122) : screenH;
+    if (spr.created() && curSprW == targetW && curSprH == targetH && sprIs16Bit == wantCard16) {
         return; // Reuse existing sprite — zero heap fragmentation!
     }
     if (spr.created()) {
         spr.deleteSprite();
     }
-    spr.setColorDepth(8);
-    void* ptr = spr.createSprite(screenW, screenH);
+    spr.setColorDepth(wantCard16 ? 16 : 8);
+    void* ptr = spr.createSprite(targetW, targetH);
     if (ptr != nullptr) {
-        curSprW = screenW;
-        curSprH = screenH;
+        curSprW = targetW;
+        curSprH = targetH;
+        sprIs16Bit = wantCard16;
+    } else if (wantCard16) {
+        // Safe fallback to 8-bit full screen if heap is heavily fragmented
+        spr.setColorDepth(8);
+        void* fb = spr.createSprite(screenW, screenH);
+        curSprW = (fb != nullptr) ? screenW : 0;
+        curSprH = (fb != nullptr) ? screenH : 0;
+        sprIs16Bit = false;
+        Serial.printf("[TFT] 16-bit card sprite fallback to 8-bit, free heap=%u\n", ESP.getFreeHeap());
     } else {
         curSprW = 0;
         curSprH = 0;
+        sprIs16Bit = false;
         Serial.printf("[TFT] Sprite alloc failed (%dx%d), free heap=%u\n",
-                      screenW, screenH, ESP.getFreeHeap());
+                      targetW, targetH, ESP.getFreeHeap());
     }
 }
 
@@ -166,8 +180,9 @@ void applyRotation(uint8_t rot) {
     ts.setRotation(settings.rotation);
     screenW = tft.width();
     screenH = tft.height();
-    ensureSpriteMatchesScreen();
+    ensureSpriteMatchesScreen(settings.uiStyle == 0 && touchUi.currentScreen == SCR_HUD);
     repinavRenderer.invalidate();
+    hudRenderer.invalidateClassic();
     lastUiStyle = 255; // Force immediate full redraw on next frame
 }
 
@@ -284,6 +299,7 @@ void loop() {
         hudRenderer.updateSmoothing(hudData, dt);
 
         bool modeChanged = (settings.uiStyle != lastUiStyle || touchUi.currentScreen != lastUiScreen);
+        bool themeChanged = (settings.theme != lastClassicTheme);
 
         if (touchUi.currentScreen == SCR_HUD) {
             if (settings.uiStyle == 1) {
@@ -291,19 +307,23 @@ void loop() {
                 repinavRenderer.render(tft, screenW, screenH, hudData,
                                        hudRenderer.smoothSpeed, settings.voiceMuted);
             } else {
-                ensureSpriteMatchesScreen();
-                if (modeChanged) {
-                    tft.setSwapBytes(false);
-                    tft.fillScreen(HUD_THEMES[settings.theme % 4].bg);
-                }
-                if (spr.created()) {
+                ensureSpriteMatchesScreen(true);
+                if (spr.created() && sprIs16Bit) {
+                    hudRenderer.renderHud16(tft, spr, screenW, screenH, hudData,
+                                            settings.theme, comms.bleConnected, modeChanged || themeChanged);
+                } else if (spr.created()) {
+                    if (modeChanged || themeChanged) {
+                        tft.setSwapBytes(false);
+                        tft.fillScreen(HUD_THEMES[settings.theme % 4].bg);
+                    }
                     hudRenderer.renderHud(spr, screenW, screenH, hudData,
                                           settings.theme, comms.bleConnected);
                     spr.pushSprite(0, 0);
                 }
+                lastClassicTheme = settings.theme;
             }
         } else {
-            ensureSpriteMatchesScreen();
+            ensureSpriteMatchesScreen(false);
             if (modeChanged) {
                 tft.setSwapBytes(false);
                 tft.fillScreen(HUD_THEMES[settings.theme % 4].bg);

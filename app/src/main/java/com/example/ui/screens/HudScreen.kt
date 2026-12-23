@@ -31,6 +31,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Settings
@@ -119,6 +122,7 @@ fun HudScreen(
   val touchPage by viewModel.touchPreviewPage.collectAsStateWithLifecycle()
   val listenerStatus by viewModel.listenerStatus.collectAsStateWithLifecycle()
   val appSettings by viewModel.settings.collectAsStateWithLifecycle()
+  val voiceStatus by viewModel.voiceStatus.collectAsStateWithLifecycle()
 
   val bleConnected = bleState is EspConnectionState.Connected
   val wifiConnected = false
@@ -377,6 +381,78 @@ fun HudScreen(
             icon = if (gps.hasFix) Icons.Rounded.GpsFixed else Icons.Rounded.GpsOff,
             modifier = Modifier.weight(1f),
           )
+        }
+      }
+
+      // Voice Alert Speaker Card (Vietnamese TTS synced with ESP32 mute button)
+      item {
+        val voiceOn = !hud.voiceMuted
+        CockpitCard(
+          borderColor = if (voiceOn) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+          else MaterialTheme.colorScheme.outline,
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              modifier = Modifier.weight(1f),
+            ) {
+              Icon(
+                imageVector = if (voiceOn) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                contentDescription = null,
+                tint = if (voiceOn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+              )
+              Spacer(Modifier.width(10.dp))
+              Column {
+                Text(
+                  text = "Đọc cảnh báo ra loa",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                  text = voiceStatus.label,
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+            Switch(
+              checked = voiceOn,
+              onCheckedChange = { viewModel.toggleVoiceMuted() },
+              modifier = Modifier.testTag("voice_alerts_switch"),
+            )
+          }
+          Spacer(Modifier.height(8.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Text(
+              text = "Tự đọc vượt tốc độ, giới hạn mới, camera, biển báo & hướng rẽ (chạy cả khi tắt màn hình).",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.weight(1f),
+            )
+            FilledTonalButton(
+              onClick = viewModel::testVoiceAlert,
+              modifier = Modifier.testTag("test_voice_btn"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.RecordVoiceOver,
+                contentDescription = "Đọc thử cảnh báo qua loa",
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(Modifier.width(4.dp))
+              Text("Đọc thử")
+            }
+          }
         }
       }
 

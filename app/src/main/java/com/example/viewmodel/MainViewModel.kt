@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
+import com.example.audio.VoiceStatus
 import com.example.data.FirmwareAssetsRepository
 import com.example.data.StoredSettings
 import com.example.hardware.Esp32BleClient
@@ -66,6 +67,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val bleConnectionState: StateFlow<EspConnectionState> get() = HudRuntime.bleConnectionState
   val listenerStatus: StateFlow<ListenerStatus> get() = HudRuntime.listenerStatus
   val otaState: StateFlow<OtaState> get() = HudRuntime.otaState
+  val voiceStatus: StateFlow<VoiceStatus> get() = HudRuntime.voiceStatus
 
   fun startBleOta(uri: Uri, context: Context) = HudRuntime.startBleOta(uri, context)
   fun cancelBleOta() = HudRuntime.cancelBleOta()
@@ -92,6 +94,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun setHudLayoutMode(mode: HudLayoutMode) = HudRuntime.setHudLayoutMode(mode)
   fun toggleHudLayoutMode() = HudRuntime.toggleHudLayoutMode()
   fun toggleVoiceMuted() = HudRuntime.toggleVoiceMuted()
+  fun testVoiceAlert() = HudRuntime.testVoiceAlert()
   fun setTouchPreviewPage(page: CydTouchPage) = HudRuntime.setTouchPreviewPage(page)
   fun toggleCydBlePreview() = HudRuntime.toggleCydBlePreview()
   fun connectBleDevice(device: BleDeviceItem) = HudRuntime.connectBleDevice(device)

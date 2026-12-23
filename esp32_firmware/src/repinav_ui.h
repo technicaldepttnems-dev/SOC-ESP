@@ -81,6 +81,7 @@ public:
         }
     }
 
+    // Sub-pixel anti-aliased gradient highway lane line (zero staircase edges!)
     static void drawGradientLaneLine(TFT_eSPI& tft, int x0, int y0, int x1, int y1, int baseWidth) {
         int steps = abs(y1 - y0);
         if (steps <= 0) return;
@@ -88,13 +89,21 @@ public:
         const uint16_t cBlue = 0x2CDD;
         for (int i = 0; i <= steps; i++) {
             float t = (float)i / (float)steps;
-            int x = x0 + (int)roundf((x1 - x0) * t);
+            float xf = (float)x0 + ((float)(x1 - x0) * t);
             int y = y0 + i;
             float intensity = (t < 0.62f) ? (t / 0.62f) : (1.0f - ((t - 0.62f) / 0.38f) * 0.72f);
             uint8_t mix = (uint8_t)constrain((int)(intensity * 255.0f), 0, 255);
             uint16_t col = blend565(cPale, cBlue, mix);
-            int halfW = (t < 0.25f) ? max(1, baseWidth / 2 - 1) : (baseWidth / 2);
-            tft.drawFastHLine(x - halfW, y, halfW * 2 + 1, col);
+            float halfW = (t < 0.25f) ? max(1.0f, baseWidth * 0.38f) : (baseWidth * 0.5f);
+            int leftI = (int)floorf(xf - halfW);
+            int rightI = (int)ceilf(xf + halfW);
+            for (int px = leftI; px <= rightI; px++) {
+                float dist = fabsf((float)px - xf);
+                float cov = constrain(halfW + 0.65f - dist, 0.0f, 1.0f);
+                if (cov <= 0.02f) continue;
+                uint16_t outCol = (cov >= 0.98f) ? col : blend565(COL_WHITE, col, (uint8_t)(cov * 255.0f));
+                tft.drawPixel(px, y, outCol);
+            }
         }
     }
 
@@ -155,23 +164,23 @@ public:
     }
 
     static void drawGearIcon(TFT_eSPI& tft, int cx, int cy, uint16_t col, uint16_t bg) {
-        tft.fillCircle(cx, cy, 6, col);
+        tft.fillSmoothCircle(cx, cy, 6, col, bg);
         for (int a = 0; a < 360; a += 45) {
             float rad = a * DEG_TO_RAD;
-            tft.fillCircle(cx + (int)roundf(cosf(rad) * 7.0f), cy + (int)roundf(sinf(rad) * 7.0f), 2, col);
+            tft.fillSmoothCircle(cx + (int)roundf(cosf(rad) * 7.0f), cy + (int)roundf(sinf(rad) * 7.0f), 2, col, bg);
         }
-        tft.fillCircle(cx, cy, 3, bg);
+        tft.fillSmoothCircle(cx, cy, 3, bg, col);
     }
 
-    // Larger solid crimson red speed-limit badge with transparent text (zero box!)
+    // Razor-sharp anti-aliased crimson speed-limit badge with transparent text (zero box!)
     void drawSpeedLimitBadge(TFT_eSPI& tft, int cx, int cy, int r, uint16_t limit) {
         tft.fillRect(cx - r - 4, cy - r - 4, (r + 4) * 2 + 1, (r + 4) * 2 + 1, COL_WHITE);
-        tft.fillCircle(cx, cy + 1, r + 3, COL_HALO);
-        tft.fillCircle(cx, cy, r + 1, COL_WHITE);
-        tft.fillCircle(cx, cy, r - 1, COL_RED);
+        tft.fillSmoothCircle(cx, cy + 1, r + 3, COL_HALO, COL_WHITE);
+        tft.fillSmoothCircle(cx, cy, r + 1, COL_WHITE, COL_HALO);
+        tft.fillSmoothCircle(cx, cy, r - 1, COL_RED, COL_WHITE);
         if (limit == 0) {
-            tft.fillRoundRect(cx - 17, cy - 2, 13, 4, 1, COL_WHITE);
-            tft.fillRoundRect(cx + 4, cy - 2, 13, 4, 1, COL_WHITE);
+            tft.fillSmoothRoundRect(cx - 17, cy - 2, 13, 4, 1, COL_WHITE, COL_RED);
+            tft.fillSmoothRoundRect(cx + 4, cy - 2, 13, 4, 1, COL_WHITE, COL_RED);
         } else {
             char buf[8];
             snprintf(buf, sizeof(buf), "%u", limit);
@@ -202,7 +211,7 @@ public:
         int ph = max(14, (int)roundf(r * 0.62f));
         int px = cx - pw / 2;
         int py = cy + r + 3;
-        tft.fillRoundRect(px, py, pw, ph, ph / 2, pillBg);
+        tft.fillSmoothRoundRect(px, py, pw, ph, ph / 2, pillBg, COL_WHITE);
         tft.setTextDatum(MC_DATUM);
         tft.setTextColor(COL_WHITE);
         tft.drawString(distBuf, cx, py + ph / 2 + 1, (r >= 26) ? 2 : 1);
@@ -221,15 +230,15 @@ public:
             const uint16_t RED         = 0xE084;
             const uint16_t AMBER       = 0xFFE0;
             int ringW = max(3, r / 5);
-            tft.fillCircle(cx, cy, r, RING_ORANGE);
-            tft.fillCircle(cx, cy, r - ringW, COL_WHITE);
+            tft.fillSmoothCircle(cx, cy, r, RING_ORANGE, COL_WHITE);
+            tft.fillSmoothCircle(cx, cy, r - ringW, COL_WHITE, RING_ORANGE);
             int th = (int)roundf(r * 1.15f);
             int tw = max(8, (int)roundf(r * 0.56f));
-            tft.fillRoundRect(cx - tw / 2, cy - th / 2, tw, th, 3, BLACK);
+            tft.fillSmoothRoundRect(cx - tw / 2, cy - th / 2, tw, th, 3, BLACK, COL_WHITE);
             int lr = max(2, r / 7);
-            tft.fillCircle(cx, cy - th / 3, lr, RED);
-            tft.fillCircle(cx, cy, lr, AMBER);
-            tft.fillCircle(cx, cy + th / 3, lr, 0x07E0);
+            tft.fillSmoothCircle(cx, cy - th / 3, lr, RED, BLACK);
+            tft.fillSmoothCircle(cx, cy, lr, AMBER, BLACK);
+            tft.fillSmoothCircle(cx, cy + th / 3, lr, 0x07E0, BLACK);
             drawAlertPill(tft, cx, cy, r, distMeters, PILL_ORANGE);
         }
     }
@@ -257,10 +266,10 @@ public:
     }
 
     void drawRightButtons(TFT_eSPI& tft, int bx, int topY, int botY, int size, bool muted) {
-        tft.fillRoundRect(bx, topY, size, size, 8, COL_GREEN);
+        tft.fillSmoothRoundRect(bx, topY, size, size, 8, COL_GREEN, COL_WHITE);
         drawLayersIcon(tft, bx + size / 2, topY + size / 2, COL_WHITE);
 
-        tft.fillRoundRect(bx, botY, size, size, 8, COL_BTN_GRAY);
+        tft.fillSmoothRoundRect(bx, botY, size, size, 8, COL_BTN_GRAY, COL_WHITE);
         drawSpeakerIcon(tft, bx + size / 2 - 1, botY + size / 2, COL_GREEN, muted);
     }
 
@@ -324,7 +333,7 @@ public:
                 int sx = (w - REPINAV_SCOOTER_P_W) / 2;
                 tft.pushImage(sx, 156, REPINAV_SCOOTER_P_W, REPINAV_SCOOTER_P_H, REPINAV_SCOOTER_PORTRAIT);
 
-                tft.fillCircle(w - 23, h - 25, 16, COL_BTN_GRAY);
+                tft.fillSmoothCircle(w - 23, h - 25, 16, COL_BTN_GRAY, COL_WHITE);
                 drawGearIcon(tft, w - 23, h - 25, COL_ICON_GRAY, COL_BTN_GRAY);
 
                 drawRightButtons(tft, w - 42, 38, 78, 34, voiceMuted);
@@ -335,7 +344,7 @@ public:
                 int sx = (w - REPINAV_SCOOTER_L_W) / 2;
                 tft.pushImage(sx, 108, REPINAV_SCOOTER_L_W, REPINAV_SCOOTER_L_H, REPINAV_SCOOTER_LANDSCAPE);
 
-                tft.fillCircle(w - 23, h - 23, 15, COL_BTN_GRAY);
+                tft.fillSmoothCircle(w - 23, h - 23, 15, COL_BTN_GRAY, COL_WHITE);
                 drawGearIcon(tft, w - 23, h - 23, COL_ICON_GRAY, COL_BTN_GRAY);
 
                 drawRightButtons(tft, w - 42, 34, 72, 34, voiceMuted);
@@ -403,10 +412,10 @@ public:
         // Bottom-left green circle: LIVE turn-by-turn navigation arrow (always updates!)
         if (data.maneuver != lastCornerMan) {
             if (!landscape) {
-                tft.fillCircle(23, h - 25, 16, COL_GREEN);
+                tft.fillSmoothCircle(23, h - 25, 16, COL_GREEN, COL_WHITE);
                 drawMiniArrow(tft, 23, h - 25, 9, data.maneuver, COL_WHITE, COL_GREEN);
             } else {
-                tft.fillCircle(23, h - 23, 15, COL_GREEN);
+                tft.fillSmoothCircle(23, h - 23, 15, COL_GREEN, COL_WHITE);
                 drawMiniArrow(tft, 23, h - 23, 9, data.maneuver, COL_WHITE, COL_GREEN);
             }
             lastCornerMan = data.maneuver;
