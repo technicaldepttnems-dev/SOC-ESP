@@ -63,7 +63,12 @@ fun SectionHeader(
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.SpaceBetween,
   ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(
+      modifier = Modifier
+        .weight(1f)
+        .padding(end = 8.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
       if (icon != null) {
         Icon(
           imageVector = icon,
@@ -77,6 +82,7 @@ fun SectionHeader(
         text = title,
         style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.weight(1f, fill = false),
       )
     }
     trailing?.invoke()
@@ -119,6 +125,8 @@ fun StatusPill(
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.SemiBold,
         color = color,
+        maxLines = 1,
+        softWrap = false,
       )
     }
   }

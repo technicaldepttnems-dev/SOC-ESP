@@ -41,6 +41,9 @@ data class ListenerStatus(
   val serviceConnected: Boolean = false,
   val lastMapsUpdate: ParsedNavUpdate? = null,
   val lastGofaUpdate: ParsedNavUpdate? = null,
+  val lastRawDiagnostic: String? = null,
+  val lastSeenAlertPkg: String? = null,
+  val lastSeenAlertTime: String? = null,
 )
 
 object NavigationNotificationHub {
@@ -52,6 +55,17 @@ object NavigationNotificationHub {
 
   fun setConnected(connected: Boolean) {
     _status.update { it.copy(serviceConnected = connected) }
+  }
+
+  fun emitRawDiagnostic(pkg: String, appLabel: String, summary: String, timestamp: String, isAlertApp: Boolean) {
+    val clean = summary.ifBlank { "(thông báo không có nội dung chữ)" }.take(120)
+    _status.update {
+      it.copy(
+        lastRawDiagnostic = "$timestamp • $appLabel ($pkg): $clean",
+        lastSeenAlertPkg = if (isAlertApp) pkg else it.lastSeenAlertPkg,
+        lastSeenAlertTime = if (isAlertApp) timestamp else it.lastSeenAlertTime,
+      )
+    }
   }
 
   fun emitUpdate(update: ParsedNavUpdate) {
@@ -67,17 +81,39 @@ object NavigationNotificationHub {
     val target = ComponentName(context, NavNotificationListener::class.java).flattenToString()
     return flat.split(":").any { it.equals(target, ignoreCase = true) || it.contains(context.packageName) }
   }
+
+  /**
+   * Nudges Android (especially MIUI / HyperOS) to rebind NotificationListenerService
+   * after the user grants permission or returns from Settings.
+   */
+  fun tryRebind(context: Context) {
+    if (!isPermissionGranted(context)) return
+    runCatching {
+      NotificationListenerService.requestRebind(
+        ComponentName(context, NavNotificationListener::class.java)
+      )
+    }
+  }
 }
 
 object NavNotificationParser {
-  private val DIST_PATTERN = Pattern.compile("(\\d+(?:[.,]\\d+)?)\\s*(km|m|ft|mi)\\b", Pattern.CASE_INSENSITIVE)
+  private val DIST_PATTERN = Pattern.compile("(\\d+(?:[.,]\\d+)?)\\s*(km|m|ft|mi)(?![/a-z])", Pattern.CASE_INSENSITIVE)
   private val ETA_PATTERN = Pattern.compile("\\b([01]?\\d|2[0-3]):([0-5]\\d)\\b")
-  private val SPEED_LIMIT_PATTERN = Pattern.compile(
-    "(?:gioi han|toc do toi da|max|limit|bien)\\D{0,10}\\b(30|40|50|60|70|80|90|100|110|120)\\b",
+  private val SPEED_LIMIT_KEYWORD_PATTERN = Pattern.compile(
+    "(?:gioi han|toc do toi da|max|limit|bien|toc do)\\D{0,12}\\b(30|40|50|60|70|80|90|100|110|120)\\b",
     Pattern.CASE_INSENSITIVE,
   )
-  private val BARE_SPEED_PATTERN = Pattern.compile("\\b(30|40|50|60|70|80|90|100|110|120)\\s*(?:km/h|kmh)?\\b", Pattern.CASE_INSENSITIVE)
+  private val SPEED_WITH_UNIT_PATTERN = Pattern.compile(
+    "\\b(30|40|50|60|70|80|90|100|110|120)\\s*(?:km/h|kmh|km/g)\\b",
+    Pattern.CASE_INSENSITIVE,
+  )
+  private val BARE_SPEED_PATTERN = Pattern.compile(
+    "\\b(30|40|50|60|70|80|90|100|110|120)\\b(?!\\s*(?:m|km|ft|mi|phut|min|giay|sec|:))",
+    Pattern.CASE_INSENSITIVE,
+  )
   private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+
+  fun nowText(): String = timeFmt.format(Date())
 
   fun foldAscii(text: String): String {
     val replaced = text.replace('đ', 'd').replace('Đ', 'D')
@@ -160,7 +196,7 @@ object NavNotificationParser {
       source = "MAPS",
       appLabel = "Google Maps",
       packageName = pkg,
-      timestamp = timeFmt.format(Date()),
+      timestamp = nowText(),
       rawSummary = combined.take(96),
       maneuver = maneuver,
       turnDistValue = distVal,
@@ -176,14 +212,21 @@ object NavNotificationParser {
     if (combined.isBlank()) return null
     val folded = foldAscii(combined)
 
-    // Speed limit extraction (prefer explicit keyword match first)
+    // Speed limit extraction: explicit keyword -> km/h unit -> safe bare number (never swallows distance like "300 m")
     var speedLimit: Int? = null
-    val slMatcher = SPEED_LIMIT_PATTERN.matcher(folded)
-    if (slMatcher.find()) {
-      speedLimit = slMatcher.group(1)?.toIntOrNull()
-    } else {
+    val kwMatcher = SPEED_LIMIT_KEYWORD_PATTERN.matcher(folded)
+    if (kwMatcher.find()) {
+      speedLimit = kwMatcher.group(1)?.toIntOrNull()
+    }
+    if (speedLimit == null) {
+      val unitMatcher = SPEED_WITH_UNIT_PATTERN.matcher(folded)
+      if (unitMatcher.find()) {
+        speedLimit = unitMatcher.group(1)?.toIntOrNull()
+      }
+    }
+    if (speedLimit == null) {
       val bareMatcher = BARE_SPEED_PATTERN.matcher(folded)
-      if (bareMatcher.find() && !folded.contains("m ") && !folded.contains("m|")) {
+      if (bareMatcher.find()) {
         speedLimit = bareMatcher.group(1)?.toIntOrNull()
       }
     }
@@ -213,7 +256,7 @@ object NavNotificationParser {
       else -> null
     }
 
-    // Distance to alert/camera or turn
+    // Distance to alert/camera or turn (lookahead excludes "km/h")
     var signDist: Int? = null
     var turnDistVal: Int? = null
     var turnDistUnit: String? = null
@@ -228,7 +271,7 @@ object NavNotificationParser {
       }
     }
 
-    // VietMap Live / WYN may also emit turn-by-turn maneuvers directly
+    // VietMap Live / Gofa / WYN may also emit turn-by-turn maneuvers directly
     val maneuver = parseManeuver(folded)
 
     if (speedLimit == null && roadSign == null && cameraAlert == null && maneuver == null) return null
@@ -237,7 +280,7 @@ object NavNotificationParser {
       source = "GOFA",
       appLabel = alertAppLabel(pkg),
       packageName = pkg,
-      timestamp = timeFmt.format(Date()),
+      timestamp = nowText(),
       rawSummary = combined.take(96),
       maneuver = maneuver,
       turnDistValue = if (maneuver != null) turnDistVal else null,
@@ -255,6 +298,10 @@ class NavNotificationListener : NotificationListenerService() {
   override fun onListenerConnected() {
     super.onListenerConnected()
     NavigationNotificationHub.setConnected(true)
+    // Read already-active navigation notifications immediately (useful if Gofa/Maps started first)
+    runCatching {
+      activeNotifications?.forEach { processNotification(it) }
+    }
   }
 
   override fun onListenerDisconnected() {
@@ -263,6 +310,10 @@ class NavNotificationListener : NotificationListenerService() {
   }
 
   override fun onNotificationPosted(sbn: StatusBarNotification?) {
+    processNotification(sbn)
+  }
+
+  private fun processNotification(sbn: StatusBarNotification?) {
     sbn ?: return
     val pkg = sbn.packageName ?: return
     val isMaps = NavNotificationParser.isGoogleMapsPackage(pkg)
@@ -270,11 +321,38 @@ class NavNotificationListener : NotificationListenerService() {
     // Strictly ignore all non-navigation apps immediately
     if (!isMaps && !isAlertApp) return
 
-    val extras = sbn.notification?.extras ?: return
-    val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+    val notification = sbn.notification ?: return
+    val extras = notification.extras ?: return
+
+    val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+      ?: extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()
+      ?: ""
     val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
-    val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty().ifBlank { bigText }
-    val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
+    val linesText = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+      ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+      ?.joinToString(" | ")
+      .orEmpty()
+    val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+      .ifBlank { bigText }
+      .ifBlank { linesText }
+      .ifBlank { notification.tickerText?.toString().orEmpty() }
+    val subText = listOfNotNull(
+      extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
+      extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString(),
+      extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString(),
+    ).map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(" | ")
+
+    val combinedRaw = listOf(title, text, subText)
+      .filter { it.isNotBlank() }
+      .joinToString(" | ")
+    val appLabel = if (isMaps) "Google Maps" else NavNotificationParser.alertAppLabel(pkg)
+    NavigationNotificationHub.emitRawDiagnostic(
+      pkg = pkg,
+      appLabel = appLabel,
+      summary = combinedRaw,
+      timestamp = NavNotificationParser.nowText(),
+      isAlertApp = isAlertApp,
+    )
 
     val parsed = if (isMaps) {
       NavNotificationParser.parseGoogleMaps(pkg, title, text, subText)

@@ -133,10 +133,18 @@ fun HudScreen(
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_RESUME) {
         hasNotifAccess = NavigationNotificationHub.isPermissionGranted(context)
+        if (hasNotifAccess && !NavigationNotificationHub.status.value.serviceConnected) {
+          NavigationNotificationHub.tryRebind(context)
+        }
       }
     }
     lifecycleOwner.lifecycle.addObserver(observer)
     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+  LaunchedEffect(hasNotifAccess) {
+    if (hasNotifAccess && !listenerStatus.serviceConnected) {
+      NavigationNotificationHub.tryRebind(context)
+    }
   }
 
   var hasLocationPerm by remember {
@@ -598,15 +606,26 @@ fun HudScreen(
 
       // Auto-read Google Maps, VietMap Live, Gofa & WYN Notifications Card
       item {
+        val listenerLive = hasNotifAccess && listenerStatus.serviceConnected
         CockpitCard {
           SectionHeader(
             title = "Tự động đọc Maps, VietMap, Gofa & WYN",
             icon = Icons.Rounded.NotificationsActive,
             trailing = {
               StatusPill(
-                text = if (hasNotifAccess) "Đã cấp quyền" else "Chưa cấp quyền",
-                color = if (hasNotifAccess) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
-                backgroundColor = if (hasNotifAccess) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
+                text = when {
+                  listenerLive -> "Đang lắng nghe"
+                  hasNotifAccess -> "Đang kết nối"
+                  else -> "Chưa cấp quyền"
+                },
+                color = when {
+                  listenerLive -> MaterialTheme.colorScheme.secondary
+                  else -> MaterialTheme.colorScheme.tertiary
+                },
+                backgroundColor = when {
+                  listenerLive -> MaterialTheme.colorScheme.secondaryContainer
+                  else -> MaterialTheme.colorScheme.tertiaryContainer
+                },
                 contentDesc = "Trạng thái quyền đọc thông báo dẫn đường",
               )
             },
@@ -663,6 +682,17 @@ fun HudScreen(
             Spacer(Modifier.width(8.dp))
             Text(if (hasNotifAccess) "Quản lý quyền đọc thông báo" else "Cấp quyền đọc thông báo")
           }
+          if (hasNotifAccess && !listenerStatus.serviceConnected) {
+            Spacer(Modifier.height(8.dp))
+            FilledTonalButton(
+              onClick = { NavigationNotificationHub.tryRebind(context) },
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("rebind_notif_listener_btn"),
+            ) {
+              Text("Kết nối lại dịch vụ đọc thông báo")
+            }
+          }
           Spacer(Modifier.height(10.dp))
           Surface(
             shape = RoundedCornerShape(12.dp),
@@ -685,6 +715,12 @@ fun HudScreen(
                 content = listenerStatus.lastGofaUpdate?.let { "${it.timestamp} • ${it.rawSummary}" }
                   ?: "Đang chờ biển báo / tốc độ từ VietMap Live, Gofa hoặc WYN...",
                 active = listenerStatus.lastGofaUpdate != null,
+              )
+              Text(
+                text = listenerStatus.lastRawDiagnostic?.let { "Thông báo gần nhất: $it" }
+                  ?: "Chưa nhận được thông báo nào từ Maps / Gofa / VietMap / WYN. Lưu ý: app chỉ đọc được khi ứng dụng dẫn đường có xuất thông báo lên thanh trạng thái.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
           }
