@@ -97,10 +97,18 @@ fun DevicesScreen(viewModel: MainViewModel) {
     }
   }
 
+  var pendingConnectDevice by remember { mutableStateOf<com.example.model.BleDeviceItem?>(null) }
+
   val notifPermLauncher = rememberLauncherForActivityResult(
     ActivityResultContracts.RequestPermission()
   ) { _ ->
-    viewModel.startBackgroundService(context)
+    val dev = pendingConnectDevice
+    pendingConnectDevice = null
+    if (dev != null) {
+      viewModel.connectBleDevice(dev)
+    } else {
+      viewModel.startBackgroundService(context)
+    }
   }
 
   Box(
@@ -360,7 +368,16 @@ fun DevicesScreen(viewModel: MainViewModel) {
                   modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable { viewModel.connectBleDevice(dev) },
+                    .clickable {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                      ) {
+                        pendingConnectDevice = dev
+                        notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                      } else {
+                        viewModel.connectBleDevice(dev)
+                      }
+                    },
                   shape = RoundedCornerShape(14.dp),
                   color = MaterialTheme.colorScheme.surfaceContainer,
                   border = BorderStroke(

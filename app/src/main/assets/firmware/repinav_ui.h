@@ -40,6 +40,7 @@ public:
     int32_t  lastSignDist    = -1;
     uint8_t  lastCamAlert    = 255;
     int32_t  lastCamDist     = -1;
+    bool     lastBorderRed   = false;
     uint8_t  dashPhase       = 0;
     unsigned long lastDashMs = 0;
 
@@ -54,6 +55,7 @@ public:
         lastSignDist = -1;
         lastCamAlert = 255;
         lastCamDist = -1;
+        lastBorderRed = false;
     }
 
     static uint16_t blend565(uint16_t c0, uint16_t c1, uint8_t t) {
@@ -355,6 +357,7 @@ public:
             lastSignDist = -1;
             lastCamAlert = 255;
             lastCamDist = -1;
+            lastBorderRed = false;
             lastMuted = voiceMuted;
             lastActiveNav = !activeNav;
             needsFullRedraw = false;
@@ -372,7 +375,7 @@ public:
 
         bool limitChanged = (data.speedLimit != lastLimit);
         if (limitChanged) {
-            if (!landscape) drawSpeedLimitBadge(tft, 45, 75, 39, data.speedLimit);
+            if (!landscape) drawSpeedLimitBadge(tft, 46, 75, 38, data.speedLimit);
             else            drawSpeedLimitBadge(tft, 48, 69, 35, data.speedLimit);
             lastLimit = data.speedLimit;
         }
@@ -398,7 +401,7 @@ public:
 
         if (curSign != lastRoadSign || curSignDist != lastSignDist ||
             (curSign == SIGN_END_SPEED_LIMIT && limitChanged)) {
-            if (!landscape) drawRightSignSlot(tft, w, 210, 140, 24, curSign, data.speedLimit, curSignDist);
+            if (!landscape) drawRightSignSlot(tft, w, 207, 140, 23, curSign, data.speedLimit, curSignDist);
             else            drawRightSignSlot(tft, w, 282, 142, 29, curSign, data.speedLimit, curSignDist);
             lastRoadSign = curSign;
             lastSignDist = curSignDist;
@@ -453,6 +456,14 @@ public:
             lastManeuver = data.maneuver;
             lastDist = data.distValue;
             lastDistUnit = data.distUnit;
+        }
+
+        // Flash bright vivid red border around entire screen when exceeding speed limit
+        bool overSpeed = (data.speedLimit > 0) && (spd > (int32_t)data.speedLimit);
+        bool borderRed = overSpeed && ((millis() / 280) % 2 == 0);
+        if (borderRed != lastBorderRed) {
+            HudUiRenderer::drawOverspeedBorder(tft, w, h, 4, borderRed ? 0xF800 : COL_WHITE);
+            lastBorderRed = borderRed;
         }
 
         tft.setSwapBytes(prevSwap);

@@ -700,15 +700,23 @@ public:
         }
     }
 
+    // Bright vivid red perimeter warning border usable on both TFT_eSprite and TFT_eSPI
+    template <typename Gfx>
+    static void drawOverspeedBorder(Gfx& g, int w, int h, int thickness, uint16_t color) {
+        for (int i = 0; i < thickness; i++) {
+            g.drawRect(i, i, w - 2 * i, h - 2 * i, color);
+        }
+    }
+
     // Icon-only Round Max Speed Limit Sign (ZERO white box overflow!)
     void drawSpeedLimitCard(TFT_eSprite& spr, int x, int y, int cw, int ch,
                             const HudData& data, const HudTheme& th) {
         bool hasLimit = (data.speedLimit > 0);
-        bool overSpeed = hasLimit && (smoothSpeed > (float)data.speedLimit + 1.0f);
-        bool blink = overSpeed && ((millis() / 350) % 2 == 0);
+        bool overSpeed = hasLimit && ((int)roundf(smoothSpeed) > (int)data.speedLimit);
+        bool blink = overSpeed && ((millis() / 280) % 2 == 0);
 
-        spr.fillRoundRect(x, y, cw, ch, 12, blink ? 0x3800 : th.surface);
-        spr.drawRoundRect(x, y, cw, ch, 12, overSpeed ? th.danger : th.border);
+        spr.fillRoundRect(x, y, cw, ch, 12, blink ? 0x4000 : th.surface);
+        spr.drawRoundRect(x, y, cw, ch, 12, overSpeed ? 0xF800 : th.border);
 
         int cx = x + cw / 2;
         int cy = y + ch / 2;
@@ -814,6 +822,12 @@ public:
             spr.setTextDatum(MR_DATUM);
             spr.setTextColor(th.textMain);
             spr.drawString(data.remain, w - 18, 297, 2);
+        }
+
+        // Flash bright vivid red border around entire screen when exceeding speed limit
+        bool overSpeed = (data.speedLimit > 0) && ((int)roundf(smoothSpeed) > (int)data.speedLimit);
+        if (overSpeed && ((millis() / 280) % 2 == 0)) {
+            drawOverspeedBorder(spr, w, h, 5, 0xF800);
         }
     }
 };

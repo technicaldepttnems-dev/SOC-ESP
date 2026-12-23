@@ -35,7 +35,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,12 +56,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.HudState
 import com.example.model.RoadSignType
 import com.example.ui.theme.BeVietnamProFont
+import kotlinx.coroutines.delay
 
 private val RepinavGreen = Color(0xFF0F8A4D)
 private val RepinavRed = Color(0xFFD62828)
@@ -100,6 +106,7 @@ fun RepinavHudContent(
   )
 
   val activeNav = hud.distanceValue > 0
+  val overSpeed = hud.speedLimit > 0 && hud.speedValue > hud.speedLimit
 
   val scale = if (fullScreen) 1.45f else 1f
   val circleSize = if (landscape) 58.dp else (74.dp * scale)
@@ -107,12 +114,16 @@ fun RepinavHudContent(
   val bottomBtnSize = if (landscape) 30.dp else (34.dp * scale)
   val speedFont = if (landscape) 36.sp else (42.sp * scale)
 
-  BoxWithConstraints(
+  Box(
     modifier = modifier
       .fillMaxSize()
-      .background(Color.White)
-      .padding(horizontal = if (fullScreen) 18.dp else 10.dp, vertical = if (fullScreen) 16.dp else 8.dp),
+      .background(Color.White),
   ) {
+    BoxWithConstraints(
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(horizontal = if (fullScreen) 18.dp else 10.dp, vertical = if (fullScreen) 16.dp else 8.dp),
+    ) {
     Column(
       modifier = Modifier.fillMaxSize(),
       horizontalAlignment = Alignment.CenterHorizontally,
@@ -447,5 +458,55 @@ fun RepinavHudContent(
         }
       }
     }
+    }
+    if (fullScreen) {
+      OverspeedFlashBorder(
+        active = overSpeed,
+        strokeWidth = 8.dp,
+        cornerRadius = 0.dp,
+        modifier = Modifier.matchParentSize(),
+      )
+    }
+  }
+}
+
+/**
+ * Bright vivid red flashing border around the full HUD screen perimeter
+ * when current speed exceeds the active speed limit.
+ */
+@Composable
+fun OverspeedFlashBorder(
+  active: Boolean,
+  strokeWidth: Dp,
+  cornerRadius: Dp,
+  modifier: Modifier = Modifier,
+) {
+  var blinkOn by remember { mutableStateOf(false) }
+  LaunchedEffect(active) {
+    if (!active) {
+      blinkOn = false
+      return@LaunchedEffect
+    }
+    while (true) {
+      blinkOn = true
+      delay(280L)
+      blinkOn = false
+      delay(280L)
+    }
+  }
+  if (active && blinkOn) {
+    val brightRed = Color(0xFFFF172E)
+    Box(
+      modifier = modifier
+        .border(
+          width = strokeWidth,
+          color = brightRed,
+          shape = RoundedCornerShape(cornerRadius),
+        )
+        .background(
+          color = brightRed.copy(alpha = 0.08f),
+          shape = RoundedCornerShape(cornerRadius),
+        ),
+    )
   }
 }

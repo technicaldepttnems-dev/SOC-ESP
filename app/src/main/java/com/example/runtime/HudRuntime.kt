@@ -133,11 +133,11 @@ object HudRuntime {
       }
     }
 
-    // Real GPS telemetry with +4 km/h calibration offset while moving
+    // Real GPS telemetry with +3 km/h calibration offset while moving (+4 adjusted -1)
     scope.launch {
       gpsEngine.telemetry.collect { gps ->
         val stored = _settings.value
-        val calibratedKmh = if (gps.speedKmh >= 1.0f) gps.speedKmh + 4.0f else 0f
+        val calibratedKmh = if (gps.speedKmh >= 1.0f) (gps.speedKmh + 3.0f).coerceAtLeast(0f) else 0f
         val displaySpeed = if (stored.useMph) (calibratedKmh * 0.621371f) else calibratedKmh
         val dest = _activeDestination.value
         var distVal = _hudState.value.distanceValue

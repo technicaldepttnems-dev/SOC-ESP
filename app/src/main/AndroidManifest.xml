@@ -84,10 +84,11 @@
             </intent-filter>
         </activity>
 
-        <!-- Foreground Service to stream HUD over BLE even when screen is off -->
+        <!-- Foreground Service to stream HUD over BLE even when screen is locked or swiped away -->
         <service
             android:name=".service.HudSyncService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="connectedDevice|location" />
 
         <!-- Personal-use Notification Listener for Maps, VietMap Live, Gofa & WYN -->

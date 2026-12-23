@@ -21,6 +21,7 @@ import com.example.model.EspConnectionState
 import com.example.runtime.HudRuntime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
@@ -28,8 +29,12 @@ import kotlinx.coroutines.launch
 
 /**
  * Foreground Service keeping GPS + BLE GATT HUD streaming alive even when the
- * screen is turned off or the user switches to Google Maps / VietMap / Gofa / WYN.
- * Displays a persistent notification with a "Dừng" (Stop) action button.
+ * app is swiped away from Recents, the screen is locked, or the user is inside
+ * Google Maps / VietMap Live / Gofa / WYN.
+ *
+ * The "Dừng" notification action targets this service via PendingIntent.getService()
+ * so stopping works directly from the notification shade or lock screen without
+ * reopening the app.
  */
 class HudSyncService : Service() {
   companion object {
@@ -41,7 +46,11 @@ class HudSyncService : Service() {
 
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
   private var wakeLock: PowerManager.WakeLock? = null
-  private var observerStarted = false
+  private var observerJob: Job? = null
+  @Volatile
+  private var isStopping = false
+  private var lastNotifTitle = ""
+  private var lastNotifBody = ""
 
   override fun onCreate() {
     super.onCreate()
@@ -51,41 +60,85 @@ class HudSyncService : Service() {
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (intent?.action == ACTION_STOP) {
-      HudRuntime.stopFromNotification()
-      releaseWakeLock()
-      ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-      stopSelf()
+      performCleanStop()
       return START_NOT_STICKY
     }
 
+    isStopping = false
     acquireWakeLock()
-    startAsForeground(buildNotification("Đang khởi động Bluetooth chạy nền...", "Chờ kết nối ESP32-2432S028"))
+    val initialTitle = "CYD MapHUD • Chạy nền sẵn sàng"
+    val initialBody = "Chờ kết nối ESP32-2432S028"
+    startAsForeground(buildNotification(initialTitle, initialBody))
+    lastNotifTitle = initialTitle
+    lastNotifBody = initialBody
     HudRuntime.setBgServiceRunning(true)
 
-    if (!observerStarted) {
-      observerStarted = true
-      scope.launch {
-        combine(
-          HudRuntime.bleConnectionState,
-          HudRuntime.hudState,
-        ) { conn, hud -> conn to hud }.collect { (conn, hud) ->
-          val title = when (conn) {
-            is EspConnectionState.Connected -> "CYD MapHUD • BLE Đã kết nối"
-            is EspConnectionState.Connecting -> "CYD MapHUD • ${conn.target}"
-            is EspConnectionState.Scanning -> "CYD MapHUD • Đang quét BLE"
-            is EspConnectionState.Error -> "CYD MapHUD • Lỗi BLE"
-            EspConnectionState.Disconnected -> "CYD MapHUD • Chạy nền sẵn sàng"
+    ensureObserverRunning()
+    return START_STICKY
+  }
+
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    super.onTaskRemoved(rootIntent)
+    // Stay alive when the user swipes the app away from Recents (like Google Maps navigation)
+    if (!isStopping && HudRuntime.bgServiceRunning.value) {
+      acquireWakeLock()
+      val title = lastNotifTitle.ifBlank { "CYD MapHUD • Đang chạy nền" }
+      val body = lastNotifBody.ifBlank { "Đang giữ kết nối Bluetooth & GPS" }
+      startAsForeground(buildNotification(title, body))
+    }
+  }
+
+  private fun ensureObserverRunning() {
+    if (observerJob?.isActive == true) return
+    observerJob = scope.launch {
+      combine(
+        HudRuntime.bleConnectionState,
+        HudRuntime.hudState,
+      ) { conn, hud -> conn to hud }.collect { (conn, hud) ->
+        if (isStopping) return@collect
+        val overSpeed = hud.speedLimit > 0 && hud.speedValue > hud.speedLimit
+        val title = when (conn) {
+          is EspConnectionState.Connected -> if (overSpeed) {
+            "CYD MapHUD • VƯỢT TỐC ĐỘ!"
+          } else {
+            "CYD MapHUD • BLE Đã kết nối"
           }
-          val navPart = if (hud.distanceValue > 0) " • Rẽ ${hud.distanceValue}${hud.distanceUnit}" else ""
-          val limitPart = if (hud.speedLimit > 0) " (Max ${hud.speedLimit})" else ""
-          val body = "${hud.speedValue} ${hud.speedUnit}$limitPart$navPart"
+          is EspConnectionState.Connecting -> "CYD MapHUD • ${conn.target}"
+          is EspConnectionState.Scanning -> "CYD MapHUD • Đang quét BLE"
+          is EspConnectionState.Error -> "CYD MapHUD • Lỗi BLE"
+          EspConnectionState.Disconnected -> if (overSpeed) {
+            "CYD MapHUD • VƯỢT TỐC ĐỘ!"
+          } else {
+            "CYD MapHUD • Chạy nền sẵn sàng"
+          }
+        }
+        val navPart = if (hud.distanceValue > 0) " • Rẽ ${hud.distanceValue}${hud.distanceUnit}" else ""
+        val limitPart = if (hud.speedLimit > 0) " (Max ${hud.speedLimit})" else ""
+        val body = "${hud.speedValue} ${hud.speedUnit}$limitPart$navPart"
+
+        if (title != lastNotifTitle || body != lastNotifBody) {
+          lastNotifTitle = title
+          lastNotifBody = body
           val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-          nm.notify(NOTIF_ID, buildNotification(title, body))
+          nm.notify(NOTIF_ID, buildNotification(title, body, overSpeed))
         }
       }
     }
+  }
 
-    return START_STICKY
+  private fun performCleanStop() {
+    isStopping = true
+    observerJob?.cancel()
+    observerJob = null
+    lastNotifTitle = ""
+    lastNotifBody = ""
+    // Disconnect BLE (disables auto-reconnect), stop GPS, mark bgServiceRunning=false
+    HudRuntime.stopFromNotification()
+    releaseWakeLock()
+    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+    val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+    nm.cancel(NOTIF_ID)
+    stopSelf()
   }
 
   private fun startAsForeground(notification: Notification) {
@@ -115,7 +168,7 @@ class HudSyncService : Service() {
     }
   }
 
-  private fun buildNotification(title: String, content: String): Notification {
+  private fun buildNotification(title: String, content: String, overSpeed: Boolean = false): Notification {
     val openIntent = Intent(this, MainActivity::class.java).apply {
       flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
     }
@@ -126,6 +179,7 @@ class HudSyncService : Service() {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
+    // Headless Service PendingIntent — stops immediately without reopening the app
     val stopIntent = Intent(this, HudSyncService::class.java).apply {
       action = ACTION_STOP
     }
@@ -136,17 +190,25 @@ class HudSyncService : Service() {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    return NotificationCompat.Builder(this, CHANNEL_ID)
+    val builder = NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.mipmap.ic_launcher)
       .setContentTitle(title)
       .setContentText(content)
       .setOngoing(true)
+      .setAutoCancel(false)
       .setOnlyAlertOnce(true)
       .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
+      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
       .setPriority(NotificationCompat.PRIORITY_LOW)
+      .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
       .setContentIntent(openPending)
       .addAction(0, getString(R.string.bg_service_stop), stopPending)
-      .build()
+
+    if (overSpeed) {
+      builder.setColor(0xFFFF172E.toInt()).setColorized(true)
+    }
+
+    return builder.build()
   }
 
   private fun createChannel() {
@@ -156,7 +218,8 @@ class HudSyncService : Service() {
         getString(R.string.bg_service_channel_name),
         NotificationManager.IMPORTANCE_LOW,
       ).apply {
-        description = "Giữ kết nối Bluetooth BLE và truyền HUD sang ESP32 khi tắt màn hình"
+        description = "Giữ kết nối Bluetooth BLE và truyền HUD sang ESP32 khi vuốt thoát hoặc khóa màn hình"
+        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         setShowBadge(false)
       }
       val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
@@ -181,7 +244,11 @@ class HudSyncService : Service() {
   }
 
   override fun onDestroy() {
-    HudRuntime.setBgServiceRunning(false)
+    observerJob?.cancel()
+    observerJob = null
+    if (isStopping) {
+      HudRuntime.setBgServiceRunning(false)
+    }
     releaseWakeLock()
     scope.cancel()
     super.onDestroy()
