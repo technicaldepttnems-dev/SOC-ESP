@@ -67,19 +67,19 @@ public:
 
         switch (currentScreen) {
             case SCR_SETTINGS: {
-                drawHeader(spr, w, th, "CAI DAT HE THONG");
+                drawHeader(spr, w, th, "SETTINGS");
                 drawCardButton(spr, 10, 44, (w - 28) / 2, 76, th, th.primary,
-                               "Bluetooth", comms.bleConnected ? "Da ket noi" : (cfg.bleEnabled ? "Dang phat..." : "Da tat"),
+                               "Bluetooth", comms.bleConnected ? "Connected" : (cfg.bleEnabled ? "Advertising..." : "Disabled"),
                                comms.bleConnected || cfg.bleEnabled);
                 drawCardButton(spr, 18 + (w - 28) / 2, 44, (w - 28) / 2, 76, th, th.secondary,
                                "Wi-Fi", comms.currentIp.c_str(), comms.wifiConnected);
                 drawCardButton(spr, 10, 128, (w - 28) / 2, 76, th, th.warning,
-                               "Man hinh", HUD_THEMES[cfg.theme % 4].name, true);
+                               "Display", HUD_THEMES[cfg.theme % 4].name, true);
                 drawCardButton(spr, 18 + (w - 28) / 2, 128, (w - 28) / 2, 76, th, th.primary,
-                               "Ve HUD", "Hien thi dan duong", false);
+                               "Back HUD", "Navigation view", false);
                 spr.setTextDatum(MC_DATUM);
-                spr.setTextColor(th.textMuted, th.bg);
-                spr.drawString("ESP32-2432S028  |  MapHUD v2.0", w / 2, h - 14, 1);
+                spr.setTextColor(th.textMuted);
+                spr.drawString("ESP32-2432S028  |  MapHUD v2.2", w / 2, h - 14, 1);
                 break;
             }
             case SCR_BLE_PAIR: {
@@ -87,39 +87,36 @@ public:
                 spr.fillRoundRect(10, 44, w - 20, 82, 10, th.surface);
                 spr.drawRoundRect(10, 44, w - 20, 82, 10, comms.bleConnected ? th.secondary : th.primary);
                 spr.setTextDatum(TL_DATUM);
-                spr.setTextColor(th.textMuted, th.surface);
-                spr.drawString("Ten thiet bi:", 20, 54, 1);
-                spr.setTextColor(th.primary, th.surface);
-                spr.drawString(BLE_DEVICE_NAME, 20, 68, 4);
-                spr.setTextColor(comms.bleConnected ? th.secondary : th.warning, th.surface);
-                spr.drawString(comms.bleConnected ? "TRANG THAI: DA GHEP NOI" :
-                               (cfg.bleEnabled ? "SAN SANG GHEP NOI (APP)" : "DA TAT BLUETOOTH"), 20, 100, 1);
+                spr.setTextColor(th.textMuted);
+                spr.drawString("Device:", 20, 54, 1);
+                spr.setTextColor(th.primary);
+                spr.drawString(BLE_DEVICE_NAME, 20, 68, (w < 280) ? 2 : 4);
+                spr.setTextColor(comms.bleConnected ? th.secondary : th.warning);
+                spr.drawString(comms.bleConnected ? "STATUS: CONNECTED" :
+                               (cfg.bleEnabled ? "READY TO PAIR" : "BLE DISABLED"), 20, 100, 1);
 
-                // Pairing PIN badge
                 char pinBuf[24];
                 snprintf(pinBuf, sizeof(pinBuf), "PIN: %06lu", (unsigned long)cfg.pairPin);
                 spr.setTextDatum(TR_DATUM);
-                spr.setTextColor(th.textMain, th.surface);
-                spr.drawString(pinBuf, w - 20, 54, 2);
+                spr.setTextColor(th.textMain);
+                spr.drawString(pinBuf, w - 20, 54, 1);
 
-                // Action buttons
                 spr.fillRoundRect(10, 138, (w - 28) / 2, 46, 10, cfg.bleEnabled ? th.primary : th.surfaceAlt);
                 spr.setTextDatum(MC_DATUM);
-                spr.setTextColor(cfg.bleEnabled ? th.bg : th.textMain, cfg.bleEnabled ? th.primary : th.surfaceAlt);
-                spr.drawString(cfg.bleEnabled ? "TAT BLE" : "BAT BLE", 10 + (w - 28) / 4, 161, 2);
+                spr.setTextColor(cfg.bleEnabled ? th.bg : th.textMain);
+                spr.drawString(cfg.bleEnabled ? "BLE OFF" : "BLE ON", 10 + (w - 28) / 4, 161, 2);
 
                 spr.fillRoundRect(18 + (w - 28) / 2, 138, (w - 28) / 2, 46, 10, th.surfaceAlt);
                 spr.drawRoundRect(18 + (w - 28) / 2, 138, (w - 28) / 2, 46, 10, th.danger);
-                spr.setTextColor(th.danger, th.surfaceAlt);
-                spr.drawString("NGAT KET NOI", 18 + (w - 28) * 3 / 4, 161, 2);
+                spr.setTextColor(th.danger);
+                spr.drawString("UNPAIR", 18 + (w - 28) * 3 / 4, 161, 2);
 
-                spr.setTextColor(th.textMuted, th.bg);
-                spr.drawString("Mo app CYD MapHUD -> Tab Ket noi -> Quet BLE", w / 2, h - 18, 1);
+                spr.setTextColor(th.textMuted);
+                spr.drawString("Open CYD MapHUD -> Connect -> Scan BLE", w / 2, h - 18, 1);
                 break;
             }
             case SCR_WIFI_SETUP: {
-                drawHeader(spr, w, th, "WI-FI CAU HINH");
-                // Mode pills
+                drawHeader(spr, w, th, "WIFI SETUP");
                 const char* modes[3] = {"OFF", "AP Mode", "STA"};
                 int pw = (w - 32) / 3;
                 for (int i = 0; i < 3; i++) {
@@ -127,58 +124,54 @@ public:
                     int mx = 10 + i * (pw + 6);
                     spr.fillRoundRect(mx, 42, pw, 30, 8, sel ? th.secondary : th.surfaceAlt);
                     spr.setTextDatum(MC_DATUM);
-                    spr.setTextColor(sel ? th.bg : th.textMain, sel ? th.secondary : th.surfaceAlt);
+                    spr.setTextColor(sel ? th.bg : th.textMain);
                     spr.drawString(modes[i], mx + pw / 2, 57, 2);
                 }
 
-                // Current IP Card
                 spr.fillRoundRect(10, 78, w - 20, 48, 8, th.surface);
                 spr.drawRoundRect(10, 78, w - 20, 48, 8, th.border);
                 spr.setTextDatum(TL_DATUM);
-                spr.setTextColor(th.textMuted, th.surface);
-                spr.drawString((cfg.wifiMode == WIFI_AP_MODE) ? "AP: CYD-MapHUD (pass 12345678)" :
+                spr.setTextColor(th.textMuted);
+                spr.drawString((cfg.wifiMode == WIFI_AP_MODE) ? "AP: CYD-MapHUD (12345678)" :
                                comms.wifiStatusText.c_str(), 18, 85, 1);
-                spr.setTextColor(th.primary, th.surface);
-                spr.drawString(("IP: " + comms.currentIp).c_str(), 18, 102, 2);
+                spr.setTextColor(th.primary);
+                spr.drawString(("IP: " + comms.currentIp).c_str(), 18, 102, (w < 280) ? 1 : 2);
 
-                // Scan button
-                spr.fillRoundRect(w - 92, 86, 74, 30, 6, th.surfaceAlt);
-                spr.drawRoundRect(w - 92, 86, 74, 30, 6, th.primary);
+                spr.fillRoundRect(w - 78, 86, 62, 30, 6, th.surfaceAlt);
+                spr.drawRoundRect(w - 78, 86, 62, 30, 6, th.primary);
                 spr.setTextDatum(MC_DATUM);
-                spr.setTextColor(th.primary, th.surfaceAlt);
-                spr.drawString("QUET WF", w - 55, 101, 1);
+                spr.setTextColor(th.primary);
+                spr.drawString("SCAN", w - 47, 101, 1);
 
-                // Scanned AP list
                 for (int i = 0; i < comms.scannedCount && i < 3; i++) {
                     int ry = 132 + i * 32;
                     spr.fillRoundRect(10, ry, w - 20, 28, 6, th.surface);
                     spr.drawRoundRect(10, ry, w - 20, 28, 6, th.border);
                     spr.setTextDatum(ML_DATUM);
-                    spr.setTextColor(th.textMain, th.surface);
+                    spr.setTextColor(th.textMain);
                     spr.drawString(comms.scannedSsids[i], 18, ry + 14, 1);
                     spr.setTextDatum(MR_DATUM);
-                    spr.setTextColor(th.secondary, th.surface);
+                    spr.setTextColor(th.secondary);
                     char rBuf[12];
                     snprintf(rBuf, sizeof(rBuf), "%ddBm", comms.scannedRssi[i]);
                     spr.drawString(rBuf, w - 18, ry + 14, 1);
                 }
                 if (comms.scannedCount == 0) {
                     spr.setTextDatum(MC_DATUM);
-                    spr.setTextColor(th.textMuted, th.bg);
-                    spr.drawString("Chi ho tro 2.4GHz | Web: http://192.168.4.1", w / 2, 178, 1);
+                    spr.setTextColor(th.textMuted);
+                    spr.drawString("2.4GHz only | BLE or 192.168.4.1", w / 2, 178, 1);
                 }
                 break;
             }
             case SCR_DISPLAY: {
-                drawHeader(spr, w, th, "MAN HINH & MAU");
-                // Brightness row
+                drawHeader(spr, w, th, "DISPLAY");
                 spr.fillRoundRect(10, 44, w - 20, 48, 10, th.surface);
                 spr.drawRoundRect(10, 44, w - 20, 48, 10, th.border);
                 spr.setTextDatum(ML_DATUM);
                 char bBuf[20];
-                snprintf(bBuf, sizeof(bBuf), "Sang: %d%%", cfg.brightness);
-                spr.setTextColor(th.textMain, th.surface);
-                spr.drawString(bBuf, 18, 68, 2);
+                snprintf(bBuf, sizeof(bBuf), "Bri: %d%%", cfg.brightness);
+                spr.setTextColor(th.textMain);
+                spr.drawString(bBuf, 18, 68, (w < 280) ? 1 : 2);
 
                 int ldrW = (w < 280) ? 58 : 74;
                 int btnW = (w < 280) ? 34 : 46;
@@ -188,17 +181,16 @@ public:
 
                 spr.fillRoundRect(minusX, 52, btnW, 32, 6, th.surfaceAlt);
                 spr.setTextDatum(MC_DATUM);
-                spr.setTextColor(th.primary, th.surfaceAlt);
+                spr.setTextColor(th.primary);
                 spr.drawString("-", minusX + btnW / 2, 68, 4);
 
                 spr.fillRoundRect(plusX, 52, btnW, 32, 6, th.surfaceAlt);
                 spr.drawString("+", plusX + btnW / 2, 68, 4);
 
                 spr.fillRoundRect(ldrX, 52, ldrW, 32, 6, cfg.autoDim ? th.secondary : th.surfaceAlt);
-                spr.setTextColor(cfg.autoDim ? th.bg : th.textMain, cfg.autoDim ? th.secondary : th.surfaceAlt);
+                spr.setTextColor(cfg.autoDim ? th.bg : th.textMain);
                 spr.drawString(cfg.autoDim ? "LDR ON" : "LDR", ldrX + ldrW / 2, 68, 1);
 
-                // Theme Swatches
                 int sw = (w - 38) / 4;
                 for (int i = 0; i < 4; i++) {
                     int sx = 10 + i * (sw + 6);
@@ -207,14 +199,13 @@ public:
                     spr.drawRoundRect(sx, 102, sw, 48, 8, sel ? HUD_THEMES[i].primary : th.border);
                     spr.fillCircle(sx + sw / 2, 118, 8, HUD_THEMES[i].primary);
                     spr.setTextDatum(MC_DATUM);
-                    spr.setTextColor(HUD_THEMES[i].textMain, HUD_THEMES[i].surface);
+                    spr.setTextColor(HUD_THEMES[i].textMain);
                     spr.drawString(HUD_THEMES[i].name, sx + sw / 2, 138, 1);
                 }
 
-                // Orientation & UI style buttons
                 spr.setTextDatum(ML_DATUM);
-                spr.setTextColor(th.textMuted, th.bg);
-                spr.drawString("Xoay man hinh:", 12, 162, 1);
+                spr.setTextColor(th.textMuted);
+                spr.drawString("Rotate:", 12, 162, 1);
                 const char* rots[4] = {"0", "90", "180", "270"};
                 int rw = (w - 38) / 4;
                 for (int i = 0; i < 4; i++) {
@@ -222,28 +213,27 @@ public:
                     bool sel = (cfg.rotation == i);
                     spr.fillRoundRect(rx, 174, rw, 26, 7, sel ? th.primary : th.surfaceAlt);
                     spr.setTextDatum(MC_DATUM);
-                    spr.setTextColor(sel ? th.bg : th.textMain, sel ? th.primary : th.surfaceAlt);
+                    spr.setTextColor(sel ? th.bg : th.textMain);
                     spr.drawString(rots[i], rx + rw / 2, 187, 1);
                 }
 
-                // UI Style Toggle: Classic vs REPINAV
                 int uw = (w - 26) / 2;
                 spr.fillRoundRect(10, 206, uw, 26, 7, cfg.uiStyle == 0 ? th.secondary : th.surfaceAlt);
                 spr.setTextDatum(MC_DATUM);
-                spr.setTextColor(cfg.uiStyle == 0 ? th.bg : th.textMain, cfg.uiStyle == 0 ? th.secondary : th.surfaceAlt);
+                spr.setTextColor(cfg.uiStyle == 0 ? th.bg : th.textMain);
                 spr.drawString("CLASSIC HUD", 10 + uw / 2, 219, 1);
 
                 spr.fillRoundRect(16 + uw, 206, uw, 26, 7, cfg.uiStyle == 1 ? 0x0C49 : th.surfaceAlt);
-                spr.setTextColor(cfg.uiStyle == 1 ? 0xFFFF : th.textMain, cfg.uiStyle == 1 ? 0x0C49 : th.surfaceAlt);
+                spr.setTextColor(cfg.uiStyle == 1 ? 0xFFFF : th.textMain);
                 spr.drawString("REPINAV", 16 + uw + uw / 2, 219, 1);
                 break;
             }
             case SCR_KEYBOARD: {
-                drawHeader(spr, w, th, "NHAP MAT KHAU WF");
+                drawHeader(spr, w, th, "WIFI PASSWORD");
                 spr.fillRoundRect(8, 38, w - 16, 26, 6, th.surface);
                 spr.drawRoundRect(8, 38, w - 16, 26, 6, th.primary);
                 spr.setTextDatum(ML_DATUM);
-                spr.setTextColor(th.textMain, th.surface);
+                spr.setTextColor(th.textMain);
                 spr.drawString(kbBuffer + "_", 14, 51, 2);
 
                 const char* alphaRows[3] = {"qwertyuiop", "asdfghjkl-", "zxcvbnm._@"};
@@ -257,29 +247,31 @@ public:
                         int ky = 70 + r * 36;
                         spr.fillRoundRect(kx + 1, ky, kw - 2, 32, 5, th.surfaceAlt);
                         spr.setTextDatum(MC_DATUM);
-                        spr.setTextColor(th.textMain, th.surfaceAlt);
+                        spr.setTextColor(th.textMain);
                         char displayCh = (!kbSymbols && kbShift) ? (char)toupper(ch) : ch;
                         spr.drawString(String(displayCh), kx + kw / 2, ky + 16, 2);
                     }
                 }
-                // Bottom bar: ABC/123, Shift, Del, OK
-                spr.fillRoundRect(8, 184, 56, 38, 6, kbSymbols ? th.primary : th.surfaceAlt);
+                int b1w = (w - 34) / 4;
+                int b4w = w - 16 - 3 * (b1w + 6);
+                int x0 = 8, x1 = x0 + b1w + 6, x2 = x1 + b1w + 6, x3 = x2 + b1w + 6;
+                spr.fillRoundRect(x0, 184, b1w, 38, 6, kbSymbols ? th.primary : th.surfaceAlt);
                 spr.setTextDatum(MC_DATUM);
-                spr.setTextColor(kbSymbols ? th.bg : th.textMain, kbSymbols ? th.primary : th.surfaceAlt);
-                spr.drawString(kbSymbols ? "ABC" : "123#", 36, 203, 1);
+                spr.setTextColor(kbSymbols ? th.bg : th.textMain);
+                spr.drawString(kbSymbols ? "ABC" : "123#", x0 + b1w / 2, 203, 1);
 
-                spr.fillRoundRect(70, 184, 58, 38, 6, kbShift ? th.primary : th.surfaceAlt);
-                spr.setTextColor(kbShift ? th.bg : th.textMain, kbShift ? th.primary : th.surfaceAlt);
-                spr.drawString("HOA", 99, 203, 1);
+                spr.fillRoundRect(x1, 184, b1w, 38, 6, kbShift ? th.primary : th.surfaceAlt);
+                spr.setTextColor(kbShift ? th.bg : th.textMain);
+                spr.drawString("CAP", x1 + b1w / 2, 203, 1);
 
-                spr.fillRoundRect(134, 184, 68, 38, 6, th.surfaceAlt);
-                spr.drawRoundRect(134, 184, 68, 38, 6, th.warning);
-                spr.setTextColor(th.warning, th.surfaceAlt);
-                spr.drawString("XOA", 168, 203, 2);
+                spr.fillRoundRect(x2, 184, b1w, 38, 6, th.surfaceAlt);
+                spr.drawRoundRect(x2, 184, b1w, 38, 6, th.warning);
+                spr.setTextColor(th.warning);
+                spr.drawString("DEL", x2 + b1w / 2, 203, 1);
 
-                spr.fillRoundRect(208, 184, 104, 38, 6, th.secondary);
-                spr.setTextColor(th.bg, th.secondary);
-                spr.drawString("KET NOI", 260, 203, 2);
+                spr.fillRoundRect(x3, 184, b4w, 38, 6, th.secondary);
+                spr.setTextColor(th.bg);
+                spr.drawString("JOIN", x3 + b4w / 2, 203, 1);
                 break;
             }
             default: break;
@@ -390,11 +382,14 @@ public:
                     }
                 }
             }
-            if (inRect(tx, ty, 8, 184, 56, 38)) kbSymbols = !kbSymbols;
-            else if (inRect(tx, ty, 70, 184, 58, 38)) kbShift = !kbShift;
-            else if (inRect(tx, ty, 134, 184, 68, 38) && kbBuffer.length() > 0) {
+            int b1w = (w - 34) / 4;
+            int b4w = w - 16 - 3 * (b1w + 6);
+            int x0 = 8, x1 = x0 + b1w + 6, x2 = x1 + b1w + 6, x3 = x2 + b1w + 6;
+            if (inRect(tx, ty, x0, 184, b1w, 38)) kbSymbols = !kbSymbols;
+            else if (inRect(tx, ty, x1, 184, b1w, 38)) kbShift = !kbShift;
+            else if (inRect(tx, ty, x2, 184, b1w, 38) && kbBuffer.length() > 0) {
                 kbBuffer.remove(kbBuffer.length() - 1);
-            } else if (inRect(tx, ty, 208, 184, 104, 38)) {
+            } else if (inRect(tx, ty, x3, 184, b4w, 38)) {
                 cfg.staSsid = kbTargetSsid;
                 cfg.staPass = kbBuffer;
                 comms.applyWifiMode(WIFI_STA_MODE);

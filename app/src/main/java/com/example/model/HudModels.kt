@@ -146,6 +146,11 @@ data class BleDeviceItem(
   val isMapHud: Boolean,
 )
 
+data class EspWifiScanItem(
+  val ssid: String,
+  val rssi: Int,
+)
+
 data class PacketLogEntry(
   val timestamp: String,
   val transport: String,
@@ -182,7 +187,14 @@ enum class RoadSignType(val code: Int, val labelVi: String, val shortLabel: Stri
   NO_OVERTAKE(5, "Cấm vượt", "Cấm vượt"),
   END_NO_OVERTAKE(6, "Hết cấm vượt", "Hết CV"),
   SHARP_TURN(7, "Khúc cua gấp", "Cua gấp"),
-  SCHOOL_ZONE(8, "Khu trường học", "Trường học");
+  SCHOOL_ZONE(8, "Khu trường học", "Trường học"),
+  END_SPEED_LIMIT(9, "Hết giới hạn tốc độ", "Hết GHTĐ"),
+  END_ALL_RESTRICTIONS(10, "Hết mọi lệnh cấm", "Hết cấm"),
+  NO_ENTRY(11, "Cấm đi ngược chiều", "Cấm vào"),
+  NO_LEFT_TURN(12, "Cấm rẽ trái", "Cấm trái"),
+  NO_RIGHT_TURN(13, "Cấm rẽ phải", "Cấm phải"),
+  NO_UTURN(14, "Cấm quay đầu", "Cấm QĐ"),
+  NO_PARKING(15, "Cấm đỗ xe", "Cấm đỗ");
 
   companion object {
     fun fromCode(code: Int): RoadSignType = entries.firstOrNull { it.code == code } ?: NONE

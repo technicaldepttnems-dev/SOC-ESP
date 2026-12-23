@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -31,8 +33,13 @@ import androidx.compose.material.icons.rounded.BluetoothSearching
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.NetworkCheck
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Terminal
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Wifi
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -60,6 +67,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,11 +94,18 @@ fun DevicesScreen(viewModel: MainViewModel) {
   val wifiState by viewModel.wifiConnectionState.collectAsStateWithLifecycle()
   val wifiLatency by viewModel.wifiLatencyMs.collectAsStateWithLifecycle()
   val settings by viewModel.settings.collectAsStateWithLifecycle()
+  val hud by viewModel.hudState.collectAsStateWithLifecycle()
+  val espWifiStatusText by viewModel.espWifiStatusText.collectAsStateWithLifecycle()
+  val espScannedNetworks by viewModel.espScannedNetworks.collectAsStateWithLifecycle()
+  val espWifiScanning by viewModel.espWifiScanning.collectAsStateWithLifecycle()
   val logs by viewModel.packetLog.collectAsStateWithLifecycle()
 
   var showAllBle by remember { mutableStateOf(false) }
   var ipInput by remember(settings.espWifiIp) { mutableStateOf(settings.espWifiIp) }
   var portInput by remember(settings.espWifiPort) { mutableStateOf(settings.espWifiPort.toString()) }
+  var bleWifiSsid by remember { mutableStateOf("") }
+  var bleWifiPass by remember { mutableStateOf("") }
+  var showBleWifiPass by remember { mutableStateOf(false) }
 
   val requiredBlePermissions = remember {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -355,6 +371,166 @@ fun DevicesScreen(viewModel: MainViewModel) {
               fontSize = 10.sp,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+          }
+        }
+
+        // Configure Wi-Fi / 4G Hotspot on ESP32 directly over BLE
+        item {
+          val bleConnected = bleState is EspConnectionState.Connected
+          CockpitCard {
+            SectionHeader(
+              title = "Cấu hình Wi-Fi / 4G Hotspot qua Bluetooth",
+              icon = Icons.Rounded.Wifi,
+              trailing = {
+                FilledTonalButton(
+                  onClick = viewModel::requestEspWifiScanOverBle,
+                  enabled = bleConnected && !espWifiScanning,
+                  modifier = Modifier.testTag("ble_wifi_scan_btn"),
+                ) {
+                  if (espWifiScanning) {
+                    CircularProgressIndicator(
+                      modifier = Modifier.size(14.dp),
+                      strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Đang quét")
+                  } else {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Quét từ ESP32")
+                  }
+                }
+              },
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+              text = "ESP32 chỉ hỗ trợ băng tần 2.4GHz. Khi phát 4G từ điện thoại, hãy bật chế độ 2.4GHz / Tối đa hóa khả năng tương thích.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (espScannedNetworks.isNotEmpty()) {
+              Spacer(Modifier.height(8.dp))
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                espScannedNetworks.forEach { net ->
+                  AssistChip(
+                    onClick = { bleWifiSsid = net.ssid },
+                    label = { Text("${net.ssid} (${net.rssi})") },
+                    modifier = Modifier.testTag("ble_wifi_chip_${net.ssid.take(10)}"),
+                  )
+                }
+              }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+              value = bleWifiSsid,
+              onValueChange = { bleWifiSsid = it },
+              label = { Text("Tên Wi-Fi / Hotspot 4G (SSID)") },
+              singleLine = true,
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ble_wifi_ssid_input"),
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+              value = bleWifiPass,
+              onValueChange = { bleWifiPass = it },
+              label = { Text("Mật khẩu Wi-Fi / Hotspot") },
+              singleLine = true,
+              visualTransformation = if (showBleWifiPass) VisualTransformation.None else PasswordVisualTransformation(),
+              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+              trailingIcon = {
+                IconButton(
+                  onClick = { showBleWifiPass = !showBleWifiPass },
+                  modifier = Modifier.testTag("ble_wifi_pass_toggle"),
+                ) {
+                  Icon(
+                    imageVector = if (showBleWifiPass) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                    contentDescription = if (showBleWifiPass) "Ẩn mật khẩu" else "Hiện mật khẩu",
+                  )
+                }
+              },
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ble_wifi_pass_input"),
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Button(
+                onClick = { viewModel.configureEspWifiOverBle(bleWifiSsid, bleWifiPass, 2) },
+                enabled = bleConnected,
+                modifier = Modifier
+                  .weight(1.7f)
+                  .testTag("ble_wifi_connect_btn"),
+              ) {
+                Icon(Icons.Rounded.Send, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Gửi & Kết nối 4G/WF", maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+              OutlinedButton(
+                onClick = { viewModel.configureEspWifiOverBle(bleWifiSsid, bleWifiPass, 1) },
+                enabled = bleConnected,
+                modifier = Modifier
+                  .weight(0.65f)
+                  .testTag("ble_wifi_ap_btn"),
+              ) {
+                Text("AP")
+              }
+              OutlinedButton(
+                onClick = { viewModel.configureEspWifiOverBle("", "", 0) },
+                enabled = bleConnected,
+                modifier = Modifier
+                  .weight(0.65f)
+                  .testTag("ble_wifi_off_btn"),
+              ) {
+                Text("Tắt")
+              }
+            }
+            Spacer(Modifier.height(10.dp))
+            Surface(
+              shape = RoundedCornerShape(10.dp),
+              color = MaterialTheme.colorScheme.surfaceContainer,
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(
+                    text = "Trạng thái ESP32: $espWifiStatusText",
+                    fontFamily = JetBrainsMonoFont,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                  Text(
+                    text = "IP hiện tại: ${hud.cydIp}",
+                    fontFamily = JetBrainsMonoFont,
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                if (hud.cydIp.isNotBlank() && hud.cydIp != "OFF") {
+                  FilledTonalButton(
+                    onClick = { viewModel.updateWifiEndpointFromBle(hud.cydIp) },
+                    modifier = Modifier.testTag("ble_wifi_use_ip_btn"),
+                  ) {
+                    Text("Dùng IP")
+                  }
+                }
+              }
+            }
           }
         }
       } else {

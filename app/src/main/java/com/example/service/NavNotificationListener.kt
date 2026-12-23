@@ -177,6 +177,13 @@ object NavNotificationParser {
 
     // Traffic sign / alert detection
     val roadSign = when {
+      folded.contains("het moi lenh cam") || folded.contains("het tat ca") || folded.contains("het lenh cam") || folded.contains("end of all") -> RoadSignType.END_ALL_RESTRICTIONS
+      folded.contains("het gioi han") || folded.contains("het han che toc do") || folded.contains("end speed limit") -> RoadSignType.END_SPEED_LIMIT
+      folded.contains("cam di nguoc chieu") || folded.contains("nguoc chieu") || folded.contains("no entry") -> RoadSignType.NO_ENTRY
+      folded.contains("cam re trai") || folded.contains("no left") -> RoadSignType.NO_LEFT_TURN
+      folded.contains("cam re phai") || folded.contains("no right") -> RoadSignType.NO_RIGHT_TURN
+      folded.contains("cam quay dau") || folded.contains("no u-turn") || folded.contains("no uturn") -> RoadSignType.NO_UTURN
+      folded.contains("cam do xe") || folded.contains("cam dau xe") || folded.contains("no parking") -> RoadSignType.NO_PARKING
       folded.contains("den do") || folded.contains("vuot den") || folded.contains("red light") -> RoadSignType.RED_LIGHT_CAM
       folded.contains("camera") || folded.contains("phat nguoi") || folded.contains("speed cam") -> RoadSignType.SPEED_CAM
       folded.contains("het khu") && folded.contains("dan cu") -> RoadSignType.RESIDENTIAL_OUT

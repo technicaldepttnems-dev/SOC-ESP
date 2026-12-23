@@ -155,8 +155,8 @@ void setup() {
     ts.begin(touchSpi);
     ts.setRotation(settings.rotation);
 
-    // Initial ready state
-    hudData.street = "Cho Google Maps / App";
+    // Initial ready state (100% English)
+    hudData.street = "";
     hudData.distValue = 0;
     hudData.distUnit = "m";
     hudData.clockText = "00:00";
@@ -177,7 +177,7 @@ void setup() {
     );
 
     lastFrameMs = millis();
-    Serial.println("[CYD MapHUD v2.0] Ready! Flash offset 0x0 via esptool-js.");
+    Serial.println("[CYD MapHUD v2.2] Ready! Flash offset 0x0 via esptool-js.");
 }
 
 void loop() {

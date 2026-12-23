@@ -98,15 +98,10 @@ fun RepinavHudContent(
     label = "lane_dash",
   )
 
-  val activeNav = hud.distanceValue > 0 || (
-    hud.streetLabel.isNotBlank() &&
-      !hud.streetLabel.startsWith("Chưa chọn") &&
-      !hud.streetLabel.startsWith("Cho Google") &&
-      !hud.streetLabel.startsWith("Sẵn sàng")
-    )
+  val activeNav = hud.distanceValue > 0
 
   val scale = if (fullScreen) 1.45f else 1f
-  val circleSize = if (landscape) 52.dp else (64.dp * scale)
+  val circleSize = if (landscape) 58.dp else (74.dp * scale)
   val sideBtnSize = if (landscape) 30.dp else (34.dp * scale)
   val bottomBtnSize = if (landscape) 30.dp else (34.dp * scale)
   val speedFont = if (landscape) 36.sp else (42.sp * scale)
@@ -349,7 +344,7 @@ fun RepinavHudContent(
         ) {
           if (!activeNav) {
             Text(
-              text = "Chọn điểm đến và kết nối ESP32",
+              text = "Connect app & ESP32",
               fontFamily = BeVietnamProFont,
               fontSize = if (fullScreen) 14.sp else 9.sp,
               color = RepinavTextDark,
@@ -370,24 +365,26 @@ fun RepinavHudContent(
               maxLines = 1,
             )
           } else {
-            Text(
-              text = if (hud.distanceValue > 0) "${hud.distanceValue} ${hud.distanceUnit} • ${hud.streetLabel}" else hud.streetLabel,
-              fontFamily = BeVietnamProFont,
-              fontWeight = FontWeight.Medium,
-              fontSize = if (fullScreen) 14.sp else 9.5.sp,
-              color = RepinavTextDark,
-              textAlign = TextAlign.Center,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-              text = "ETA ${hud.etaText} • ${hud.remainingText}",
-              fontFamily = BeVietnamProFont,
-              fontSize = if (fullScreen) 12.sp else 8.5.sp,
-              color = RepinavSlate,
-              textAlign = TextAlign.Center,
-              maxLines = 1,
-            )
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.Center,
+            ) {
+              ManeuverArrowCanvas(
+                maneuver = hud.maneuver,
+                color = RepinavGreen,
+                bgColor = Color.White,
+                size = if (fullScreen) 30.dp else 22.dp,
+              )
+              Spacer(Modifier.width(if (fullScreen) 8.dp else 6.dp))
+              Text(
+                text = "${hud.distanceValue} ${hud.distanceUnit}",
+                fontFamily = BeVietnamProFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = if (fullScreen) 24.sp else 17.sp,
+                color = RepinavNavy,
+                maxLines = 1,
+              )
+            }
           }
         }
 

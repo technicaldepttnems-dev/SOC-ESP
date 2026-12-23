@@ -432,7 +432,7 @@ private fun NextTurnWidget(hud: HudState, modifier: Modifier = Modifier) {
   ) {
     Box(
       modifier = Modifier
-        .size(56.dp)
+        .size(62.dp)
         .clip(RoundedCornerShape(10.dp))
         .background(th.surfaceAlt)
         .border(1.2.dp, th.primary.copy(alpha = 0.7f), RoundedCornerShape(10.dp)),
@@ -442,7 +442,7 @@ private fun NextTurnWidget(hud: HudState, modifier: Modifier = Modifier) {
         maneuver = hud.maneuver,
         color = th.primary,
         bgColor = th.surfaceAlt,
-        size = 38.dp,
+        size = 48.dp,
       )
     }
     Spacer(Modifier.width(10.dp))
@@ -450,34 +450,47 @@ private fun NextTurnWidget(hud: HudState, modifier: Modifier = Modifier) {
       modifier = Modifier.weight(1f),
       verticalArrangement = Arrangement.Center,
     ) {
-      Row(verticalAlignment = Alignment.Bottom) {
-        Text(
-          text = if (hud.distanceValue > 0) "${hud.distanceValue}" else "--",
-          fontFamily = SpaceGroteskFont,
-          fontWeight = FontWeight.Bold,
-          fontSize = 24.sp,
-          lineHeight = 25.sp,
-          color = th.textMain,
-        )
-        Spacer(Modifier.width(4.dp))
-        Text(
-          text = hud.distanceUnit,
-          fontFamily = SpaceGroteskFont,
-          fontWeight = FontWeight.SemiBold,
-          fontSize = 13.sp,
-          color = th.primary,
-          modifier = Modifier.padding(bottom = 2.dp),
-        )
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Row(verticalAlignment = Alignment.Bottom) {
+          Text(
+            text = if (hud.distanceValue > 0) "${hud.distanceValue}" else "--",
+            fontFamily = SpaceGroteskFont,
+            fontWeight = FontWeight.Bold,
+            fontSize = 28.sp,
+            lineHeight = 29.sp,
+            color = th.textMain,
+          )
+          Spacer(Modifier.width(4.dp))
+          Text(
+            text = hud.distanceUnit,
+            fontFamily = SpaceGroteskFont,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 13.sp,
+            color = th.primary,
+            modifier = Modifier.padding(bottom = 3.dp),
+          )
+        }
+        Surface(
+          shape = RoundedCornerShape(6.dp),
+          color = th.surfaceAlt,
+          border = BorderStroke(0.8.dp, th.border),
+        ) {
+          Text(
+            text = "${hud.speedValue} ${hud.speedUnit}",
+            fontFamily = JetBrainsMonoFont,
+            fontSize = 8.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = th.secondary,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+          )
+        }
       }
-      Text(
-        text = hud.streetLabel,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Medium,
-        color = th.textMuted,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      Spacer(Modifier.height(5.dp))
+      Spacer(Modifier.height(7.dp))
       Box(
         modifier = Modifier
           .fillMaxWidth()
@@ -504,65 +517,58 @@ private fun RoadSignWidgetCard(hud: HudState, modifier: Modifier = Modifier) {
   val th = hud.themePreset
   val hasAlert = hud.roadSign != RoadSignType.NONE
   val borderCol = when (hud.roadSign) {
-    RoadSignType.SPEED_CAM, RoadSignType.RED_LIGHT_CAM, RoadSignType.NO_OVERTAKE -> th.danger
+    RoadSignType.SPEED_CAM,
+    RoadSignType.RED_LIGHT_CAM,
+    RoadSignType.NO_OVERTAKE,
+    RoadSignType.NO_ENTRY,
+    RoadSignType.NO_LEFT_TURN,
+    RoadSignType.NO_RIGHT_TURN,
+    RoadSignType.NO_UTURN,
+    RoadSignType.NO_PARKING,
+    -> th.danger
     RoadSignType.SHARP_TURN, RoadSignType.SCHOOL_ZONE -> th.warning
+    RoadSignType.END_SPEED_LIMIT,
+    RoadSignType.END_ALL_RESTRICTIONS,
+    RoadSignType.END_NO_OVERTAKE,
+    -> th.secondary
     RoadSignType.NONE -> th.border
     else -> th.primary
   }
 
-  Column(
+  Box(
     modifier = modifier
       .clip(RoundedCornerShape(12.dp))
       .background(th.surface)
       .border(1.2.dp, borderCol, RoundedCornerShape(12.dp))
-      .padding(horizontal = 6.dp, vertical = 7.dp)
+      .padding(6.dp)
       .semantics { contentDescription = "Biển báo ${hud.roadSign.labelVi}" },
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.SpaceBetween,
+    contentAlignment = Alignment.Center,
   ) {
-    Box(
-      modifier = Modifier.weight(1f),
-      contentAlignment = Alignment.Center,
-    ) {
-      RoadSignCanvas(
-        sign = hud.roadSign,
-        primary = th.primary,
-        secondary = th.secondary,
-        surfaceAlt = th.surfaceAlt,
-        size = 54.dp,
-      )
-    }
-    Text(
-      text = hud.roadSign.labelVi.uppercase(),
-      fontFamily = SpaceGroteskFont,
-      fontWeight = FontWeight.Bold,
-      fontSize = 8.5.sp,
-      color = if (hasAlert) th.textMain else th.secondary,
-      maxLines = 1,
-      overflow = TextOverflow.Ellipsis,
+    RoadSignCanvas(
+      sign = hud.roadSign,
+      primary = th.primary,
+      secondary = th.secondary,
+      surfaceAlt = th.surfaceAlt,
+      size = 64.dp,
     )
-    Spacer(Modifier.height(3.dp))
-    Surface(
-      shape = RoundedCornerShape(6.dp),
-      color = th.surfaceAlt,
-      border = BorderStroke(0.8.dp, th.border),
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      val badgeText = if (hasAlert && hud.signDistanceMeters > 0) {
-        "${hud.signDistanceMeters} m  •  ${hud.speedValue} ${hud.speedUnit}"
-      } else {
-        "${hud.speedValue} ${hud.speedUnit}"
+    if (hasAlert && hud.signDistanceMeters > 0) {
+      Surface(
+        shape = RoundedCornerShape(50),
+        color = th.surfaceAlt.copy(alpha = 0.92f),
+        border = BorderStroke(0.8.dp, borderCol.copy(alpha = 0.7f)),
+        modifier = Modifier
+          .align(Alignment.BottomEnd),
+      ) {
+        Text(
+          text = "${hud.signDistanceMeters}m",
+          fontFamily = JetBrainsMonoFont,
+          fontSize = 8.sp,
+          fontWeight = FontWeight.Bold,
+          color = th.textMain,
+          maxLines = 1,
+          modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+        )
       }
-      Text(
-        text = badgeText,
-        fontFamily = JetBrainsMonoFont,
-        fontSize = 8.5.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = th.primary,
-        maxLines = 1,
-        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-      )
     }
   }
 }
@@ -573,69 +579,33 @@ private fun SpeedLimitWidgetCard(hud: HudState, modifier: Modifier = Modifier) {
   val hasLimit = hud.speedLimit > 0
   val overSpeed = hasLimit && hud.speedValue > hud.speedLimit
 
-  Column(
+  Box(
     modifier = modifier
       .clip(RoundedCornerShape(12.dp))
       .background(if (overSpeed) Color(0xFF3A0C12) else th.surface)
-      .border(if (overSpeed) 1.8.dp else 1.dp, if (overSpeed) th.danger else th.border, RoundedCornerShape(12.dp))
-      .padding(horizontal = 6.dp, vertical = 7.dp)
+      .border(if (overSpeed) 2.dp else 1.dp, if (overSpeed) th.danger else th.border, RoundedCornerShape(12.dp))
+      .padding(6.dp)
       .semantics { contentDescription = "Tốc độ tối đa cho phép ${hud.speedLimit} ${hud.speedUnit}" },
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.SpaceBetween,
+    contentAlignment = Alignment.Center,
   ) {
     Box(
-      modifier = Modifier.weight(1f),
+      modifier = Modifier
+        .size(76.dp)
+        .clip(CircleShape)
+        .background(if (hasLimit) Color.White else th.surfaceAlt)
+        .border(
+          width = 8.dp,
+          color = if (hasLimit) Color(0xFFEF4444) else th.border,
+          shape = CircleShape,
+        ),
       contentAlignment = Alignment.Center,
     ) {
-      Box(
-        modifier = Modifier
-          .size(66.dp)
-          .clip(CircleShape)
-          .background(if (hasLimit) Color.White else th.surfaceAlt)
-          .border(
-            width = 7.dp,
-            color = if (hasLimit) Color(0xFFEF4444) else th.border,
-            shape = CircleShape,
-          ),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(
-          text = if (hasLimit) "${hud.speedLimit}" else "--",
-          fontFamily = SpaceGroteskFont,
-          fontWeight = FontWeight.Bold,
-          fontSize = if (hud.speedLimit >= 100) 20.sp else 26.sp,
-          color = if (hasLimit) Color(0xFF0A1424) else th.textMuted,
-        )
-      }
-    }
-    Text(
-      text = if (overSpeed) "VƯỢT TỐC ĐỘ!" else "TỐI ĐA CHO PHÉP",
-      fontFamily = SpaceGroteskFont,
-      fontWeight = FontWeight.Bold,
-      fontSize = 8.5.sp,
-      color = if (overSpeed) th.danger else th.textMuted,
-      maxLines = 1,
-    )
-    Spacer(Modifier.height(3.dp))
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(horizontal = 2.dp),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
       Text(
-        text = "ETA ${hud.etaText}",
-        fontFamily = JetBrainsMonoFont,
-        fontSize = 8.5.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = th.secondary,
-      )
-      Text(
-        text = hud.remainingText,
-        fontFamily = JetBrainsMonoFont,
-        fontSize = 8.5.sp,
-        color = th.textMain,
+        text = if (hasLimit) "${hud.speedLimit}" else "--",
+        fontFamily = SpaceGroteskFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = if (hud.speedLimit >= 100) 22.sp else 29.sp,
+        color = if (hasLimit) Color(0xFF0A1424) else th.textMuted,
       )
     }
   }
@@ -756,6 +726,89 @@ fun RoadSignCanvas(
         drawRect(dark, topLeft = Offset(cx - r * 0.24f, cy + r * 0.14f), size = Size(r * 0.20f, r * 0.34f))
         drawCircle(dark, radius = r * 0.10f, center = Offset(cx + r * 0.20f, cy + r * 0.12f))
         drawRect(dark, topLeft = Offset(cx + r * 0.12f, cy + r * 0.24f), size = Size(r * 0.16f, r * 0.24f))
+      }
+      RoadSignType.END_SPEED_LIMIT -> {
+        drawCircle(Color.White, radius = r, center = Offset(cx, cy))
+        drawCircle(Color(0xFF4B5563), radius = r, center = Offset(cx, cy), style = Stroke(3.5f))
+        drawLine(Color(0xFF9CA3AF), Offset(cx - r * 0.42f, cy - r * 0.22f), Offset(cx - r * 0.08f, cy - r * 0.22f), strokeWidth = 5f, cap = StrokeCap.Round)
+        drawLine(Color(0xFF9CA3AF), Offset(cx - r * 0.42f, cy + r * 0.22f), Offset(cx - r * 0.08f, cy + r * 0.22f), strokeWidth = 5f, cap = StrokeCap.Round)
+        drawOval(Color(0xFF9CA3AF), topLeft = Offset(cx + r * 0.04f, cy - r * 0.28f), size = Size(r * 0.36f, r * 0.56f), style = Stroke(4.5f))
+        listOf(-7f, -2f, 3f, 8f).forEach { off ->
+          drawLine(dark, Offset(cx - r * 0.62f + off, cy + r * 0.62f), Offset(cx + r * 0.62f + off, cy - r * 0.62f), strokeWidth = 2.4f)
+        }
+      }
+      RoadSignType.END_ALL_RESTRICTIONS -> {
+        drawCircle(Color.White, radius = r, center = Offset(cx, cy))
+        drawCircle(Color(0xFF4B5563), radius = r, center = Offset(cx, cy), style = Stroke(3.5f))
+        listOf(-10f, -5f, 0f, 5f, 10f).forEach { off ->
+          drawLine(dark, Offset(cx - r * 0.66f + off, cy + r * 0.66f), Offset(cx + r * 0.66f + off, cy - r * 0.66f), strokeWidth = 2.6f)
+        }
+      }
+      RoadSignType.NO_ENTRY -> {
+        drawCircle(red, radius = r, center = Offset(cx, cy))
+        drawRoundRect(
+          Color.White,
+          topLeft = Offset(cx - r * 0.64f, cy - r * 0.18f),
+          size = Size(r * 1.28f, r * 0.36f),
+          cornerRadius = androidx.compose.ui.geometry.CornerRadius(6f),
+        )
+      }
+      RoadSignType.NO_LEFT_TURN -> {
+        drawCircle(red, radius = r, center = Offset(cx, cy))
+        drawCircle(Color.White, radius = r * 0.78f, center = Offset(cx, cy))
+        drawLine(dark, Offset(cx + r * 0.22f, cy + r * 0.44f), Offset(cx + r * 0.22f, cy - r * 0.14f), strokeWidth = 7f, cap = StrokeCap.Round)
+        drawLine(dark, Offset(cx + r * 0.22f, cy - r * 0.14f), Offset(cx - r * 0.26f, cy - r * 0.14f), strokeWidth = 7f, cap = StrokeCap.Round)
+        val head = Path().apply {
+          moveTo(cx - r * 0.42f, cy - r * 0.14f)
+          lineTo(cx - r * 0.16f, cy - r * 0.34f)
+          lineTo(cx - r * 0.16f, cy + r * 0.06f)
+          close()
+        }
+        drawPath(head, dark)
+        drawLine(red, Offset(cx - r * 0.62f, cy - r * 0.62f), Offset(cx + r * 0.62f, cy + r * 0.62f), strokeWidth = 7f, cap = StrokeCap.Round)
+      }
+      RoadSignType.NO_RIGHT_TURN -> {
+        drawCircle(red, radius = r, center = Offset(cx, cy))
+        drawCircle(Color.White, radius = r * 0.78f, center = Offset(cx, cy))
+        drawLine(dark, Offset(cx - r * 0.22f, cy + r * 0.44f), Offset(cx - r * 0.22f, cy - r * 0.14f), strokeWidth = 7f, cap = StrokeCap.Round)
+        drawLine(dark, Offset(cx - r * 0.22f, cy - r * 0.14f), Offset(cx + r * 0.26f, cy - r * 0.14f), strokeWidth = 7f, cap = StrokeCap.Round)
+        val head = Path().apply {
+          moveTo(cx + r * 0.42f, cy - r * 0.14f)
+          lineTo(cx + r * 0.16f, cy - r * 0.34f)
+          lineTo(cx + r * 0.16f, cy + r * 0.06f)
+          close()
+        }
+        drawPath(head, dark)
+        drawLine(red, Offset(cx - r * 0.62f, cy - r * 0.62f), Offset(cx + r * 0.62f, cy + r * 0.62f), strokeWidth = 7f, cap = StrokeCap.Round)
+      }
+      RoadSignType.NO_UTURN -> {
+        drawCircle(red, radius = r, center = Offset(cx, cy))
+        drawCircle(Color.White, radius = r * 0.78f, center = Offset(cx, cy))
+        drawLine(dark, Offset(cx + r * 0.24f, cy + r * 0.42f), Offset(cx + r * 0.24f, cy - r * 0.10f), strokeWidth = 6.5f, cap = StrokeCap.Round)
+        drawArc(
+          color = dark,
+          startAngle = 180f,
+          sweepAngle = 180f,
+          useCenter = false,
+          topLeft = Offset(cx - r * 0.24f, cy - r * 0.34f),
+          size = Size(r * 0.48f, r * 0.48f),
+          style = Stroke(6.5f, cap = StrokeCap.Round),
+        )
+        drawLine(dark, Offset(cx - r * 0.24f, cy - r * 0.10f), Offset(cx - r * 0.24f, cy + r * 0.22f), strokeWidth = 6.5f, cap = StrokeCap.Round)
+        val head = Path().apply {
+          moveTo(cx - r * 0.24f, cy + r * 0.44f)
+          lineTo(cx - r * 0.42f, cy + r * 0.16f)
+          lineTo(cx - r * 0.06f, cy + r * 0.16f)
+          close()
+        }
+        drawPath(head, dark)
+        drawLine(red, Offset(cx - r * 0.62f, cy - r * 0.62f), Offset(cx + r * 0.62f, cy + r * 0.62f), strokeWidth = 7f, cap = StrokeCap.Round)
+      }
+      RoadSignType.NO_PARKING -> {
+        drawCircle(red, radius = r, center = Offset(cx, cy))
+        drawCircle(Color(0xFF1D4ED8), radius = r * 0.76f, center = Offset(cx, cy))
+        drawLine(red, Offset(cx - r * 0.54f, cy - r * 0.54f), Offset(cx + r * 0.54f, cy + r * 0.54f), strokeWidth = 8.5f, cap = StrokeCap.Round)
+        drawLine(red, Offset(cx + r * 0.54f, cy - r * 0.54f), Offset(cx - r * 0.54f, cy + r * 0.54f), strokeWidth = 8.5f, cap = StrokeCap.Round)
       }
       RoadSignType.NONE -> {
         drawCircle(surfaceAlt, radius = r * 0.9f, center = Offset(cx, cy))

@@ -16,6 +16,7 @@ import com.example.model.CydHardwareVariant
 import com.example.model.CydTouchPage
 import com.example.model.DestinationTarget
 import com.example.model.EspConnectionState
+import com.example.model.EspWifiScanItem
 import com.example.model.FirmwareFileInfo
 import com.example.model.GpsTelemetry
 import com.example.model.HudLayoutMode
@@ -88,6 +89,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   private val _toastMessage = MutableStateFlow<String?>(null)
   val toastMessage: StateFlow<String?> = _toastMessage.asStateFlow()
 
+  private val _espWifiStatusText = MutableStateFlow("Chưa nhận phản hồi từ ESP32")
+  val espWifiStatusText: StateFlow<String> = _espWifiStatusText.asStateFlow()
+
+  private val _espScannedNetworks = MutableStateFlow<List<EspWifiScanItem>>(emptyList())
+  val espScannedNetworks: StateFlow<List<EspWifiScanItem>> = _espScannedNetworks.asStateFlow()
+
+  private val _espWifiScanning = MutableStateFlow(false)
+  val espWifiScanning: StateFlow<Boolean> = _espWifiScanning.asStateFlow()
+
   val gpsTelemetry: StateFlow<GpsTelemetry> = gpsEngine.telemetry
   val bleDevices: StateFlow<List<BleDeviceItem>> = bleClient.devices
   val bleConnectionState: StateFlow<EspConnectionState> = bleClient.connectionState
@@ -120,7 +130,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     viewModelScope.launch {
       gpsEngine.telemetry.collect { gps ->
         val stored = _settings.value
-        val displaySpeed = if (stored.useMph) (gps.speedKmh * 0.621371f) else gps.speedKmh
+        // Apply +4 km/h speedometer calibration offset when moving
+        val calibratedKmh = if (gps.speedKmh >= 1.0f) gps.speedKmh + 4.0f else 0f
+        val displaySpeed = if (stored.useMph) (calibratedKmh * 0.621371f) else calibratedKmh
         val dest = _activeDestination.value
         var distVal = _hudState.value.distanceValue
         var distUnit = _hudState.value.distanceUnit
@@ -189,6 +201,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         logPacket("BLE", "RX", ackJson, true)
         runCatching {
           val obj = JSONObject(ackJson)
+          val msgType = obj.optString("t", "ack")
+          if (msgType == "wflist") {
+            val arr = obj.optJSONArray("nets")
+            val parsed = buildList {
+              if (arr != null) {
+                for (i in 0 until arr.length()) {
+                  val item = arr.optJSONObject(i) ?: continue
+                  val ssid = item.optString("s")
+                  if (ssid.isNotBlank()) add(EspWifiScanItem(ssid, item.optInt("r", -80)))
+                }
+              }
+            }
+            _espScannedNetworks.value = parsed
+            _espWifiScanning.value = false
+            _toastMessage.value = if (parsed.isNotEmpty()) {
+              "ESP32 tìm thấy ${parsed.size} mạng Wi-Fi 2.4GHz"
+            } else {
+              "ESP32 không thấy mạng Wi-Fi 2.4GHz nào"
+            }
+            return@runCatching
+          }
           val th = obj.optInt("th", _hudState.value.themePreset.code)
           val br = obj.optInt("br", _hudState.value.brightness)
           val rt = obj.optInt("rt", _hudState.value.rotation)
@@ -196,6 +229,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
           val ui = obj.optInt("ui", _hudState.value.layoutMode.code)
           val vm = obj.optInt("vm", if (_hudState.value.voiceMuted) 1 else 0) == 1
           val ip = obj.optString("ip", _hudState.value.cydIp)
+          val wst = obj.optString("wst", "")
+          if (wst.isNotBlank()) {
+            _espWifiStatusText.value = "$wst • IP: $ip"
+          }
           _hudState.update {
             it.copy(
               themePreset = HudThemePreset.fromCode(th),
@@ -452,6 +489,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     bleClient.disconnect()
     _wifiConnectionState.value = EspConnectionState.Disconnected
     _wifiLatencyMs.value = null
+  }
+
+  fun updateWifiEndpointFromBle(ip: String) {
+    val clean = ip.trim()
+    if (clean.isBlank() || clean == "OFF") return
+    viewModelScope.launch {
+      prefsRepo.updateWifiEndpoint(clean, _settings.value.espWifiPort)
+    }
+    _transportMode.value = TransportMode.WIFI
+    _toastMessage.value = "Đã chuyển IP sang $clean"
+  }
+
+  fun requestEspWifiScanOverBle() {
+    if (bleConnectionState.value !is EspConnectionState.Connected) {
+      _toastMessage.value = "Hãy kết nối BLE với ESP32 trước"
+      return
+    }
+    _espWifiScanning.value = true
+    _espWifiStatusText.value = "Đang quét mạng 2.4GHz từ ESP32..."
+    val json = JSONObject().apply { put("t", "wfscan") }.toString()
+    val ok = bleClient.sendJson(json)
+    logPacket("BLE", "TX", json, ok)
+    if (!ok) {
+      _espWifiScanning.value = false
+      _toastMessage.value = "Gửi lệnh quét Wi-Fi qua BLE thất bại"
+    }
+  }
+
+  fun configureEspWifiOverBle(ssid: String, password: String, mode: Int) {
+    if (bleConnectionState.value !is EspConnectionState.Connected) {
+      _toastMessage.value = "Hãy kết nối BLE với ESP32 trước"
+      return
+    }
+    val json = JSONObject().apply {
+      put("t", "wifi")
+      put("m", mode.coerceIn(0, 2))
+      put("ssid", ssid.trim())
+      put("pass", password)
+    }.toString()
+    val ok = bleClient.sendJson(json)
+    logPacket("BLE", "TX", json, ok)
+    _espWifiStatusText.value = when (mode) {
+      0 -> "Đã gửi lệnh tắt Wi-Fi"
+      1 -> "Đã gửi lệnh bật AP (CYD-MapHUD)"
+      else -> "Đang kết nối ESP32 tới ${ssid.trim()}..."
+    }
+    _toastMessage.value = if (ok) {
+      "Đã gửi cấu hình Wi-Fi/4G qua Bluetooth!"
+    } else {
+      "Gửi cấu hình qua BLE thất bại"
+    }
   }
 
   fun testWifiConnection(ip: String, port: Int) {

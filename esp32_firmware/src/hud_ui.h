@@ -1,10 +1,10 @@
 // ============================================================================
-// hud_ui.h — Luxury Automotive Cockpit UI Engine for ESP32-2432S028 (CYD 2.8")
-// Widgets:
-//   1. Hero Next-Turn Vector Arrow & Distance Countdown + Progress Bar
-//   2. Vietnamese Road / Traffic Sign & Camera Alert Widget (with live speed)
-//   3. Round Red-Ring Max Speed Limit Sign + Overspeed Warning + ETA
-//   4. Glass-Style Status Bar (BLE, Wi-Fi, GPS, Clock, Touch Settings button)
+// hud_ui.h — Clean Icon-Only Automotive Cockpit UI for ESP32-2432S028 (CYD 2.8")
+// Fixes & Features:
+//   - Big Maneuver Arrow + Big Distance (no street name clutter)
+//   - Icon-Only Traffic Sign Card (16 signs incl. End Speed Limit & End All Bans)
+//   - Fixed Round Red-Ring Max Speed Limit Sign (transparent text, ZERO box overflow)
+//   - 100% English status labels
 // ============================================================================
 #pragma once
 #include <Arduino.h>
@@ -39,15 +39,22 @@ static const HudTheme HUD_THEMES[4] = {
 
 // Traffic / Road Sign Codes (matching Android app byte-for-byte)
 enum RoadSignCode : uint8_t {
-    SIGN_NONE            = 0,
-    SIGN_SPEED_CAM       = 1,
-    SIGN_RED_LIGHT_CAM   = 2,
-    SIGN_RESIDENTIAL_IN  = 3,
-    SIGN_RESIDENTIAL_OUT = 4,
-    SIGN_NO_OVERTAKE     = 5,
-    SIGN_END_NO_OVERTAKE = 6,
-    SIGN_SHARP_TURN      = 7,
-    SIGN_SCHOOL_ZONE     = 8
+    SIGN_NONE                 = 0,
+    SIGN_SPEED_CAM            = 1,
+    SIGN_RED_LIGHT_CAM        = 2,
+    SIGN_RESIDENTIAL_IN       = 3,
+    SIGN_RESIDENTIAL_OUT      = 4,
+    SIGN_NO_OVERTAKE          = 5,
+    SIGN_END_NO_OVERTAKE      = 6,
+    SIGN_SHARP_TURN           = 7,
+    SIGN_SCHOOL_ZONE          = 8,
+    SIGN_END_SPEED_LIMIT      = 9,
+    SIGN_END_ALL_RESTRICTIONS = 10,
+    SIGN_NO_ENTRY             = 11,
+    SIGN_NO_LEFT_TURN         = 12,
+    SIGN_NO_RIGHT_TURN        = 13,
+    SIGN_NO_UTURN             = 14,
+    SIGN_NO_PARKING           = 15
 };
 
 struct HudData {
@@ -58,11 +65,11 @@ struct HudData {
     float    speed = 0.0f;
     String   speedUnit = "km/h";
     uint16_t speedLimit = 60;     // Max allowed speed (0 = unknown)
-    uint8_t  roadSign = 0;        // RoadSignCode 0..8
+    uint8_t  roadSign = 0;        // RoadSignCode 0..15
     int32_t  signDist = 0;        // Distance to sign/camera in meters (0 = hidden)
     float    headingDeg = 0.0f;
     float    bearingDeg = -1.0f;
-    String   street = "San sang dan duong";
+    String   street = "";
     String   eta = "--:--";
     String   remain = "--";
     bool     gpsLive = false;
@@ -80,20 +87,6 @@ public:
         smoothProgress += (constrain(data.distProgress, 0.0f, 1.0f) - smoothProgress) * kSpeed;
     }
 
-    static const char* signLabel(uint8_t sign) {
-        switch (sign) {
-            case SIGN_SPEED_CAM:       return "CAMERA TOC DO";
-            case SIGN_RED_LIGHT_CAM:   return "CAM DEN DO";
-            case SIGN_RESIDENTIAL_IN:  return "VAO KHU DAN CU";
-            case SIGN_RESIDENTIAL_OUT: return "HET KHU DAN CU";
-            case SIGN_NO_OVERTAKE:     return "CAM VUOT";
-            case SIGN_END_NO_OVERTAKE: return "HET CAM VUOT";
-            case SIGN_SHARP_TURN:      return "KHUC CUA GAP";
-            case SIGN_SCHOOL_ZONE:     return "KHU TRUONG HOC";
-            default:                   return "KHONG CANH BAO";
-        }
-    }
-
     void drawStatusBar(TFT_eSprite& spr, int w, const HudTheme& th,
                        bool bleConn, bool wifiConn, bool gpsLive, const String& clockTxt) {
         spr.fillRect(0, 0, w, 26, th.surface);
@@ -102,22 +95,22 @@ public:
         int x = 8;
         spr.fillCircle(x + 4, 13, 3, bleConn ? th.primary : th.textMuted);
         spr.setTextDatum(ML_DATUM);
-        spr.setTextColor(bleConn ? th.primary : th.textMuted, th.surface);
+        spr.setTextColor(bleConn ? th.primary : th.textMuted);
         spr.drawString("BLE", x + 11, 13, 1);
 
         x += 38;
         spr.fillCircle(x + 4, 13, 3, wifiConn ? th.secondary : th.textMuted);
-        spr.setTextColor(wifiConn ? th.secondary : th.textMuted, th.surface);
+        spr.setTextColor(wifiConn ? th.secondary : th.textMuted);
         spr.drawString("WF", x + 11, 13, 1);
 
         x += 32;
         spr.fillCircle(x + 4, 13, 3, gpsLive ? th.secondary : th.warning);
-        spr.setTextColor(gpsLive ? th.secondary : th.warning, th.surface);
+        spr.setTextColor(gpsLive ? th.secondary : th.warning);
         spr.drawString("GPS", x + 11, 13, 1);
 
         spr.setTextDatum(MC_DATUM);
-        spr.setTextColor(th.textMain, th.surface);
-        spr.drawString(clockTxt, w / 2 + 12, 13, 2);
+        spr.setTextColor(th.textMain);
+        spr.drawString(clockTxt, w / 2 + 10, 13, 2);
 
         // Touch Settings Gear badge (top-right hit area: x > w-48, y < 38)
         int gx = w - 21;
@@ -131,11 +124,13 @@ public:
         }
     }
 
-    // Thick vector maneuver arrow inside box centered at (cx, cy), size r
-    void drawManeuverArrow(TFT_eSprite& spr, int cx, int cy, int r, uint8_t m, uint16_t color, uint16_t bg) {
+    // Thick vector maneuver arrow inside box centered at (cx, cy), radius r
+    static void drawManeuverArrow(TFT_eSprite& spr, int cx, int cy, int r, uint8_t m, uint16_t color, uint16_t bg) {
         int s = r;
-        auto thickLine = [&](int x0, int y0, int x1, int y1, int w) {
-            spr.drawWideLine(x0, y0, x1, y1, w, color, bg);
+        int w = max(5, r / 4);
+        int headLen = max(12, r / 2 + 2);
+        auto thickLine = [&](int x0, int y0, int x1, int y1, int lw) {
+            spr.drawWideLine(x0, y0, x1, y1, lw, color, bg);
         };
         auto arrowHead = [&](int tx, int ty, float angleDeg, int len) {
             float a1 = (angleDeg + 145.0f) * DEG_TO_RAD;
@@ -149,65 +144,82 @@ public:
 
         switch (m) {
             case 0: // STRAIGHT
-                thickLine(cx, cy + s, cx, cy - s + 6, 7);
-                arrowHead(cx, cy - s, -90, 15);
+                thickLine(cx, cy + s, cx, cy - s + headLen / 2, w);
+                arrowHead(cx, cy - s, -90, headLen);
                 break;
             case 1: // SLIGHT LEFT
-                thickLine(cx + 6, cy + s, cx + 6, cy, 7);
-                thickLine(cx + 6, cy, cx - s + 8, cy - s + 8, 7);
-                arrowHead(cx - s + 4, cy - s + 4, -135, 14);
+                thickLine(cx + s / 4, cy + s, cx + s / 4, cy, w);
+                thickLine(cx + s / 4, cy, cx - s + 8, cy - s + 8, w);
+                arrowHead(cx - s + 4, cy - s + 4, -135, headLen);
                 break;
             case 2: // LEFT
-                thickLine(cx + 8, cy + s, cx + 8, cy - 6, 7);
-                thickLine(cx + 8, cy - 6, cx - s + 10, cy - 6, 7);
-                arrowHead(cx - s + 2, cy - 6, 180, 15);
+                thickLine(cx + s / 3, cy + s, cx + s / 3, cy - s / 4, w);
+                thickLine(cx + s / 3, cy - s / 4, cx - s + 10, cy - s / 4, w);
+                arrowHead(cx - s + 2, cy - s / 4, 180, headLen);
                 break;
             case 3: // SHARP LEFT
-                thickLine(cx + 10, cy + s, cx + 10, cy - 10, 7);
-                thickLine(cx + 10, cy - 10, cx - s + 8, cy + 8, 7);
-                arrowHead(cx - s + 4, cy + 12, 135, 14);
+                thickLine(cx + s / 3, cy + s, cx + s / 3, cy - s / 2, w);
+                thickLine(cx + s / 3, cy - s / 2, cx - s + 8, cy + s / 3, w);
+                arrowHead(cx - s + 4, cy + s / 2, 135, headLen);
                 break;
             case 4: // SLIGHT RIGHT
-                thickLine(cx - 6, cy + s, cx - 6, cy, 7);
-                thickLine(cx - 6, cy, cx + s - 8, cy - s + 8, 7);
-                arrowHead(cx + s - 4, cy - s + 4, -45, 14);
+                thickLine(cx - s / 4, cy + s, cx - s / 4, cy, w);
+                thickLine(cx - s / 4, cy, cx + s - 8, cy - s + 8, w);
+                arrowHead(cx + s - 4, cy - s + 4, -45, headLen);
                 break;
             case 5: // RIGHT
-                thickLine(cx - 8, cy + s, cx - 8, cy - 6, 7);
-                thickLine(cx - 8, cy - 6, cx + s - 10, cy - 6, 7);
-                arrowHead(cx + s - 2, cy - 6, 0, 15);
+                thickLine(cx - s / 3, cy + s, cx - s / 3, cy - s / 4, w);
+                thickLine(cx - s / 3, cy - s / 4, cx + s - 10, cy - s / 4, w);
+                arrowHead(cx + s - 2, cy - s / 4, 0, headLen);
                 break;
             case 6: // SHARP RIGHT
-                thickLine(cx - 10, cy + s, cx - 10, cy - 10, 7);
-                thickLine(cx - 10, cy - 10, cx + s - 8, cy + 8, 7);
-                arrowHead(cx + s - 4, cy + 12, 45, 14);
+                thickLine(cx - s / 3, cy + s, cx - s / 3, cy - s / 2, w);
+                thickLine(cx - s / 3, cy - s / 2, cx + s - 8, cy + s / 3, w);
+                arrowHead(cx + s - 4, cy + s / 2, 45, headLen);
                 break;
             case 7: // U-TURN
-                thickLine(cx + 10, cy + s, cx + 10, cy - 6, 6);
-                spr.drawSmoothArc(cx, cy - 6, 11, 6, 90, 270, color, bg, true);
-                thickLine(cx - 10, cy - 6, cx - 10, cy + 10, 6);
-                arrowHead(cx - 10, cy + 16, 90, 13);
+                thickLine(cx + s / 2, cy + s, cx + s / 2, cy - s / 4, w);
+                spr.drawSmoothArc(cx, cy - s / 4, s / 2 + 2, max(2, s / 2 - w + 2), 90, 270, color, bg, true);
+                thickLine(cx - s / 2, cy - s / 4, cx - s / 2, cy + s / 2, w);
+                arrowHead(cx - s / 2, cy + s - 4, 90, headLen - 2);
                 break;
             case 8: // ROUNDABOUT
-                thickLine(cx, cy + s, cx, cy + 10, 6);
-                spr.drawSmoothArc(cx, cy - 2, 12, 7, 0, 360, color, bg, true);
-                thickLine(cx + 9, cy - 9, cx + s - 4, cy - s + 4, 6);
-                arrowHead(cx + s - 2, cy - s + 2, -45, 12);
+                thickLine(cx, cy + s, cx, cy + s / 2, w);
+                spr.drawSmoothArc(cx, cy - 2, s / 2, max(2, s / 2 - w + 1), 0, 360, color, bg, true);
+                thickLine(cx + s / 3, cy - s / 3, cx + s - 4, cy - s + 4, w);
+                arrowHead(cx + s - 2, cy - s + 2, -45, headLen - 2);
                 break;
             case 9: // ARRIVE
-                spr.fillCircle(cx, cy - 6, 14, color);
-                spr.fillCircle(cx, cy - 6, 6, bg);
-                spr.fillTriangle(cx - 11, cy + 1, cx + 11, cy + 1, cx, cy + s, color);
+                spr.fillCircle(cx, cy - s / 4, s / 2, color);
+                spr.fillCircle(cx, cy - s / 4, s / 4, bg);
+                spr.fillTriangle(cx - s / 2 + 2, cy, cx + s / 2 - 2, cy, cx, cy + s, color);
                 break;
         }
     }
 
-    // Vietnamese Road / Traffic Sign renderer (bottom-left card)
+    // Helper for crisp diagonal black stripes inside white circular "END" signs
+    void drawEndStripes(TFT_eSprite& spr, int cx, int cy, int r, int count) {
+        const uint16_t BLACK = 0x0000;
+        int span = (int)(r * 0.65f);
+        int startOff = -(count - 1) * 3;
+        for (int i = 0; i < count; i++) {
+            int off = startOff + i * 6;
+            spr.drawLine(cx - span + off / 2, cy + span + off / 2,
+                         cx + span + off / 2, cy - span + off / 2, BLACK);
+            spr.drawLine(cx - span + off / 2 + 1, cy + span + off / 2,
+                         cx + span + off / 2 + 1, cy - span + off / 2, BLACK);
+        }
+    }
+
+    // Icon-only Road / Traffic Sign Card (NO text label clutter!)
     void drawRoadSignCard(TFT_eSprite& spr, int x, int y, int cw, int ch,
                           const HudData& data, const HudTheme& th) {
         bool hasAlert = (data.roadSign != SIGN_NONE);
         uint16_t borderCol = th.border;
-        if (data.roadSign == SIGN_SPEED_CAM || data.roadSign == SIGN_RED_LIGHT_CAM || data.roadSign == SIGN_NO_OVERTAKE) {
+        if (data.roadSign == SIGN_SPEED_CAM || data.roadSign == SIGN_RED_LIGHT_CAM ||
+            data.roadSign == SIGN_NO_OVERTAKE || data.roadSign == SIGN_NO_ENTRY ||
+            data.roadSign == SIGN_NO_LEFT_TURN || data.roadSign == SIGN_NO_RIGHT_TURN ||
+            data.roadSign == SIGN_NO_UTURN || data.roadSign == SIGN_NO_PARKING) {
             borderCol = th.danger;
         } else if (data.roadSign == SIGN_SHARP_TURN || data.roadSign == SIGN_SCHOOL_ZONE) {
             borderCol = th.warning;
@@ -218,117 +230,178 @@ public:
         spr.fillRoundRect(x, y, cw, ch, 12, th.surface);
         spr.drawRoundRect(x, y, cw, ch, 12, borderCol);
 
+        bool showDist = hasAlert && (data.signDist > 0);
         int cx = x + cw / 2;
-        int cy = y + 40;
+        int cy = showDist ? (y + ch / 2 - 10) : (y + ch / 2);
+        int r = min(cw / 2 - 12, showDist ? (ch / 2 - 20) : (ch / 2 - 12));
+        r = constrain(r, 26, 42);
+
         const uint16_t WHITE = 0xFFFF;
         const uint16_t BLACK = 0x0000;
-        const uint16_t RED   = 0xF800;
+        const uint16_t GRAY  = 0x7BEF;
+        const uint16_t RED   = 0xE084; // Vivid road-sign red
         const uint16_t BLUE  = 0x039F;
         const uint16_t AMBER = 0xFFE0;
 
         switch (data.roadSign) {
             case SIGN_SPEED_CAM: {
-                // Blue badge with crisp camera icon
-                spr.fillCircle(cx, cy, 27, RED);
-                spr.fillCircle(cx, cy, 22, WHITE);
-                spr.fillRoundRect(cx - 13, cy - 8, 22, 16, 3, BLACK);
-                spr.fillTriangle(cx + 8, cy - 5, cx + 16, cy - 9, cx + 16, cy + 9, BLACK);
-                spr.fillTriangle(cx + 8, cy + 5, cx + 16, cy + 9, cx + 8, cy - 5, BLACK);
-                spr.fillCircle(cx - 3, cy, 5, th.primary);
+                spr.fillCircle(cx, cy, r, RED);
+                spr.fillCircle(cx, cy, r - 6, WHITE);
+                spr.fillRoundRect(cx - 15, cy - 9, 25, 18, 3, BLACK);
+                spr.fillTriangle(cx + 9, cy - 5, cx + 19, cy - 10, cx + 19, cy + 10, BLACK);
+                spr.fillTriangle(cx + 9, cy + 5, cx + 19, cy + 10, cx + 9, cy - 5, BLACK);
+                spr.fillCircle(cx - 3, cy, 6, th.primary);
                 spr.fillCircle(cx - 3, cy, 2, BLACK);
                 break;
             }
             case SIGN_RED_LIGHT_CAM: {
-                // Traffic light in red circle
-                spr.fillCircle(cx, cy, 27, RED);
-                spr.fillCircle(cx, cy, 22, WHITE);
-                spr.fillRoundRect(cx - 9, cy - 16, 18, 32, 4, BLACK);
-                spr.fillCircle(cx, cy - 9, 4, RED);
-                spr.fillCircle(cx, cy, 4, AMBER);
-                spr.fillCircle(cx, cy + 9, 4, 0x07E0);
+                spr.fillCircle(cx, cy, r, RED);
+                spr.fillCircle(cx, cy, r - 6, WHITE);
+                spr.fillRoundRect(cx - 10, cy - 20, 20, 40, 5, BLACK);
+                spr.fillCircle(cx, cy - 11, 5, RED);
+                spr.fillCircle(cx, cy, 5, AMBER);
+                spr.fillCircle(cx, cy + 11, 5, 0x07E0);
                 break;
             }
             case SIGN_RESIDENTIAL_IN:
             case SIGN_RESIDENTIAL_OUT: {
-                // Blue city skyline sign (with red diagonal slash if END)
-                spr.fillRoundRect(cx - 28, cy - 22, 56, 44, 6, BLUE);
-                spr.drawRoundRect(cx - 28, cy - 22, 56, 44, 6, WHITE);
-                spr.fillRect(cx - 20, cy + 2, 11, 14, WHITE);
-                spr.fillTriangle(cx - 22, cy + 2, cx - 14, cy - 8, cx - 7, cy + 2, WHITE);
-                spr.fillRect(cx - 4, cy - 6, 12, 22, WHITE);
-                spr.fillRect(cx + 10, cy - 13, 11, 29, WHITE);
+                int bw = r * 2;
+                int bh = (int)(r * 1.5f);
+                spr.fillRoundRect(cx - bw / 2, cy - bh / 2, bw, bh, 6, BLUE);
+                spr.drawRoundRect(cx - bw / 2, cy - bh / 2, bw, bh, 6, WHITE);
+                spr.fillRect(cx - 22, cy + 2, 12, 16, WHITE);
+                spr.fillTriangle(cx - 24, cy + 2, cx - 16, cy - 9, cx - 8, cy + 2, WHITE);
+                spr.fillRect(cx - 5, cy - 7, 13, 25, WHITE);
+                spr.fillRect(cx + 11, cy - 15, 12, 33, WHITE);
                 if (data.roadSign == SIGN_RESIDENTIAL_OUT) {
-                    spr.drawWideLine(cx - 24, cy + 18, cx + 24, cy - 18, 5, RED, BLUE);
+                    spr.drawWideLine(cx - bw / 2 + 5, cy + bh / 2 - 5,
+                                     cx + bw / 2 - 5, cy - bh / 2 + 5, 6, RED, BLUE);
                 }
                 break;
             }
             case SIGN_NO_OVERTAKE: {
-                spr.fillCircle(cx, cy, 27, RED);
-                spr.fillCircle(cx, cy, 21, WHITE);
-                spr.fillRoundRect(cx - 14, cy - 5, 11, 12, 2, RED);
-                spr.fillRoundRect(cx + 3, cy - 5, 11, 12, 2, BLACK);
-                spr.fillRect(cx - 12, cy - 10, 7, 5, RED);
-                spr.fillRect(cx + 5, cy - 10, 7, 5, BLACK);
+                spr.fillCircle(cx, cy, r, RED);
+                spr.fillCircle(cx, cy, r - 6, WHITE);
+                spr.fillRoundRect(cx - 16, cy - 5, 13, 14, 2, RED);
+                spr.fillRoundRect(cx + 3, cy - 5, 13, 14, 2, BLACK);
+                spr.fillRect(cx - 14, cy - 11, 9, 6, RED);
+                spr.fillRect(cx + 5, cy - 11, 9, 6, BLACK);
                 break;
             }
             case SIGN_END_NO_OVERTAKE: {
-                spr.fillCircle(cx, cy, 27, WHITE);
-                spr.drawCircle(cx, cy, 27, BLACK);
-                spr.fillRoundRect(cx - 14, cy - 4, 11, 11, 2, 0x7BEF);
-                spr.fillRoundRect(cx + 3, cy - 4, 11, 11, 2, 0x7BEF);
-                for (int o = -3; o <= 3; o += 3) {
-                    spr.drawLine(cx - 17 + o, cy + 17, cx + 17 + o, cy - 17, BLACK);
-                }
+                spr.fillCircle(cx, cy, r, WHITE);
+                spr.drawCircle(cx, cy, r, BLACK);
+                spr.drawCircle(cx, cy, r - 1, BLACK);
+                spr.fillRoundRect(cx - 16, cy - 5, 13, 13, 2, GRAY);
+                spr.fillRoundRect(cx + 3, cy - 5, 13, 13, 2, GRAY);
+                drawEndStripes(spr, cx, cy, r, 4);
                 break;
             }
             case SIGN_SHARP_TURN: {
-                // Yellow warning triangle
-                spr.fillTriangle(cx, cy - 26, cx - 28, cy + 22, cx + 28, cy + 22, RED);
-                spr.fillTriangle(cx, cy - 17, cx - 21, cy + 18, cx + 21, cy + 18, AMBER);
-                spr.drawWideLine(cx - 4, cy + 12, cx - 4, cy - 1, 4, BLACK, AMBER);
-                spr.drawWideLine(cx - 4, cy - 1, cx + 8, cy - 1, 4, BLACK, AMBER);
+                spr.fillTriangle(cx, cy - r, cx - r - 2, cy + r - 4, cx + r + 2, cy + r - 4, RED);
+                spr.fillTriangle(cx, cy - r + 10, cx - r + 8, cy + r - 10, cx + r - 8, cy + r - 10, AMBER);
+                spr.drawWideLine(cx - 5, cy + 14, cx - 5, cy - 2, 5, BLACK, AMBER);
+                spr.drawWideLine(cx - 5, cy - 2, cx + 10, cy - 2, 5, BLACK, AMBER);
                 break;
             }
             case SIGN_SCHOOL_ZONE: {
-                spr.fillTriangle(cx, cy - 26, cx - 28, cy + 22, cx + 28, cy + 22, RED);
-                spr.fillTriangle(cx, cy - 17, cx - 21, cy + 18, cx + 21, cy + 18, AMBER);
-                spr.fillCircle(cx - 5, cy - 2, 4, BLACK);
-                spr.fillRect(cx - 8, cy + 3, 6, 9, BLACK);
-                spr.fillCircle(cx + 6, cy + 2, 3, BLACK);
-                spr.fillRect(cx + 4, cy + 6, 5, 6, BLACK);
+                spr.fillTriangle(cx, cy - r, cx - r - 2, cy + r - 4, cx + r + 2, cy + r - 4, RED);
+                spr.fillTriangle(cx, cy - r + 10, cx - r + 8, cy + r - 10, cx + r - 8, cy + r - 10, AMBER);
+                spr.fillCircle(cx - 6, cy - 2, 4, BLACK);
+                spr.fillRect(cx - 9, cy + 3, 7, 11, BLACK);
+                spr.fillCircle(cx + 7, cy + 3, 3, BLACK);
+                spr.fillRect(cx + 4, cy + 7, 6, 7, BLACK);
+                break;
+            }
+            case SIGN_END_SPEED_LIMIT: {
+                // White circle, dark border, faint gray speed limit crossed by 4 black diagonal lines
+                spr.fillCircle(cx, cy, r, WHITE);
+                spr.drawCircle(cx, cy, r, BLACK);
+                spr.drawCircle(cx, cy, r - 1, BLACK);
+                spr.drawCircle(cx, cy, r - 2, GRAY);
+                char numBuf[8];
+                if (data.speedLimit > 0) snprintf(numBuf, sizeof(numBuf), "%u", data.speedLimit);
+                else snprintf(numBuf, sizeof(numBuf), "60");
+                spr.setTextDatum(MC_DATUM);
+                spr.setTextColor(GRAY); // transparent bg!
+                spr.drawString(numBuf, cx, cy + 1, 4);
+                drawEndStripes(spr, cx, cy, r, 4);
+                break;
+            }
+            case SIGN_END_ALL_RESTRICTIONS: {
+                // Iconic Vietnamese/European R.414 / C17: White circle + 5 bold black diagonal lines
+                spr.fillCircle(cx, cy, r, WHITE);
+                spr.drawCircle(cx, cy, r, BLACK);
+                spr.drawCircle(cx, cy, r - 1, BLACK);
+                spr.drawCircle(cx, cy, r - 2, GRAY);
+                drawEndStripes(spr, cx, cy, r, 5);
+                break;
+            }
+            case SIGN_NO_ENTRY: {
+                // Solid red circle + bold horizontal white bar
+                spr.fillCircle(cx, cy, r, RED);
+                spr.drawCircle(cx, cy, r, WHITE);
+                spr.fillRoundRect(cx - (int)(r * 0.65f), cy - 6, (int)(r * 1.3f), 12, 3, WHITE);
+                break;
+            }
+            case SIGN_NO_LEFT_TURN: {
+                spr.fillCircle(cx, cy, r, RED);
+                spr.fillCircle(cx, cy, r - 6, WHITE);
+                spr.drawWideLine(cx + 8, cy + 14, cx + 8, cy - 4, 5, BLACK, WHITE);
+                spr.drawWideLine(cx + 8, cy - 4, cx - 10, cy - 4, 5, BLACK, WHITE);
+                spr.fillTriangle(cx - 16, cy - 4, cx - 6, cy - 11, cx - 6, cy + 3, BLACK);
+                spr.drawWideLine(cx - r + 10, cy - r + 10, cx + r - 10, cy + r - 10, 5, RED, WHITE);
+                break;
+            }
+            case SIGN_NO_RIGHT_TURN: {
+                spr.fillCircle(cx, cy, r, RED);
+                spr.fillCircle(cx, cy, r - 6, WHITE);
+                spr.drawWideLine(cx - 8, cy + 14, cx - 8, cy - 4, 5, BLACK, WHITE);
+                spr.drawWideLine(cx - 8, cy - 4, cx + 10, cy - 4, 5, BLACK, WHITE);
+                spr.fillTriangle(cx + 16, cy - 4, cx + 6, cy - 11, cx + 6, cy + 3, BLACK);
+                spr.drawWideLine(cx - r + 10, cy - r + 10, cx + r - 10, cy + r - 10, 5, RED, WHITE);
+                break;
+            }
+            case SIGN_NO_UTURN: {
+                spr.fillCircle(cx, cy, r, RED);
+                spr.fillCircle(cx, cy, r - 6, WHITE);
+                spr.drawWideLine(cx + 9, cy + 13, cx + 9, cy - 3, 4, BLACK, WHITE);
+                spr.drawSmoothArc(cx, cy - 3, 9, 5, 90, 270, BLACK, WHITE, true);
+                spr.drawWideLine(cx - 9, cy - 3, cx - 9, cy + 9, 4, BLACK, WHITE);
+                spr.fillTriangle(cx - 9, cy + 15, cx - 15, cy + 5, cx - 3, cy + 5, BLACK);
+                spr.drawWideLine(cx - r + 10, cy - r + 10, cx + r - 10, cy + r - 10, 5, RED, WHITE);
+                break;
+            }
+            case SIGN_NO_PARKING: {
+                spr.fillCircle(cx, cy, r, RED);
+                spr.fillCircle(cx, cy, r - 7, BLUE);
+                spr.drawWideLine(cx - r + 10, cy - r + 10, cx + r - 10, cy + r - 10, 6, RED, BLUE);
                 break;
             }
             default: {
-                // Safe / No alert shield
-                spr.fillCircle(cx, cy, 24, th.surfaceAlt);
-                spr.drawCircle(cx, cy, 24, th.secondary);
-                spr.drawWideLine(cx - 9, cy + 1, cx - 2, cy + 8, 4, th.secondary, th.surfaceAlt);
-                spr.drawWideLine(cx - 2, cy + 8, cx + 10, cy - 7, 4, th.secondary, th.surfaceAlt);
+                // Clean safe checkmark ring (NO text)
+                spr.fillCircle(cx, cy, r - 4, th.surfaceAlt);
+                spr.drawCircle(cx, cy, r - 4, th.secondary);
+                spr.drawCircle(cx, cy, r - 5, th.secondary);
+                spr.drawWideLine(cx - 12, cy + 1, cx - 3, cy + 10, 5, th.secondary, th.surfaceAlt);
+                spr.drawWideLine(cx - 3, cy + 10, cx + 13, cy - 9, 5, th.secondary, th.surfaceAlt);
                 break;
             }
         }
 
-        // Sign label
-        spr.setTextDatum(MC_DATUM);
-        spr.setTextColor(hasAlert ? th.textMain : th.secondary, th.surface);
-        spr.drawString(signLabel(data.roadSign), cx, y + 78, 1);
-
-        // Distance to sign or live current speed pill at bottom
-        char footBuf[28];
-        if (hasAlert && data.signDist > 0) {
-            snprintf(footBuf, sizeof(footBuf), "CON %ldm  |  %d %s",
-                     (long)data.signDist, (int)roundf(smoothSpeed), data.speedUnit.c_str());
-        } else {
-            snprintf(footBuf, sizeof(footBuf), "%d %s",
-                     (int)roundf(smoothSpeed), data.speedUnit.c_str());
+        // Only show distance pill if alert has a real distance
+        if (showDist) {
+            char distBuf[16];
+            snprintf(distBuf, sizeof(distBuf), "%ldm", (long)data.signDist);
+            spr.fillRoundRect(x + cw / 2 - 26, y + ch - 22, 52, 16, 6, th.surfaceAlt);
+            spr.drawRoundRect(x + cw / 2 - 26, y + ch - 22, 52, 16, 6, borderCol);
+            spr.setTextDatum(MC_DATUM);
+            spr.setTextColor(th.textMain); // transparent bg
+            spr.drawString(distBuf, cx, y + ch - 14, 1);
         }
-        spr.fillRoundRect(x + 10, y + ch - 28, cw - 20, 20, 6, th.surfaceAlt);
-        spr.drawRoundRect(x + 10, y + ch - 28, cw - 20, 20, 6, th.border);
-        spr.setTextColor(th.primary, th.surfaceAlt);
-        spr.drawString(footBuf, cx, y + ch - 18, 1);
     }
 
-    // Round Vietnamese Max Speed Limit Sign (bottom-right card, replaces Compass)
+    // Icon-only Round Max Speed Limit Sign (ZERO white box overflow!)
     void drawSpeedLimitCard(TFT_eSprite& spr, int x, int y, int cw, int ch,
                             const HudData& data, const HudTheme& th) {
         bool hasLimit = (data.speedLimit > 0);
@@ -339,36 +412,31 @@ public:
         spr.drawRoundRect(x, y, cw, ch, 12, overSpeed ? th.danger : th.border);
 
         int cx = x + cw / 2;
-        int cy = y + 46;
-        int r = min(cw / 2 - 22, 38);
+        int cy = y + ch / 2;
+        int r = min(cw / 2 - 8, ch / 2 - 8);
+        r = constrain(r, 34, 48);
 
-        // Authentic round speed limit sign (bold red outer ring, white center)
-        const uint16_t SIGN_RED   = 0xF800;
+        const uint16_t SIGN_RED   = 0xE084;
         const uint16_t SIGN_WHITE = 0xFFFF;
         const uint16_t SIGN_BLACK = 0x0841;
 
         spr.fillCircle(cx, cy, r, hasLimit ? SIGN_RED : th.border);
-        spr.fillCircle(cx, cy, r - 7, hasLimit ? SIGN_WHITE : th.surfaceAlt);
+        spr.fillCircle(cx, cy, r - 8, hasLimit ? SIGN_WHITE : th.surfaceAlt);
 
         char limBuf[10];
         if (hasLimit) snprintf(limBuf, sizeof(limBuf), "%u", data.speedLimit);
         else snprintf(limBuf, sizeof(limBuf), "--");
 
+        // CRITICAL FIX: 1-argument setTextColor = TRANSPARENT background (no white square!)
         spr.setTextDatum(MC_DATUM);
-        spr.setTextColor(hasLimit ? SIGN_BLACK : th.textMuted, hasLimit ? SIGN_WHITE : th.surfaceAlt);
-        spr.drawString(limBuf, cx, cy + 1, (data.speedLimit >= 100) ? 4 : 6);
-
-        // Status subtitle below sign
-        spr.setTextColor(overSpeed ? th.danger : th.textMuted, blink ? 0x3800 : th.surface);
-        spr.drawString(overSpeed ? "VUOT TOC DO!" : "TOI DA CHO PHEP", cx, cy + r + 10, 1);
-
-        // ETA & remaining distance footer
-        spr.setTextDatum(ML_DATUM);
-        spr.setTextColor(th.secondary, blink ? 0x3800 : th.surface);
-        spr.drawString("ETA " + data.eta, x + 10, y + ch - 13, 1);
-        spr.setTextDatum(MR_DATUM);
-        spr.setTextColor(th.textMain, blink ? 0x3800 : th.surface);
-        spr.drawString(data.remain, x + cw - 10, y + ch - 13, 1);
+        spr.setTextColor(hasLimit ? SIGN_BLACK : th.textMuted);
+        // Use font 4 for 3-digit numbers or compact circles; font 6 ONLY with plenty of room
+        if (hasLimit && data.speedLimit < 100 && r >= 44) {
+            spr.drawString(limBuf, cx, cy + 2, 6);
+        } else {
+            // Bold centered font 4 with clean scale fit
+            spr.drawString(limBuf, cx, cy + 1, 4);
+        }
     }
 
     void renderHud(TFT_eSprite& spr, int w, int h, const HudData& data,
@@ -380,61 +448,72 @@ public:
         bool landscape = (w > h);
         if (landscape) {
             // === LANDSCAPE 320x240 ===
+            // Hero Turn Card: BIG Arrow + BIG Distance (NO street name!)
             spr.fillRoundRect(8, 32, w - 16, 76, 12, th.surface);
             spr.drawRoundRect(8, 32, w - 16, 76, 12, th.border);
 
-            spr.fillRoundRect(16, 40, 60, 60, 10, th.surfaceAlt);
-            spr.drawRoundRect(16, 40, 60, 60, 10, th.primary);
-            drawManeuverArrow(spr, 46, 70, 22, data.maneuver, th.primary, th.surfaceAlt);
+            drawManeuverArrow(spr, 54, 70, 26, data.maneuver, th.primary, th.surface);
 
             char dBuf[20];
             snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
-            spr.setTextDatum(TL_DATUM);
-            spr.setTextColor(th.textMain, th.surface);
-            spr.drawString(dBuf, 88, 38, 4);
+            spr.setTextDatum(ML_DATUM);
+            spr.setTextColor(th.textMain);
+            spr.drawString(dBuf, 102, 64, 4);
 
-            String st = data.street.length() > 24 ? data.street.substring(0, 23) + "~" : data.street;
-            spr.setTextColor(th.textMuted, th.surface);
-            spr.drawString(st, 88, 69, 2);
+            // Live speed pill on top-right of turn card
+            char sBuf[16];
+            snprintf(sBuf, sizeof(sBuf), "%d %s", (int)roundf(smoothSpeed), data.speedUnit.c_str());
+            spr.fillRoundRect(w - 86, 46, 68, 28, 8, th.surfaceAlt);
+            spr.drawRoundRect(w - 86, 46, 68, 28, 8, th.border);
+            spr.setTextDatum(MC_DATUM);
+            spr.setTextColor(th.primary);
+            spr.drawString(sBuf, w - 52, 60, 2);
 
-            int barX = 88, barY = 92, barW = w - 108;
+            int barX = 102, barY = 92, barW = w - 122;
             spr.fillRoundRect(barX, barY, barW, 6, 3, th.surfaceAlt);
             int fillW = (int)(barW * smoothProgress);
             if (fillW > 2) spr.fillRoundRect(barX, barY, fillW, 6, 3, th.primary);
 
-            // Bottom-left: Road Sign & Alert (152x118)
-            drawRoadSignCard(spr, 8, 114, 152, 118, data, th);
-            // Bottom-right: Max Speed Limit Sign (146x118)
-            drawSpeedLimitCard(spr, 166, 114, w - 174, 118, data, th);
+            // Bottom-left: Icon-only Road Sign Card
+            drawRoadSignCard(spr, 8, 114, 150, 118, data, th);
+            // Bottom-right: Icon-only Max Speed Limit Card
+            drawSpeedLimitCard(spr, 164, 114, w - 172, 118, data, th);
         } else {
             // === PORTRAIT 240x320 ===
-            spr.fillRoundRect(8, 32, w - 16, 108, 12, th.surface);
-            spr.drawRoundRect(8, 32, w - 16, 108, 12, th.border);
-            drawManeuverArrow(spr, 54, 78, 28, data.maneuver, th.primary, th.surface);
+            // Hero Turn Card: HUGE Arrow + HUGE Distance (NO street name!)
+            spr.fillRoundRect(8, 32, w - 16, 112, 12, th.surface);
+            spr.drawRoundRect(8, 32, w - 16, 112, 12, th.border);
+
+            drawManeuverArrow(spr, 58, 82, 32, data.maneuver, th.primary, th.surface);
 
             char dBuf[20];
             snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
-            spr.setTextDatum(TL_DATUM);
-            spr.setTextColor(th.textMain, th.surface);
-            spr.drawString(dBuf, 96, 48, 4);
-            String st = data.street.length() > 16 ? data.street.substring(0, 15) + "~" : data.street;
-            spr.setTextColor(th.textMuted, th.surface);
-            spr.drawString(st, 96, 86, 2);
+            spr.setTextDatum(MC_DATUM);
+            spr.setTextColor(th.textMain);
+            spr.drawString(dBuf, 160, 72, 4);
 
-            spr.fillRoundRect(18, 122, w - 36, 7, 3, th.surfaceAlt);
+            // Speed readout under distance
+            char sBuf[16];
+            snprintf(sBuf, sizeof(sBuf), "%d %s", (int)roundf(smoothSpeed), data.speedUnit.c_str());
+            spr.setTextColor(th.primary);
+            spr.drawString(sBuf, 160, 102, 2);
+
+            spr.fillRoundRect(18, 127, w - 36, 7, 3, th.surfaceAlt);
             int fw = (int)((w - 36) * smoothProgress);
-            if (fw > 2) spr.fillRoundRect(18, 122, fw, 7, 3, th.primary);
+            if (fw > 2) spr.fillRoundRect(18, 127, fw, 7, 3, th.primary);
 
-            drawRoadSignCard(spr, 8, 148, 110, 126, data, th);
-            drawSpeedLimitCard(spr, 124, 148, w - 132, 126, data, th);
+            // Middle: Icon-only Road Sign + Max Speed Limit
+            drawRoadSignCard(spr, 8, 152, 110, 122, data, th);
+            drawSpeedLimitCard(spr, 124, 152, w - 132, 122, data, th);
 
+            // Bottom ETA bar
             spr.fillRoundRect(8, 282, w - 16, 30, 10, th.surface);
             spr.drawRoundRect(8, 282, w - 16, 30, 10, th.border);
             spr.setTextDatum(ML_DATUM);
-            spr.setTextColor(th.secondary, th.surface);
+            spr.setTextColor(th.secondary);
             spr.drawString("ETA " + data.eta, 18, 297, 2);
             spr.setTextDatum(MR_DATUM);
-            spr.setTextColor(th.textMain, th.surface);
+            spr.setTextColor(th.textMain);
             spr.drawString(data.remain, w - 18, 297, 2);
         }
     }

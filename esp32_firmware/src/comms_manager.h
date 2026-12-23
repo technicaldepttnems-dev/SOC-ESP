@@ -46,7 +46,7 @@ public:
     bool   bleConnected = false;
     bool   wifiConnected = false;
     String currentIp = "192.168.4.1";
-    String wifiStatusText = "AP san sang";
+    String wifiStatusText = "AP Ready";
     String pendingBleJson = "";
     bool   hasPendingBleJson = false;
     String scannedSsids[6];
@@ -185,6 +185,24 @@ public:
         doc["vm"] = settings->voiceMuted ? 1 : 0;
         doc["ip"] = currentIp;
         doc["wf"] = wifiConnected ? 1 : 0;
+        doc["wm"] = settings->wifiMode;
+        doc["wst"] = wifiStatusText.substring(0, 24);
+        String out;
+        serializeJson(doc, out);
+        txChar->setValue(out.c_str());
+        txChar->notify();
+    }
+
+    void notifyWifiList() {
+        if (!bleConnected || !txChar) return;
+        JsonDocument doc;
+        doc["t"] = "wflist";
+        JsonArray arr = doc["nets"].to<JsonArray>();
+        for (int i = 0; i < scannedCount && i < 5; i++) {
+            JsonObject obj = arr.add<JsonObject>();
+            obj["s"] = scannedSsids[i].substring(0, 22);
+            obj["r"] = scannedRssi[i];
+        }
         String out;
         serializeJson(doc, out);
         txChar->setValue(out.c_str());
@@ -212,7 +230,7 @@ public:
             WiFi.mode(WIFI_OFF);
             wifiConnected = false;
             currentIp = "OFF";
-            wifiStatusText = "Da tat Wi-Fi";
+            wifiStatusText = "Wi-Fi OFF";
             return;
         }
 
@@ -243,11 +261,11 @@ public:
             staConnectStartMs = millis();
             wifiConnected = false;
             currentIp = "192.168.4.1";
-            wifiStatusText = "Dang noi " + settings->staSsid;
+            wifiStatusText = "Connecting " + settings->staSsid.substring(0, 14);
         } else {
             currentIp = WiFi.softAPIP().toString();
             wifiConnected = true;
-            wifiStatusText = "Chon mang / AP OK";
+            wifiStatusText = "No SSID / AP ON";
         }
     }
 
@@ -265,7 +283,6 @@ public:
         for (int i = 0; i < n && scannedCount < 6; i++) {
             String ssid = WiFi.SSID(i);
             if (ssid.length() == 0) continue;
-            // Avoid duplicates
             bool dup = false;
             for (int j = 0; j < scannedCount; j++) {
                 if (scannedSsids[j] == ssid) { dup = true; break; }
@@ -277,7 +294,7 @@ public:
         }
         WiFi.scanDelete();
         wifiScanning = false;
-        wifiStatusText = (scannedCount > 0) ? ("Tim thay " + String(scannedCount) + " mang") : "Khong thay mang 2.4G";
+        wifiStatusText = (scannedCount > 0) ? ("Found " + String(scannedCount) + " nets") : "No 2.4GHz found";
     }
 
     void parseIncomingJson(const String& payload) {
@@ -293,7 +310,7 @@ public:
             if (doc["s"].is<float>() || doc["s"].is<int>())   hud->speed = doc["s"];
             if (doc["u"].is<const char*>())  hud->speedUnit = doc["u"].as<String>();
             if (doc["sl"].is<int>()) hud->speedLimit = constrain((int)doc["sl"], 0, 200);
-            if (doc["sg"].is<int>()) hud->roadSign = constrain((int)doc["sg"], 0, 8);
+            if (doc["sg"].is<int>()) hud->roadSign = constrain((int)doc["sg"], 0, 15);
             if (doc["sd"].is<int>()) hud->signDist = max(0, (int)doc["sd"]);
             if (doc["h"].is<float>() || doc["h"].is<int>())   hud->headingDeg = doc["h"];
             if (doc["b"].is<float>() || doc["b"].is<int>())   hud->bearingDeg = doc["b"];
@@ -335,6 +352,18 @@ public:
             if (doc["vm"].is<int>()) settings->voiceMuted = ((int)doc["vm"] == 1);
             if (onSettingsChanged) onSettingsChanged();
             notifyStatus();
+        } else if (strcmp(type, "wifi") == 0 && settings) {
+            // Configure Wi-Fi / Phone 4G Hotspot directly over Bluetooth BLE!
+            int mode = doc["m"].is<int>() ? constrain((int)doc["m"], 0, 2) : WIFI_STA_MODE;
+            if (doc["ssid"].is<const char*>()) settings->staSsid = doc["ssid"].as<String>();
+            if (doc["pass"].is<const char*>()) settings->staPass = doc["pass"].as<String>();
+            if (onSettingsChanged) onSettingsChanged();
+            applyWifiMode((uint8_t)mode);
+            notifyStatus();
+        } else if (strcmp(type, "wfscan") == 0) {
+            startWifiScan();
+            notifyWifiList();
+            notifyStatus();
         } else if (strcmp(type, "scr") == 0 && onScreenRequest) {
             onScreenRequest(doc["p"] | "hud");
         }
@@ -357,12 +386,12 @@ public:
                 "input{background:#152033;color:#fff;}button{background:#22D3EE;color:#070B12;font-weight:bold;border:none;}"
                 ".note{font-size:12px;color:#8EA1BD;margin-top:10px;}</style></head><body><div class='card'>"
                 "<h2>ESP32-2432S028 MapHUD</h2>"
-                "<p>Cau hinh Wi-Fi 2.4GHz cho man hinh HUD:</p>"
+                "<p>Configure 2.4GHz Wi-Fi or 4G Hotspot:</p>"
                 "<form method='POST' action='/api/wifi'>"
-                "<input name='ssid' placeholder='Ten Wi-Fi 2.4GHz (SSID)' required>"
-                "<input name='pass' type='password' placeholder='Mat khau Wi-Fi'>"
-                "<button type='submit'>Luu & Ket noi</button></form>"
-                "<p class='note'>Luu y: ESP32 chi ho tro mang 2.4GHz (khong ho tro 5GHz).</p>"
+                "<input name='ssid' placeholder='Wi-Fi / Hotspot Name (SSID)' required>"
+                "<input name='pass' type='password' placeholder='Password'>"
+                "<button type='submit'>Save & Connect</button></form>"
+                "<p class='note'>Note: ESP32 supports 2.4GHz networks only.</p>"
                 "</div></body></html>"
             );
             server.send(200, "text/html", html);
@@ -427,20 +456,20 @@ public:
                     wifiConnected = true;
                     staConnecting = false;
                     currentIp = WiFi.localIP().toString();
-                    wifiStatusText = "Da ket noi STA";
+                    wifiStatusText = "STA Connected";
                     notifyStatus();
                 }
             } else if (staConnecting && millis() - staConnectStartMs > 15000UL) {
                 staConnecting = false;
                 wifiConnected = false;
                 currentIp = WiFi.softAPIP().toString();
-                wifiStatusText = (st == WL_NO_SSID_AVAIL) ? "Khong thay SSID" :
-                                 (st == WL_CONNECT_FAILED) ? "Sai mat khau WF" : "Timeout (dung 2.4G)";
+                wifiStatusText = (st == WL_NO_SSID_AVAIL) ? "SSID not found" :
+                                 (st == WL_CONNECT_FAILED) ? "Wrong password" : "Timeout (2.4GHz)";
                 notifyStatus();
             } else if (!staConnecting && wifiConnected) {
                 wifiConnected = false;
                 currentIp = WiFi.softAPIP().toString();
-                wifiStatusText = "Mat ket noi STA";
+                wifiStatusText = "STA Disconnected";
                 notifyStatus();
             }
         }
