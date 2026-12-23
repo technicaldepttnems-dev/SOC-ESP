@@ -129,26 +129,18 @@ fun RepinavHudContent(
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.SpaceBetween,
     ) {
-      // Top Header: centered REPINAV emerald logo + clock to its right
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-        modifier = Modifier.fillMaxWidth(),
+      // Top Header: clock only (REPINAV wordmark removed)
+      Box(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(top = if (fullScreen) 2.dp else 0.dp),
+        contentAlignment = Alignment.Center,
       ) {
-        Text(
-          text = "REPINAV",
-          fontFamily = BeVietnamProFont,
-          fontWeight = FontWeight.Normal,
-          fontSize = if (fullScreen) 24.sp else 17.sp,
-          letterSpacing = 1.4.sp,
-          color = RepinavGreen,
-        )
-        Spacer(Modifier.width(if (fullScreen) 10.dp else 6.dp))
         Text(
           text = hud.clockText,
           fontFamily = BeVietnamProFont,
-          fontWeight = FontWeight.Normal,
-          fontSize = if (fullScreen) 14.sp else 10.sp,
+          fontWeight = FontWeight.Medium,
+          fontSize = if (fullScreen) 18.sp else 12.sp,
           color = RepinavSlate,
         )
       }
@@ -322,9 +314,9 @@ fun RepinavHudContent(
             .padding(top = if (landscape) 8.dp else 18.dp),
         )
 
-        // LEFT (under red speed limit): Camera / traffic-light alert (independent!)
+        // LEFT (under red speed limit): Camera / traffic-light alert with distance pill BELOW icon
         if (hud.cameraAlert.isCameraAlert()) {
-          val camSize = if (landscape) 48.dp else if (fullScreen) 68.dp else 48.dp
+          val camSize = if (landscape) 48.dp else if (fullScreen) 68.dp else 46.dp
           CameraAlertBadge(
             sign = hud.cameraAlert,
             distanceMeters = hud.cameraDistanceMeters,
@@ -332,6 +324,7 @@ fun RepinavHudContent(
             primary = RepinavLaneBlue,
             secondary = RepinavGreen,
             surfaceAlt = RepinavBtnGray,
+            pillBelow = true,
             modifier = Modifier
               .align(Alignment.TopStart)
               .padding(start = if (fullScreen) 2.dp else 0.dp, top = if (landscape) 0.dp else 2.dp)
@@ -340,9 +333,9 @@ fun RepinavHudContent(
               },
           )
         }
-        // RIGHT (under speaker icon, enlarged): All other road signs (independent!)
+        // RIGHT (under speaker icon, enlarged): All other road signs with distance pill BELOW icon
         if (hud.roadSign != RoadSignType.NONE && !hud.roadSign.isCameraAlert()) {
-          val signSize = if (landscape) 54.dp else if (fullScreen) 82.dp else 56.dp
+          val signSize = if (landscape) 54.dp else if (fullScreen) 80.dp else 52.dp
           RoadSignAlertBadge(
             sign = hud.roadSign,
             distanceMeters = hud.signDistanceMeters,
@@ -350,6 +343,7 @@ fun RepinavHudContent(
             primary = RepinavLaneBlue,
             secondary = RepinavGreen,
             surfaceAlt = RepinavBtnGray,
+            pillBelow = true,
             modifier = Modifier
               .align(Alignment.TopEnd)
               .padding(end = if (fullScreen) 2.dp else 0.dp, top = if (landscape) 0.dp else 2.dp)
@@ -374,14 +368,14 @@ fun RepinavHudContent(
             .clip(CircleShape)
             .background(RepinavGreen)
             .clickable(onClick = onOpenMaps)
-            .semantics { contentDescription = "Chọn điểm đến trên Google Maps" },
+            .semantics { contentDescription = "Hướng dẫn đường: ${hud.maneuver.labelVi}" },
           contentAlignment = Alignment.Center,
         ) {
-          Icon(
-            imageVector = Icons.Rounded.AddLocationAlt,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(bottomBtnSize * 0.56f),
+          ManeuverArrowCanvas(
+            maneuver = hud.maneuver,
+            color = Color.White,
+            bgColor = RepinavGreen,
+            size = bottomBtnSize * 0.62f,
           )
         }
 
@@ -414,26 +408,15 @@ fun RepinavHudContent(
               maxLines = 1,
             )
           } else {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.Center,
-            ) {
-              ManeuverArrowCanvas(
-                maneuver = hud.maneuver,
-                color = RepinavGreen,
-                bgColor = Color.White,
-                size = if (fullScreen) 30.dp else 22.dp,
-              )
-              Spacer(Modifier.width(if (fullScreen) 8.dp else 6.dp))
-              Text(
-                text = "${hud.distanceValue} ${hud.distanceUnit}",
-                fontFamily = BeVietnamProFont,
-                fontWeight = FontWeight.Bold,
-                fontSize = if (fullScreen) 24.sp else 17.sp,
-                color = RepinavNavy,
-                maxLines = 1,
-              )
-            }
+            Text(
+              text = "${hud.distanceValue} ${hud.distanceUnit}",
+              fontFamily = BeVietnamProFont,
+              fontWeight = FontWeight.Bold,
+              fontSize = if (fullScreen) 26.sp else 18.sp,
+              color = RepinavNavy,
+              textAlign = TextAlign.Center,
+              maxLines = 1,
+            )
           }
         }
 

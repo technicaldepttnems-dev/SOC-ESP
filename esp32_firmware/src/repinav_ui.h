@@ -40,6 +40,7 @@ public:
     int32_t  lastSignDist    = -1;
     uint8_t  lastCamAlert    = 255;
     int32_t  lastCamDist     = -1;
+    uint8_t  lastCornerMan   = 255;
     bool     lastBorderRed   = false;
     uint8_t  dashPhase       = 0;
     unsigned long lastDashMs = 0;
@@ -55,6 +56,7 @@ public:
         lastSignDist = -1;
         lastCamAlert = 255;
         lastCamDist = -1;
+        lastCornerMan = 255;
         lastBorderRed = false;
     }
 
@@ -96,9 +98,9 @@ public:
         }
     }
 
-    static void drawMiniArrow(TFT_eSPI& tft, int cx, int cy, int r, uint8_t m, uint16_t col) {
+    static void drawMiniArrow(TFT_eSPI& tft, int cx, int cy, int r, uint8_t m, uint16_t col, uint16_t bgCol) {
         auto tl = [&](int x0, int y0, int x1, int y1) {
-            tft.drawWideLine(x0, y0, x1, y1, 3, col, COL_WHITE);
+            tft.drawWideLine(x0, y0, x1, y1, 3, col, bgCol);
         };
         auto head = [&](int tx, int ty, float angDeg) {
             float a1 = (angDeg + 145.0f) * DEG_TO_RAD;
@@ -115,9 +117,9 @@ public:
             case 4: tl(cx - 3, cy + r, cx - 3, cy); tl(cx - 3, cy, cx + r - 4, cy - r + 4); head(cx + r - 2, cy - r + 2, -45); break;
             case 5: tl(cx - 4, cy + r, cx - 4, cy - 3); tl(cx - 4, cy - 3, cx + r - 5, cy - 3); head(cx + r - 1, cy - 3, 0); break;
             case 6: tl(cx - 4, cy + r, cx - 4, cy - 5); tl(cx - 4, cy - 5, cx + r - 4, cy + 4); head(cx + r - 2, cy + 6, 45); break;
-            case 7: tl(cx + 4, cy + r, cx + 4, cy - 3); tft.drawArc(cx, cy - 3, 5, 3, 90, 270, col, COL_WHITE, true); tl(cx - 4, cy - 3, cx - 4, cy + 4); head(cx - 4, cy + r - 1, 90); break;
-            case 8: tft.drawArc(cx, cy - 1, 6, 4, 0, 360, col, COL_WHITE, true); tl(cx + 4, cy - 4, cx + r - 2, cy - r + 2); head(cx + r, cy - r, -45); break;
-            default: tft.fillCircle(cx, cy - 2, 6, col); tft.fillCircle(cx, cy - 2, 2, COL_WHITE); tft.fillTriangle(cx - 4, cy, cx + 4, cy, cx, cy + r, col); break;
+            case 7: tl(cx + 4, cy + r, cx + 4, cy - 3); tft.drawArc(cx, cy - 3, 5, 3, 90, 270, col, bgCol, true); tl(cx - 4, cy - 3, cx - 4, cy + 4); head(cx - 4, cy + r - 1, 90); break;
+            case 8: tft.drawArc(cx, cy - 1, 6, 4, 0, 360, col, bgCol, true); tl(cx + 4, cy - 4, cx + r - 2, cy - r + 2); head(cx + r, cy - r, -45); break;
+            default: tft.fillCircle(cx, cy - 2, 6, col); tft.fillCircle(cx, cy - 2, 2, bgCol); tft.fillTriangle(cx - 4, cy, cx + 4, cy, cx, cy + r, col); break;
         }
     }
 
@@ -179,40 +181,42 @@ public:
         }
     }
 
-    // Erase tightly around a circular badge + bottom pill so lane lines are never touched
+    // Erase tightly around a circular badge + bottom pill BELOW it so lane lines & red border are never touched
     void eraseAlertSlot(TFT_eSPI& tft, int screenW, int cx, int cy, int r) {
-        int pw = max(38, (int)roundf(r * 2.15f));
-        int ex0 = max(0, cx - pw / 2 - 2);
-        int ex1 = min(screenW, cx + pw / 2 + 2);
-        int ey0 = max(0, cy - r - 2);
-        int ey1 = cy + r + max(3, r / 4) + 3;
+        int pw = max(38, (int)roundf(r * 1.95f));
+        int ph = max(14, (int)roundf(r * 0.62f));
+        int ex0 = max(4, cx - max(r, pw / 2) - 2);
+        int ex1 = min(screenW - 4, cx + max(r, pw / 2) + 2);
+        int ey0 = max(4, cy - r - 2);
+        int ey1 = cy + r + 3 + ph + 2;
         tft.fillRect(ex0, ey0, ex1 - ex0, ey1 - ey0, COL_WHITE);
     }
 
-    // Shared compact pill below a REPINAV alert badge
+    // Shared compact pill placed COMPLETELY BELOW a REPINAV alert badge (zero icon overlap!)
     void drawAlertPill(TFT_eSPI& tft, int cx, int cy, int r, int32_t distMeters, uint16_t pillBg) {
         if (distMeters <= 0) return;
         char distBuf[16];
         if (distMeters >= 1000) snprintf(distBuf, sizeof(distBuf), "%.1fkm", distMeters / 1000.0f);
         else snprintf(distBuf, sizeof(distBuf), "%ldm", (long)distMeters);
-        int pw = max(38, (int)roundf(r * 2.15f));
-        int ph = max(14, (int)roundf(r * 0.72f));
+        int pw = max(38, (int)roundf(r * 1.95f));
+        int ph = max(14, (int)roundf(r * 0.62f));
         int px = cx - pw / 2;
-        int py = cy + r - ph + max(3, r / 4);
+        int py = cy + r + 3;
         tft.fillRoundRect(px, py, pw, ph, ph / 2, pillBg);
         tft.setTextDatum(MC_DATUM);
         tft.setTextColor(COL_WHITE);
         tft.drawString(distBuf, cx, py + ph / 2 + 1, (r >= 26) ? 2 : 1);
     }
 
-    // LEFT slot (under red speed limit): ONLY SPEED_CAM and RED_LIGHT_CAM
+    // LEFT slot (under red speed limit): ONLY SPEED_CAM and RED_LIGHT_CAM (full icon + pill BELOW)
     void drawLeftCameraSlot(TFT_eSPI& tft, int screenW, int cx, int cy, int r, uint8_t sign, int32_t distMeters) {
         eraseAlertSlot(tft, screenW, cx, cy, r);
+        const uint16_t PILL_ORANGE = 0xF440; // #F58A07
         if (sign == SIGN_SPEED_CAM) {
-            HudUiRenderer::drawCameraAlertBadge(tft, cx, cy, r, distMeters);
+            HudUiRenderer::drawCctvCameraIcon(tft, cx, cy, r);
+            drawAlertPill(tft, cx, cy, r, distMeters, PILL_ORANGE);
         } else if (sign == SIGN_RED_LIGHT_CAM) {
             const uint16_t RING_ORANGE = 0xEA63; // #EA4E1B
-            const uint16_t PILL_ORANGE = 0xF440; // #F58A07
             const uint16_t BLACK       = 0x0000;
             const uint16_t RED         = 0xE084;
             const uint16_t AMBER       = 0xFFE0;
@@ -272,14 +276,12 @@ public:
             drawAlpha4(tft, hx, areaY + 5, REPINAV_HINT_W, REPINAV_HINT_H, REPINAV_HINT_A4, COL_TEXT_DARK, COL_WHITE);
             drawAlpha4(tft, sx, areaY + 21, REPINAV_SUB_W, REPINAV_SUB_H, REPINAV_SUB_A4, COL_SLATE, COL_WHITE);
         } else {
-            // Arrow + BIG distance ONLY (no street name, cleanly centered between circles!)
+            // Arrow is now shown in the bottom-left green circle -> show BIG centered distance!
             char dBuf[20];
             snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
-            int midY = areaY + 19;
-            drawMiniArrow(tft, w / 2 - 44, midY, 11, data.maneuver, COL_GREEN);
-            tft.setTextDatum(ML_DATUM);
+            tft.setTextDatum(MC_DATUM);
             tft.setTextColor(COL_NAVY); // transparent bg
-            tft.drawString(dBuf, w / 2 - 22, midY + 1, 4);
+            tft.drawString(dBuf, w / 2, areaY + 19, 4);
         }
     }
 
@@ -315,18 +317,12 @@ public:
         if (needsFullRedraw) {
             tft.fillScreen(COL_WHITE);
 
-            int brandX = (w - REPINAV_BRAND_W) / 2 - 20;
-            drawAlpha4(tft, brandX, 6, REPINAV_BRAND_W, REPINAV_BRAND_H, REPINAV_BRAND_A4, COL_GREEN, COL_WHITE);
-
             if (!landscape) {
                 drawGradientLaneLine(tft, 86, 134, 16, 266, 5);
                 drawGradientLaneLine(tft, 154, 134, 224, 266, 5);
 
                 int sx = (w - REPINAV_SCOOTER_P_W) / 2;
                 tft.pushImage(sx, 156, REPINAV_SCOOTER_P_W, REPINAV_SCOOTER_P_H, REPINAV_SCOOTER_PORTRAIT);
-
-                tft.fillCircle(23, h - 25, 16, COL_GREEN);
-                drawAddPinIcon(tft, 23, h - 25, COL_WHITE, COL_GREEN);
 
                 tft.fillCircle(w - 23, h - 25, 16, COL_BTN_GRAY);
                 drawGearIcon(tft, w - 23, h - 25, COL_ICON_GRAY, COL_BTN_GRAY);
@@ -338,9 +334,6 @@ public:
 
                 int sx = (w - REPINAV_SCOOTER_L_W) / 2;
                 tft.pushImage(sx, 108, REPINAV_SCOOTER_L_W, REPINAV_SCOOTER_L_H, REPINAV_SCOOTER_LANDSCAPE);
-
-                tft.fillCircle(23, h - 23, 15, COL_GREEN);
-                drawAddPinIcon(tft, 23, h - 23, COL_WHITE, COL_GREEN);
 
                 tft.fillCircle(w - 23, h - 23, 15, COL_BTN_GRAY);
                 drawGearIcon(tft, w - 23, h - 23, COL_ICON_GRAY, COL_BTN_GRAY);
@@ -357,19 +350,19 @@ public:
             lastSignDist = -1;
             lastCamAlert = 255;
             lastCamDist = -1;
+            lastCornerMan = 255;
             lastBorderRed = false;
             lastMuted = voiceMuted;
             lastActiveNav = !activeNav;
             needsFullRedraw = false;
         }
 
+        // Centered clock only (REPINAV wordmark removed)
         if (data.clockText != lastClock) {
-            int brandX = (w - REPINAV_BRAND_W) / 2 - 20;
-            int clkX = brandX + REPINAV_BRAND_W + 4;
-            tft.fillRect(clkX, 8, 48, 18, COL_WHITE);
-            tft.setTextDatum(ML_DATUM);
+            tft.fillRect(w / 2 - 36, 6, 72, 20, COL_WHITE);
+            tft.setTextDatum(MC_DATUM);
             tft.setTextColor(COL_SLATE);
-            tft.drawString(data.clockText, clkX, 17, 2);
+            tft.drawString(data.clockText, w / 2, 16, 2);
             lastClock = data.clockText;
         }
 
@@ -380,7 +373,7 @@ public:
             lastLimit = data.speedLimit;
         }
 
-        // Independent simultaneous alert slots:
+        // Independent simultaneous alert slots (full icon + distance pill COMPLETELY BELOW icon):
         // - LEFT (under red speed limit): ONLY SPEED_CAM & RED_LIGHT_CAM (hidden when inactive)
         // - RIGHT (under speaker icon, enlarged): ALL other road signs (hidden when inactive)
         uint8_t curCam = (data.cameraAlert == SIGN_SPEED_CAM || data.cameraAlert == SIGN_RED_LIGHT_CAM)
@@ -393,18 +386,30 @@ public:
         int32_t curSignDist = (curSign != SIGN_NONE) ? data.signDist : 0;
 
         if (curCam != lastCamAlert || curCamDist != lastCamDist) {
-            if (!landscape) drawLeftCameraSlot(tft, w, 36, 144, 21, curCam, curCamDist);
-            else            drawLeftCameraSlot(tft, w, 44, 142, 27, curCam, curCamDist);
+            if (!landscape) drawLeftCameraSlot(tft, w, 34, 142, 20, curCam, curCamDist);
+            else            drawLeftCameraSlot(tft, w, 44, 138, 26, curCam, curCamDist);
             lastCamAlert = curCam;
             lastCamDist = curCamDist;
         }
 
         if (curSign != lastRoadSign || curSignDist != lastSignDist ||
             (curSign == SIGN_END_SPEED_LIMIT && limitChanged)) {
-            if (!landscape) drawRightSignSlot(tft, w, 207, 140, 23, curSign, data.speedLimit, curSignDist);
-            else            drawRightSignSlot(tft, w, 282, 142, 29, curSign, data.speedLimit, curSignDist);
+            if (!landscape) drawRightSignSlot(tft, w, 207, 138, 22, curSign, data.speedLimit, curSignDist);
+            else            drawRightSignSlot(tft, w, 282, 138, 27, curSign, data.speedLimit, curSignDist);
             lastRoadSign = curSign;
             lastSignDist = curSignDist;
+        }
+
+        // Bottom-left green circle: LIVE turn-by-turn navigation arrow (always updates!)
+        if (data.maneuver != lastCornerMan) {
+            if (!landscape) {
+                tft.fillCircle(23, h - 25, 16, COL_GREEN);
+                drawMiniArrow(tft, 23, h - 25, 9, data.maneuver, COL_WHITE, COL_GREEN);
+            } else {
+                tft.fillCircle(23, h - 23, 15, COL_GREEN);
+                drawMiniArrow(tft, 23, h - 23, 9, data.maneuver, COL_WHITE, COL_GREEN);
+            }
+            lastCornerMan = data.maneuver;
         }
 
         if (spd != lastSpeed || data.speedUnit != lastUnit) {

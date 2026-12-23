@@ -622,16 +622,53 @@ fun CameraAlertBadge(
   primary: Color,
   secondary: Color,
   surfaceAlt: Color,
+  pillBelow: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val pillOrange = Color(0xFFF58A07)
   val showDist = distanceMeters > 0
+  val iconSign = if (sign == RoadSignType.RED_LIGHT_CAM) RoadSignType.RED_LIGHT_CAM else RoadSignType.SPEED_CAM
+  if (pillBelow) {
+    Column(
+      modifier = modifier,
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      RoadSignCanvas(
+        sign = iconSign,
+        primary = primary,
+        secondary = secondary,
+        surfaceAlt = surfaceAlt,
+        size = badgeSize,
+      )
+      if (showDist) {
+        Spacer(Modifier.height((badgeSize * 0.06f).coerceAtLeast(3.dp)))
+        Surface(
+          shape = RoundedCornerShape(50),
+          color = pillOrange,
+        ) {
+          Text(
+            text = formatAlertDistance(distanceMeters),
+            fontFamily = SpaceGroteskFont,
+            fontSize = (badgeSize.value * 0.21f).coerceIn(9f, 15f).sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            maxLines = 1,
+            modifier = Modifier.padding(
+              horizontal = (badgeSize * 0.14f).coerceAtLeast(6.dp),
+              vertical = (badgeSize * 0.03f).coerceAtLeast(1.5.dp),
+            ),
+          )
+        }
+      }
+    }
+    return
+  }
   Box(
     modifier = modifier.width(badgeSize * 1.12f),
     contentAlignment = Alignment.TopCenter,
   ) {
     RoadSignCanvas(
-      sign = if (sign == RoadSignType.RED_LIGHT_CAM) RoadSignType.RED_LIGHT_CAM else RoadSignType.SPEED_CAM,
+      sign = iconSign,
       primary = primary,
       secondary = secondary,
       surfaceAlt = surfaceAlt,
@@ -670,6 +707,7 @@ fun RoadSignAlertBadge(
   primary: Color,
   secondary: Color,
   surfaceAlt: Color,
+  pillBelow: Boolean = false,
   modifier: Modifier = Modifier,
 ) {
   val pillColor = when (sign) {
@@ -690,6 +728,41 @@ fun RoadSignAlertBadge(
     else -> primary
   }
   val showDist = distanceMeters > 0
+  if (pillBelow) {
+    Column(
+      modifier = modifier,
+      horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+      RoadSignCanvas(
+        sign = sign,
+        primary = primary,
+        secondary = secondary,
+        surfaceAlt = surfaceAlt,
+        size = badgeSize,
+      )
+      if (showDist) {
+        Spacer(Modifier.height((badgeSize * 0.06f).coerceAtLeast(3.dp)))
+        Surface(
+          shape = RoundedCornerShape(50),
+          color = pillColor,
+        ) {
+          Text(
+            text = formatAlertDistance(distanceMeters),
+            fontFamily = SpaceGroteskFont,
+            fontSize = (badgeSize.value * 0.20f).coerceIn(9f, 14f).sp,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            maxLines = 1,
+            modifier = Modifier.padding(
+              horizontal = (badgeSize * 0.14f).coerceAtLeast(6.dp),
+              vertical = (badgeSize * 0.03f).coerceAtLeast(1.5.dp),
+            ),
+          )
+        }
+      }
+    }
+    return
+  }
   Box(
     modifier = modifier.width(badgeSize * 1.12f),
     contentAlignment = Alignment.TopCenter,
