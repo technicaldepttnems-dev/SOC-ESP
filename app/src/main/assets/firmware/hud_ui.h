@@ -9,6 +9,7 @@
 #pragma once
 #include <Arduino.h>
 #include <TFT_eSPI.h>
+#include "vn_font_13.h"
 #include <math.h>
 
 // Palette definition (RGB565)
@@ -139,16 +140,16 @@ public:
         spr.fillSmoothCircle(x + 4, 13, 3, bleConn ? th.primary : th.textMuted, th.surface);
         spr.setTextDatum(ML_DATUM);
         spr.setTextColor(bleConn ? th.primary : th.textMuted);
-        spr.drawString("BLE", x + 11, 13, 1);
+        vnDrawString(spr, "BLE", x + 11, 13, 1, bleConn ? th.primary : th.textMuted);
 
         x += 40;
         spr.fillSmoothCircle(x + 4, 13, 3, gpsLive ? th.secondary : th.warning, th.surface);
         spr.setTextColor(gpsLive ? th.secondary : th.warning);
-        spr.drawString("GPS", x + 11, 13, 1);
+        vnDrawString(spr, "GPS", x + 11, 13, 1, gpsLive ? th.secondary : th.warning);
 
         spr.setTextDatum(MC_DATUM);
         spr.setTextColor(th.textMain);
-        spr.drawString(clockTxt, w / 2 + 8, 13, 2);
+        vnDrawString(spr, clockTxt, w / 2 + 8, 13, 2, th.textMain);
 
         // Touch Settings Gear badge (top-right hit area: x > w-48, y < 38)
         int gx = w - 21;
@@ -323,7 +324,7 @@ public:
                 else snprintf(numBuf, sizeof(numBuf), "60");
                 g.setTextDatum(MC_DATUM);
                 g.setTextColor(GRAY);
-                g.drawString(numBuf, cx, cy + 1, (r >= 26) ? 4 : 2);
+                vnDrawString(g, numBuf, cx, cy + 1, (r >= 26) ? 4 : 2, GRAY, WHITE);
                 drawEndStripes(g, cx, cy, r, 4);
                 break;
             }
@@ -468,7 +469,7 @@ public:
             g.fillSmoothRoundRect(px, py, pw, ph, ph / 2, PILL_ORANGE, WHITE);
             g.setTextDatum(MC_DATUM);
             g.setTextColor(WHITE); // transparent bg
-            g.drawString(distBuf, cx, py + ph / 2 + 1, (r >= 26) ? 2 : 1);
+            vnDrawString(g, distBuf, cx, py + ph / 2 + 1, (r >= 26) ? 2 : 1, WHITE, PILL_ORANGE);
         }
     }
 
@@ -568,7 +569,7 @@ public:
                 spr.fillSmoothRoundRect(px, py, pw, ph, ph / 2, PILL_ORANGE, th.surface);
                 spr.setTextDatum(MC_DATUM);
                 spr.setTextColor(WHITE);
-                spr.drawString(distBuf, cx, py + ph / 2 + 1, 2);
+                vnDrawString(spr, distBuf, cx, py + ph / 2 + 1, 2, WHITE);
             }
             return;
         }
@@ -635,7 +636,7 @@ public:
                 else snprintf(numBuf, sizeof(numBuf), "60");
                 spr.setTextDatum(MC_DATUM);
                 spr.setTextColor(GRAY); // transparent bg!
-                spr.drawString(numBuf, cx, cy + 1, 4);
+                vnDrawString(spr, numBuf, cx, cy + 1, 4, GRAY);
                 drawEndStripes(spr, cx, cy, r, 4);
                 break;
             }
@@ -716,7 +717,7 @@ public:
             spr.drawRoundRect(px, py, pw, ph, ph / 2, borderCol);
             spr.setTextDatum(MC_DATUM);
             spr.setTextColor(th.textMain); // transparent bg
-            spr.drawString(distBuf, cx, py + ph / 2 + 1, 1);
+            vnDrawString(spr, distBuf, cx, py + ph / 2 + 1, 1, th.textMain);
         }
 
         // Simultaneous camera/traffic-light mini badge in top-left corner when BOTH are active
@@ -771,10 +772,10 @@ public:
         spr.setTextColor(hasLimit ? SIGN_BLACK : th.textMuted);
         // Use font 4 for 3-digit numbers or compact circles; font 6 ONLY with plenty of room
         if (hasLimit && data.speedLimit < 100 && r >= 44) {
-            spr.drawString(limBuf, cx, cy + 2, 6);
+            vnDrawString(spr, limBuf, cx, cy + 2, 6, hasLimit ? SIGN_BLACK : th.textMuted);
         } else {
             // Bold centered font 4 with clean scale fit
-            spr.drawString(limBuf, cx, cy + 1, 4);
+            vnDrawString(spr, limBuf, cx, cy + 1, 4, hasLimit ? SIGN_BLACK : th.textMuted);
         }
     }
 
@@ -797,7 +798,7 @@ public:
             snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
             spr.setTextDatum(ML_DATUM);
             spr.setTextColor(th.textMain);
-            spr.drawString(dBuf, 102, 64, 4);
+            vnDrawString(spr, dBuf, 102, 64, 4, th.textMain);
 
             // Live speed pill on top-right of turn card
             char sBuf[16];
@@ -806,7 +807,7 @@ public:
             spr.drawRoundRect(w - 86, 46, 68, 28, 8, th.border);
             spr.setTextDatum(MC_DATUM);
             spr.setTextColor(th.primary);
-            spr.drawString(sBuf, w - 52, 60, 2);
+            vnDrawString(spr, sBuf, w - 52, 60, 2, th.primary);
 
             int barX = 102, barY = 92, barW = w - 122;
             spr.fillRoundRect(barX, barY, barW, 6, 3, th.surfaceAlt);
@@ -829,13 +830,13 @@ public:
             snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
             spr.setTextDatum(MC_DATUM);
             spr.setTextColor(th.textMain);
-            spr.drawString(dBuf, 160, 72, 4);
+            vnDrawString(spr, dBuf, 160, 72, 4, th.textMain);
 
             // Speed readout under distance
             char sBuf[16];
             snprintf(sBuf, sizeof(sBuf), "%d %s", (int)roundf(smoothSpeed), data.speedUnit.c_str());
             spr.setTextColor(th.primary);
-            spr.drawString(sBuf, 160, 102, 2);
+            vnDrawString(spr, sBuf, 160, 102, 2, th.primary);
 
             spr.fillRoundRect(18, 127, w - 36, 7, 3, th.surfaceAlt);
             int fw = (int)((w - 36) * smoothProgress);
@@ -850,10 +851,10 @@ public:
             spr.drawRoundRect(8, 282, w - 16, 30, 10, th.border);
             spr.setTextDatum(ML_DATUM);
             spr.setTextColor(th.secondary);
-            spr.drawString("ETA " + data.eta, 18, 297, 2);
+            vnDrawString(spr, "ETA " + data.eta, 18, 297, 2, th.secondary);
             spr.setTextDatum(MR_DATUM);
             spr.setTextColor(th.textMain);
-            spr.drawString(data.remain, w - 18, 297, 2);
+            vnDrawString(spr, data.remain, w - 18, 297, 2, th.textMain);
         }
 
         // Flash color-coded border around entire screen: Yellow (-5), Orange (-2), Red (> limit)
@@ -899,14 +900,14 @@ public:
             snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
             cardSpr.setTextDatum(ML_DATUM);
             cardSpr.setTextColor(th.textMain);
-            cardSpr.drawString(dBuf, 94, 32, 4);
+            vnDrawString(cardSpr, dBuf, 94, 32, 4, th.textMain);
 
             char sBuf[16];
             snprintf(sBuf, sizeof(sBuf), "%d %s", (int)roundf(smoothSpeed), data.speedUnit.c_str());
             fillBorderedRoundRect(cardSpr, hw - 78, 14, 68, 28, 8, th.surfaceAlt, th.border, th.surface);
             cardSpr.setTextDatum(MC_DATUM);
             cardSpr.setTextColor(th.primary);
-            cardSpr.drawString(sBuf, hw - 44, 28, 2);
+            vnDrawString(cardSpr, sBuf, hw - 44, 28, 2, th.primary);
 
             int barX = 94, barY = 60, barW = hw - 106;
             cardSpr.fillSmoothRoundRect(barX, barY, barW, 6, 3, th.surfaceAlt, th.surface);
@@ -935,12 +936,12 @@ public:
             snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
             cardSpr.setTextDatum(MC_DATUM);
             cardSpr.setTextColor(th.textMain);
-            cardSpr.drawString(dBuf, 152, 40, 4);
+            vnDrawString(cardSpr, dBuf, 152, 40, 4, th.textMain);
 
             char sBuf[16];
             snprintf(sBuf, sizeof(sBuf), "%d %s", (int)roundf(smoothSpeed), data.speedUnit.c_str());
             cardSpr.setTextColor(th.primary);
-            cardSpr.drawString(sBuf, 152, 70, 2);
+            vnDrawString(cardSpr, sBuf, 152, 70, 2, th.primary);
 
             cardSpr.fillSmoothRoundRect(10, 95, hw - 20, 7, 3, th.surfaceAlt, th.surface);
             int fw = (int)((hw - 20) * smoothProgress);
@@ -963,10 +964,10 @@ public:
             fillBorderedRoundRect(cardSpr, 0, 0, hw, 30, 10, th.surface, th.border, th.bg);
             cardSpr.setTextDatum(ML_DATUM);
             cardSpr.setTextColor(th.secondary);
-            cardSpr.drawString("ETA " + data.eta, 10, 15, 2);
+            vnDrawString(cardSpr, "ETA " + data.eta, 10, 15, 2, th.secondary);
             cardSpr.setTextDatum(MR_DATUM);
             cardSpr.setTextColor(th.textMain);
-            cardSpr.drawString(data.remain, hw - 10, 15, 2);
+            vnDrawString(cardSpr, data.remain, hw - 10, 15, 2, th.textMain);
             pushCard(8, 282, hw, 30);
         }
 
