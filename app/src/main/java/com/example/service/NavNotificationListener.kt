@@ -39,9 +39,11 @@ data class ParsedNavUpdate(
 
 data class ListenerStatus(
   val serviceConnected: Boolean = false,
+  val accessibilityConnected: Boolean = false,
   val lastMapsUpdate: ParsedNavUpdate? = null,
   val lastGofaUpdate: ParsedNavUpdate? = null,
   val lastRawDiagnostic: String? = null,
+  val lastOverlayDiagnostic: String? = null,
   val lastSeenAlertPkg: String? = null,
   val lastSeenAlertTime: String? = null,
 )
@@ -57,6 +59,10 @@ object NavigationNotificationHub {
     _status.update { it.copy(serviceConnected = connected) }
   }
 
+  fun setAccessibilityConnected(connected: Boolean) {
+    _status.update { it.copy(accessibilityConnected = connected) }
+  }
+
   fun emitRawDiagnostic(pkg: String, appLabel: String, summary: String, timestamp: String, isAlertApp: Boolean) {
     val clean = summary.ifBlank { "(thông báo không có nội dung chữ)" }.take(120)
     _status.update {
@@ -64,6 +70,17 @@ object NavigationNotificationHub {
         lastRawDiagnostic = "$timestamp • $appLabel ($pkg): $clean",
         lastSeenAlertPkg = if (isAlertApp) pkg else it.lastSeenAlertPkg,
         lastSeenAlertTime = if (isAlertApp) timestamp else it.lastSeenAlertTime,
+      )
+    }
+  }
+
+  fun emitOverlayDiagnostic(pkg: String, appLabel: String, summary: String, timestamp: String) {
+    val clean = summary.ifBlank { "(bong bóng không chứa chữ/mô tả)" }.take(160)
+    _status.update {
+      it.copy(
+        lastOverlayDiagnostic = "$timestamp • $appLabel ($pkg): $clean",
+        lastSeenAlertPkg = pkg,
+        lastSeenAlertTime = timestamp,
       )
     }
   }
@@ -80,6 +97,17 @@ object NavigationNotificationHub {
     val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return false
     val target = ComponentName(context, NavNotificationListener::class.java).flattenToString()
     return flat.split(":").any { it.equals(target, ignoreCase = true) || it.contains(context.packageName) }
+  }
+
+  fun isAccessibilityGranted(context: Context): Boolean {
+    val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+    val target = ComponentName(context, NavOverlayAccessibilityService::class.java).flattenToString()
+    val shortTarget = "${context.packageName}/${NavOverlayAccessibilityService::class.java.simpleName}"
+    return enabled.split(":").any {
+      it.equals(target, ignoreCase = true) ||
+        it.contains(shortTarget, ignoreCase = true) ||
+        it.contains(NavOverlayAccessibilityService::class.java.name, ignoreCase = true)
+    }
   }
 
   /**

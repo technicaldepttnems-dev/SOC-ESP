@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -129,10 +130,12 @@ fun HudScreen(
 
   val lifecycleOwner = LocalLifecycleOwner.current
   var hasNotifAccess by remember { mutableStateOf(NavigationNotificationHub.isPermissionGranted(context)) }
+  var hasOverlayAccess by remember { mutableStateOf(NavigationNotificationHub.isAccessibilityGranted(context)) }
   DisposableEffect(lifecycleOwner, context) {
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_RESUME) {
         hasNotifAccess = NavigationNotificationHub.isPermissionGranted(context)
+        hasOverlayAccess = NavigationNotificationHub.isAccessibilityGranted(context)
         if (hasNotifAccess && !NavigationNotificationHub.status.value.serviceConnected) {
           NavigationNotificationHub.tryRebind(context)
         }
@@ -694,6 +697,68 @@ fun HudScreen(
             }
           }
           Spacer(Modifier.height(10.dp))
+          val overlayLive = hasOverlayAccess || listenerStatus.accessibilityConnected
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = if (overlayLive) {
+              MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+            } else {
+              MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
+            },
+            border = BorderStroke(
+              1.dp,
+              (if (overlayLive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary).copy(alpha = 0.45f),
+            ),
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Column(
+              modifier = Modifier.padding(10.dp),
+              verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Text(
+                  text = "Đọc bong bóng nổi Gofa / VietMap / WYN",
+                  style = MaterialTheme.typography.labelLarge,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp),
+                )
+                StatusPill(
+                  text = if (overlayLive) "Đã bật" else "Chưa bật",
+                  color = if (overlayLive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
+                  backgroundColor = if (overlayLive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
+                  contentDesc = "Trạng thái đọc bong bóng nổi Gofa VietMap WYN",
+                )
+              }
+              Text(
+                text = "Gofa (com.gofa.mobile) chỉ gửi chữ \"GOFA đang hoạt động\" vào thanh thông báo và hiện tốc độ tối đa / camera / biển báo trong bong bóng nổi. Hãy bật quyền Trợ năng cho CYD MapHUD để tự đọc trực tiếp từ bong bóng nổi (chỉ đọc trên máy, không tự bấm thao tác). Lưu ý: khi khóa màn hình, Android ẩn bong bóng nổi nên cần mở sáng màn hình để đọc cảnh báo mới từ bong bóng Gofa.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              FilledTonalButton(
+                onClick = {
+                  runCatching {
+                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                  }
+                },
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .testTag("open_accessibility_settings_btn"),
+              ) {
+                Text(
+                  if (overlayLive) "Quản lý đọc bong bóng nổi (Trợ năng)"
+                  else "Bật đọc bong bóng Gofa / VietMap (Trợ năng)"
+                )
+              }
+            }
+          }
+          Spacer(Modifier.height(10.dp))
           Surface(
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surfaceContainer,
@@ -718,7 +783,13 @@ fun HudScreen(
               )
               Text(
                 text = listenerStatus.lastRawDiagnostic?.let { "Thông báo gần nhất: $it" }
-                  ?: "Chưa nhận được thông báo nào từ Maps / Gofa / VietMap / WYN. Lưu ý: app chỉ đọc được khi ứng dụng dẫn đường có xuất thông báo lên thanh trạng thái.",
+                  ?: "Thông báo gần nhất: chưa có",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+              Text(
+                text = listenerStatus.lastOverlayDiagnostic?.let { "Bong bóng gần nhất: $it" }
+                  ?: "Bong bóng gần nhất: chưa có (bật Trợ năng và mở bong bóng Gofa/VietMap để đọc)",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -731,7 +802,7 @@ fun HudScreen(
       item {
         CockpitCard {
           SectionHeader(
-            title = "GPS & Mở nhanh Google Maps",
+            title = "GPS & Mở nhanh Maps / Gofa",
             icon = Icons.Rounded.Map,
             trailing = {
               if (!hasLocationPerm) {
@@ -758,7 +829,7 @@ fun HudScreen(
                 " (${String.format(java.util.Locale.US, "%.4f, %.4f", it.latitude, it.longitude)})"
               } else ""
               "Điểm đến ghim sẵn: ${it.label}$coords"
-            } ?: "Chia sẻ địa điểm là TÙY CHỌN (chỉ dùng để tính sẵn khoảng cách chim bay). Bình thường bạn chỉ cần bấm Dẫn đường trực tiếp trên Maps / VietMap / Gofa / WYN là app tự đọc.",
+            } ?: "Mở nhanh Google Maps hoặc Gofa để nhập địa điểm dẫn đường trực tiếp. Khi đã cấp quyền đọc thông báo / bong bóng nổi, app sẽ tự động lấy dữ liệu sang ESP32.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -784,16 +855,41 @@ fun HudScreen(
             ) {
               Icon(Icons.Rounded.Map, contentDescription = stringResource(R.string.cd_open_maps), modifier = Modifier.size(16.dp))
               Spacer(Modifier.width(6.dp))
-              Text("Mở Google Maps")
+              Text("Google Maps", maxLines = 1)
             }
-            OutlinedButton(
-              onClick = { viewModel.pushHudNow(silent = false) },
-              modifier = Modifier.testTag("push_hud_btn"),
+            FilledTonalButton(
+              onClick = {
+                val launch = context.packageManager.getLaunchIntentForPackage("com.gofa.mobile")
+                if (launch != null) {
+                  launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  runCatching { context.startActivity(launch) }
+                } else {
+                  val storeIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://play.google.com/store/apps/details?id=com.gofa.mobile"),
+                  )
+                  runCatching { context.startActivity(storeIntent) }
+                }
+              },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("open_gofa_btn"),
             ) {
-              Icon(Icons.Rounded.Send, contentDescription = stringResource(R.string.cd_push_hud), modifier = Modifier.size(16.dp))
+              Icon(Icons.Rounded.Navigation, contentDescription = stringResource(R.string.cd_open_gofa), modifier = Modifier.size(16.dp))
               Spacer(Modifier.width(6.dp))
-              Text("Gửi")
+              Text("Mở Gofa", maxLines = 1)
             }
+          }
+          Spacer(Modifier.height(8.dp))
+          OutlinedButton(
+            onClick = { viewModel.pushHudNow(silent = false) },
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("push_hud_btn"),
+          ) {
+            Icon(Icons.Rounded.Send, contentDescription = stringResource(R.string.cd_push_hud), modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Gửi ngay tới ESP32")
           }
         }
       }

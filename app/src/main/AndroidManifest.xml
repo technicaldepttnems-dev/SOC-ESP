@@ -37,6 +37,7 @@
 
     <queries>
         <package android:name="com.google.android.apps.maps" />
+        <package android:name="com.gofa.mobile" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
@@ -103,6 +104,20 @@
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
+        </service>
+
+        <!-- Personal-use read-only Accessibility Service for Gofa / VietMap Live / WYN floating overlay bubbles -->
+        <service
+            android:name=".service.NavOverlayAccessibilityService"
+            android:label="@string/accessibility_overlay_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/nav_overlay_accessibility" />
         </service>
     </application>
 
