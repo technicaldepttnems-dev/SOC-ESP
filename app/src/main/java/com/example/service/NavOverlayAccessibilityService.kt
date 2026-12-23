@@ -1,22 +1,30 @@
 package com.example.service
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.example.model.ManeuverType
 import com.example.model.RoadSignType
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.regex.Pattern
 
 /**
  * Strictly read-only AccessibilityService that inspects ONLY Gofa (com.gofa.mobile),
  * VietMap Live, and WYN floating overlay bubbles / navigation windows because Gofa
- * displays speed limits and camera/road-sign alerts in floating overlay bubbles rather
- * than putting text inside Android status-bar notifications.
+ * draws its speed limit (`#speedSignLimitIcon`) as an ImageView with no text or
+ * contentDescription, and displays camera/road-sign alerts inside `#trafficSignLayout`.
  *
- * Groups ALL overlay windows belonging to the same package before ranking so Gofa's
- * larger red speed-limit bubble (e.g., "50") always beats its smaller green current-speed
- * bubble (e.g., "0" or "60"), even when rendered as two separate overlay windows.
+ * On Android 11+ (API 30+), crops ONLY the `#speedSignLimitIcon` bounding box from
+ * AccessibilityService.takeScreenshot() (never storing or sending full-screen pixels)
+ * and decodes the speed-limit digits locally via GofaSpeedSignReader.
  *
  * Does NOT click/perform gestures, does NOT read any other app, and sends nothing off-device.
  */
@@ -26,13 +34,36 @@ class NavOverlayAccessibilityService : AccessibilityService() {
     @Volatile
     private var activeInstance: NavOverlayAccessibilityService? = null
 
+    @Volatile
+    private var lastSignReadDebug: String = "(chưa đọc ảnh biển tốc độ)"
+
+    @Volatile
+    private var lastDirReadDebug: String = "(chưa đọc mũi tên chỉ dẫn)"
+
+    @Volatile
+    private var lastTurnDistDebug: String = "(chưa có khoảng cách)"
+
+    @Volatile
+    private var lastTrafficSignDiag: String = "(trống)"
+
+    @Volatile
+    private var lastDecodedSpeedLimit: Int? = null
+
+    @Volatile
+    private var lastDecodedManeuver: ManeuverType? = null
+
     fun dumpGofaNow(): String {
       val svc = activeInstance ?: return "(Dịch vụ Trợ năng chưa kết nối — hãy bật Trợ năng cho CYD MapHUD trước)"
+      svc.scanInteractiveWindows(force = true, forceScreenshot = true)
       val wins = runCatching { svc.windows }.getOrNull().orEmpty()
       val sb = StringBuilder()
       sb.appendLine("Total interactive windows: ${wins.size}")
+      sb.appendLine("SignOCR: $lastSignReadDebug (active=${lastDecodedSpeedLimit ?: "-"})")
+      sb.appendLine("DirOCR: $lastDirReadDebug (active=${lastDecodedManeuver?.labelVi ?: "-"})")
+      sb.appendLine("TurnDist: $lastTurnDistDebug")
+      sb.appendLine("TrafficSignLayout: $lastTrafficSignDiag")
       var foundTarget = false
-      var nodeBudget = 240
+      var nodeBudget = 320
 
       wins.forEachIndexed { idx, win ->
         val root = runCatching { win.root }.getOrNull()
@@ -72,7 +103,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
   }
 
   private fun dumpTree(node: AccessibilityNodeInfo?, sb: StringBuilder, depth: Int, remaining: Int): Int {
-    if (node == null || depth > 14 || remaining <= 0) return remaining
+    if (node == null || depth > 24 || remaining <= 0) return remaining
     var left = remaining - 1
     val cls = node.className?.toString()?.substringAfterLast('.') ?: "View"
     val vid = node.viewIdResourceName?.substringAfter(":id/", "") ?: ""
@@ -80,7 +111,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
     val cd = node.contentDescription?.toString()?.replace('\n', ' ')?.trim().orEmpty()
     val r = Rect()
     runCatching { node.getBoundsInScreen(r) }
-    val indent = "  ".repeat(depth.coerceAtMost(8))
+    val indent = "  ".repeat(depth.coerceAtMost(14))
     sb.append(indent).append(cls)
     if (vid.isNotEmpty()) sb.append(" #").append(vid)
     if (txt.isNotEmpty()) sb.append(" text=\"").append(txt.take(60)).append('"')
@@ -103,9 +134,11 @@ class NavOverlayAccessibilityService : AccessibilityService() {
   }
 
   private data class NodeItem(
+    val className: String,
     val text: String,
     val contentDesc: String,
     val viewId: String,
+    val rect: Rect,
     val area: Int,
     val centerY: Int,
   )
@@ -114,15 +147,47 @@ class NavOverlayAccessibilityService : AccessibilityService() {
   private val exactNumberPattern = Pattern.compile("^\\s*(\\d{1,3})\\s*$")
   private val distPattern = Pattern.compile("(\\d+(?:[.,]\\d+)?)\\s*(km|m)(?![/a-z])", Pattern.CASE_INSENSITIVE)
 
+  private val mainHandler = Handler(Looper.getMainLooper())
+  private val ocrExecutor = Executors.newSingleThreadExecutor()
+  private val screenshotInFlight = AtomicBoolean(false)
+
   private var lastScanMs = 0L
+  private var lastScreenshotMs = 0L
   private var lastSignature = ""
   private var lastEmitMs = 0L
+  private var lastPendingOcrLimit: Int? = null
+  private var lastAcceptedOcrLimit: Int? = null
+  private var lastAcceptedOcrMs = 0L
+
+  private var lastPendingManeuver: ManeuverType? = null
+  private var lastAcceptedManeuver: ManeuverType? = null
+  private var lastAcceptedManeuverMs = 0L
+
+  private var lastParsedDistVal: Int? = null
+  private var lastParsedDistUnit: String? = null
+
+  private var lastSignIconPkg: String? = null
+  private var lastSignIconRect: Rect? = null
+  private var lastSignOverlapRect: Rect? = null
+  private var lastDirIconRect: Rect? = null
+
+  private val signPollRunnable = object : Runnable {
+    override fun run() {
+      val pkg = lastSignIconPkg
+      val signRect = lastSignIconRect
+      val dirRect = lastDirIconRect
+      if (activeInstance != null && pkg != null && (signRect != null || dirRect != null)) {
+        captureGofaVisuals(pkg, signRect, lastSignOverlapRect, dirRect, force = false)
+        mainHandler.postDelayed(this, 1400L)
+      }
+    }
+  }
 
   override fun onServiceConnected() {
     super.onServiceConnected()
     activeInstance = this
     NavigationNotificationHub.setAccessibilityConnected(true)
-    scanInteractiveWindows(force = true)
+    scanInteractiveWindows(force = true, forceScreenshot = true)
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -137,7 +202,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
     ) {
       return
     }
-    scanInteractiveWindows(force = false)
+    scanInteractiveWindows(force = false, forceScreenshot = false)
   }
 
   override fun onInterrupt() {
@@ -146,17 +211,17 @@ class NavOverlayAccessibilityService : AccessibilityService() {
 
   override fun onDestroy() {
     activeInstance = null
+    mainHandler.removeCallbacks(signPollRunnable)
+    ocrExecutor.shutdownNow()
     NavigationNotificationHub.setAccessibilityConnected(false)
     super.onDestroy()
   }
 
-  private fun scanInteractiveWindows(force: Boolean) {
+  private fun scanInteractiveWindows(force: Boolean, forceScreenshot: Boolean) {
     val now = SystemClock.elapsedRealtime()
     if (!force && now - lastScanMs < 350L) return
     lastScanMs = now
 
-    // Group ALL matching overlay windows by package so separate red-limit & green-speed
-    // floating bubbles from Gofa are always evaluated together!
     val groupedRoots = linkedMapOf<String, MutableList<AccessibilityNodeInfo>>()
     val windowList = runCatching { windows }.getOrNull().orEmpty()
     for (win in windowList) {
@@ -166,24 +231,108 @@ class NavOverlayAccessibilityService : AccessibilityService() {
       groupedRoots.getOrPut(pkg) { mutableListOf() }.add(root)
     }
 
-    // Fallback: check active window root if windows list didn't expose overlay
     if (groupedRoots.isEmpty()) {
-      val activeRoot = runCatching { rootInActiveWindow }.getOrNull() ?: return
-      val pkg = activeRoot.packageName?.toString().orEmpty()
-      if (NavNotificationParser.isGofaPackage(pkg)) {
+      val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
+      val pkg = activeRoot?.packageName?.toString().orEmpty()
+      if (activeRoot != null && NavNotificationParser.isGofaPackage(pkg)) {
         groupedRoots.getOrPut(pkg) { mutableListOf() }.add(activeRoot)
       }
     }
 
+    if (groupedRoots.isEmpty()) {
+      lastSignIconPkg = null
+      lastSignIconRect = null
+      lastSignOverlapRect = null
+      lastDirIconRect = null
+      mainHandler.removeCallbacks(signPollRunnable)
+      return
+    }
+
     groupedRoots.forEach { (pkg, roots) ->
-      processTargetPackage(pkg, roots, now)
+      processTargetPackage(pkg, roots, now, forceScreenshot)
     }
   }
 
-  private fun processTargetPackage(pkg: String, roots: List<AccessibilityNodeInfo>, now: Long) {
+  private fun processTargetPackage(
+    pkg: String,
+    roots: List<AccessibilityNodeInfo>,
+    now: Long,
+    forceScreenshot: Boolean,
+  ) {
     val items = mutableListOf<NodeItem>()
     roots.forEach { root -> collectNodes(root, items, depth = 0) }
     if (items.isEmpty()) return
+
+    // Locate Gofa's image-based speed limit icon, overlapping current-speed badge, and traffic sign layout
+    val speedIconNode = items.firstOrNull {
+      val id = it.viewId.substringAfter(":id/", "")
+      id == "speedSignLimitIcon" && it.rect.width() >= 48 && it.rect.height() >= 48
+    } ?: items.firstOrNull {
+      // Fallback for compact floating bubble if Gofa uses a small overlay ImageView without the split-screen ID
+      val w = it.rect.width()
+      val h = it.rect.height()
+      val id = it.viewId.substringAfter(":id/", "")
+      val ratio = if (h > 0) w.toFloat() / h.toFloat() else 0f
+      roots.size >= 1 &&
+        it.className.endsWith("ImageView") &&
+        (id.contains("speed", ignoreCase = true) || id.contains("limit", ignoreCase = true)) &&
+        w in 60..540 && h in 60..540 && ratio in 0.78f..1.25f
+    }
+
+    val overlapNode = items.firstOrNull {
+      it.viewId.substringAfter(":id/", "") == "speedSignLayoutContent" &&
+        !it.rect.isEmpty
+    }
+
+    val dirIconNode = items.firstOrNull {
+      it.viewId.substringAfter(":id/", "") == "imgDirection" &&
+        it.rect.width() >= 36 && it.rect.height() >= 36
+    }
+
+    val instructionNode = items.firstOrNull {
+      it.viewId.substringAfter(":id/", "") == "txtInstruction" &&
+        it.text.isNotBlank()
+    }
+    val parsedTurnDist = instructionNode?.text?.let { parseTurnDistance(it) }
+    if (parsedTurnDist != null) {
+      lastParsedDistVal = parsedTurnDist.first
+      lastParsedDistUnit = parsedTurnDist.second
+      lastTurnDistDebug = "${instructionNode.text} -> ${parsedTurnDist.first} ${parsedTurnDist.second}"
+    }
+
+    val trafficNode = items.firstOrNull {
+      it.viewId.substringAfter(":id/", "") == "trafficSignLayout"
+    }
+    if (trafficNode != null) {
+      lastTrafficSignDiag = if (trafficNode.rect.width() > 0 && trafficNode.rect.height() > 0) {
+        "${trafficNode.rect.width()}x${trafficNode.rect.height()} @ [${trafficNode.rect.left},${trafficNode.rect.top}-${trafficNode.rect.right},${trafficNode.rect.bottom}]"
+      } else {
+        "0x0 (không có biển/camera phía trước)"
+      }
+    }
+
+    val signRectCopy = speedIconNode?.let { Rect(it.rect) }
+    val overlapRectCopy = overlapNode?.let { Rect(it.rect) }
+    val dirRectCopy = dirIconNode?.let { Rect(it.rect) }
+
+    if (signRectCopy != null || dirRectCopy != null) {
+      val wasIdle = lastSignIconPkg == null
+      lastSignIconPkg = pkg
+      lastSignIconRect = signRectCopy
+      lastSignOverlapRect = overlapRectCopy
+      lastDirIconRect = dirRectCopy
+      if (wasIdle) {
+        mainHandler.removeCallbacks(signPollRunnable)
+        mainHandler.postDelayed(signPollRunnable, 1400L)
+      }
+      captureGofaVisuals(pkg, signRectCopy, overlapRectCopy, dirRectCopy, forceScreenshot)
+    } else {
+      lastSignIconPkg = null
+      lastSignIconRect = null
+      lastSignOverlapRect = null
+      lastDirIconRect = null
+      mainHandler.removeCallbacks(signPollRunnable)
+    }
 
     val appLabel = NavNotificationParser.alertAppLabel(pkg)
     val rawParts = items.flatMap { item ->
@@ -191,13 +340,15 @@ class NavOverlayAccessibilityService : AccessibilityService() {
         if (item.text.isNotBlank()) add(item.text)
         if (item.contentDesc.isNotBlank() && item.contentDesc != item.text) add("cd:${item.contentDesc}")
         val shortId = item.viewId.substringAfter(":id/", "")
-        if (shortId.isNotBlank()) add("#$shortId")
+        if (shortId.isNotBlank() && (shortId.contains("speed") || shortId.contains("traffic") || shortId.contains("sign") || shortId.contains("cam") || shortId.contains("txt") || shortId.contains("Direction"))) {
+          add("#$shortId")
+        }
       }
-    }.distinct().take(20)
+    }.distinct().take(18)
     val rawDiag = rawParts.joinToString(" | ")
-    val signature = "$pkg|w${roots.size}|$rawDiag"
+    val signature = "$pkg|w${roots.size}|ocr=${lastAcceptedOcrLimit ?: "-"}|dir=${lastAcceptedManeuver?.shortCode ?: "-"}|d=${parsedTurnDist?.first ?: "-"}${parsedTurnDist?.second ?: ""}|$rawDiag"
 
-    if (signature == lastSignature && now - lastEmitMs < 2500L) return
+    if (!forceScreenshot && signature == lastSignature && now - lastEmitMs < 2500L) return
     lastSignature = signature
     lastEmitMs = now
 
@@ -211,10 +362,15 @@ class NavOverlayAccessibilityService : AccessibilityService() {
       .filter { it.isNotBlank() }
       .joinToString(" | ")
 
-    // Prefer explicit keyword/km/h parsing first, then Gofa floating-bubble geometry ranking
     val baseParsed = NavNotificationParser.parseGofa(pkg, visibleText, descText, idText)
     val bubbleSpeedLimit = extractSpeedLimitFromBubbles(items)
-    val speedLimit = bubbleSpeedLimit ?: baseParsed?.speedLimit
+    val ocrFresh = lastAcceptedOcrLimit?.takeIf { now - lastAcceptedOcrMs < 10_000L }
+    val speedLimit = bubbleSpeedLimit ?: ocrFresh ?: baseParsed?.speedLimit
+
+    val dirFresh = lastAcceptedManeuver?.takeIf { now - lastAcceptedManeuverMs < 10_000L }
+    val maneuver = dirFresh ?: baseParsed?.maneuver
+    val turnDistVal = parsedTurnDist?.first ?: baseParsed?.turnDistValue
+    val turnDistUnit = parsedTurnDist?.second ?: baseParsed?.turnDistUnit
 
     val foldedAll = NavNotificationParser.foldAscii(combinedForParsing)
     val cameraAlert = baseParsed?.cameraAlert ?: detectCameraHint(foldedAll)
@@ -234,6 +390,10 @@ class NavOverlayAccessibilityService : AccessibilityService() {
 
     val diagWithResult = buildString {
       if (speedLimit != null) append("[Max $speedLimit] ")
+      if (maneuver != null) append("[${maneuver.labelVi}] ")
+      if (turnDistVal != null && turnDistUnit != null) append("[${turnDistVal}${turnDistUnit}] ")
+      if (signRectCopy != null) append("[$lastSignReadDebug] ")
+      if (dirRectCopy != null) append("[$lastDirReadDebug] ")
       append(rawDiag)
     }
     NavigationNotificationHub.emitOverlayDiagnostic(
@@ -243,11 +403,12 @@ class NavOverlayAccessibilityService : AccessibilityService() {
       timestamp = NavNotificationParser.nowText(),
     )
 
-    val maneuver = baseParsed?.maneuver
-    if (speedLimit == null && cameraAlert == null && roadSign == null && maneuver == null) return
+    if (speedLimit == null && cameraAlert == null && roadSign == null && maneuver == null && turnDistVal == null) return
 
     val summaryParts = buildList {
       if (speedLimit != null) add("Max $speedLimit km/h")
+      if (maneuver != null) add(maneuver.labelVi)
+      if (turnDistVal != null && turnDistUnit != null) add("$turnDistVal $turnDistUnit")
       if (cameraAlert != null) add(if (cameraAlert == RoadSignType.RED_LIGHT_CAM) "Camera đèn đỏ" else "Camera phạt nguội")
       if (roadSign != null) add(roadSign.labelVi)
       if (distMeters != null) add("${distMeters}m")
@@ -261,8 +422,8 @@ class NavOverlayAccessibilityService : AccessibilityService() {
         timestamp = NavNotificationParser.nowText(),
         rawSummary = summaryParts.joinToString(" • ").ifBlank { visibleText.take(96) },
         maneuver = maneuver,
-        turnDistValue = baseParsed?.turnDistValue,
-        turnDistUnit = baseParsed?.turnDistUnit,
+        turnDistValue = turnDistVal,
+        turnDistUnit = turnDistUnit,
         speedLimit = speedLimit,
         roadSign = roadSign,
         signDistMeters = if (roadSign != null) distMeters else null,
@@ -270,6 +431,229 @@ class NavOverlayAccessibilityService : AccessibilityService() {
         cameraDistMeters = if (cameraAlert != null) distMeters else null,
       )
     )
+  }
+
+  private fun parseTurnDistance(raw: String): Pair<Int, String>? {
+    val folded = NavNotificationParser.foldAscii(raw)
+    val m = distPattern.matcher(folded)
+    if (!m.find()) return null
+    val num = m.group(1)?.replace(',', '.')?.toFloatOrNull() ?: return null
+    val unit = m.group(2)?.lowercase().orEmpty()
+    return when {
+      unit == "km" && num % 1f != 0f -> (num * 1000f).toInt() to "m"
+      unit == "km" -> num.toInt().coerceAtLeast(1) to "km"
+      else -> num.toInt().coerceAtLeast(0) to "m"
+    }
+  }
+
+  private fun captureGofaVisuals(
+    pkg: String,
+    iconRect: Rect?,
+    overlapRect: Rect?,
+    dirRect: Rect?,
+    force: Boolean,
+  ) {
+    if (iconRect == null && dirRect == null) return
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+      lastSignReadDebug = "Cần Android 11+ để đọc ảnh biển tốc độ"
+      lastDirReadDebug = "Cần Android 11+ để đọc mũi tên chỉ dẫn"
+      return
+    }
+    val now = SystemClock.elapsedRealtime()
+    val minGap = if (force) 450L else 1100L
+    if (now - lastScreenshotMs < minGap) return
+    if (!screenshotInFlight.compareAndSet(false, true)) return
+    lastScreenshotMs = now
+
+    try {
+      takeScreenshot(
+        Display.DEFAULT_DISPLAY,
+        ocrExecutor,
+        object : TakeScreenshotCallback {
+          override fun onSuccess(screenshot: ScreenshotResult) {
+            try {
+              val hb = screenshot.hardwareBuffer
+              val cs = screenshot.colorSpace
+              val hwBitmap = Bitmap.wrapHardwareBuffer(hb, cs)
+              hb.close()
+              if (hwBitmap == null) {
+                lastSignReadDebug = "không tạo được bitmap"
+                return
+              }
+
+              val swBitmap = try {
+                hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+              } finally {
+                hwBitmap.recycle()
+              }
+              if (swBitmap == null) {
+                lastSignReadDebug = "không copy được bitmap"
+                return
+              }
+
+              val finishNow = SystemClock.elapsedRealtime()
+              var acceptedSpeed: Int? = null
+              var acceptedDir: ManeuverType? = null
+              var anyChanged = false
+
+              try {
+                // 1. Speed limit red-ring sign (#speedSignLimitIcon)
+                if (iconRect != null) {
+                  val pad = 4
+                  val left = (iconRect.left - pad).coerceIn(0, swBitmap.width - 1)
+                  val top = (iconRect.top - pad).coerceIn(0, swBitmap.height - 1)
+                  val right = (iconRect.right + pad).coerceIn(left + 1, swBitmap.width)
+                  val bottom = (iconRect.bottom + pad).coerceIn(top + 1, swBitmap.height)
+                  val cropW = right - left
+                  val cropH = bottom - top
+
+                  val crop = Bitmap.createBitmap(swBitmap, left, top, cropW, cropH)
+                  val localOverlap = overlapRect?.let { ov ->
+                    val inter = Rect()
+                    if (inter.setIntersect(ov, Rect(left, top, right, bottom))) {
+                      inter.offset(-left, -top)
+                      inter
+                    } else {
+                      null
+                    }
+                  }
+                  val result = try {
+                    GofaSpeedSignReader.readSpeedLimit(crop, localOverlap)
+                  } finally {
+                    if (crop !== swBitmap) crop.recycle()
+                  }
+
+                  val detected = result.speedLimit
+                  acceptedSpeed = when {
+                    detected != null && result.confidence >= 0.72f && result.margin >= 0.04f -> {
+                      lastPendingOcrLimit = detected
+                      detected
+                    }
+                    detected != null && detected == lastPendingOcrLimit && result.confidence >= 0.56f && result.margin >= 0.03f -> {
+                      detected
+                    }
+                    else -> {
+                      lastPendingOcrLimit = detected
+                      null
+                    }
+                  }
+
+                  lastSignReadDebug = if (acceptedSpeed != null) {
+                    "OCR=$acceptedSpeed (${"%.2f".format(result.confidence)}) ${result.debugSummary}"
+                  } else {
+                    "OCR? ${result.debugSummary}"
+                  }
+
+                  if (acceptedSpeed != null) {
+                    if (acceptedSpeed != lastAcceptedOcrLimit) anyChanged = true
+                    lastAcceptedOcrLimit = acceptedSpeed
+                    lastAcceptedOcrMs = finishNow
+                    lastDecodedSpeedLimit = acceptedSpeed
+                  }
+                }
+
+                // 2. Turn direction arrow (#imgDirection)
+                if (dirRect != null) {
+                  val pad = 4
+                  val left = (dirRect.left - pad).coerceIn(0, swBitmap.width - 1)
+                  val top = (dirRect.top - pad).coerceIn(0, swBitmap.height - 1)
+                  val right = (dirRect.right + pad).coerceIn(left + 1, swBitmap.width)
+                  val bottom = (dirRect.bottom + pad).coerceIn(top + 1, swBitmap.height)
+                  val cropW = right - left
+                  val cropH = bottom - top
+
+                  val dirCrop = Bitmap.createBitmap(swBitmap, left, top, cropW, cropH)
+                  val dirResult = try {
+                    GofaDirectionArrowReader.readManeuver(dirCrop)
+                  } finally {
+                    if (dirCrop !== swBitmap) dirCrop.recycle()
+                  }
+
+                  val detectedDir = dirResult.maneuver
+                  acceptedDir = when {
+                    detectedDir != null && dirResult.confidence >= 0.65f && dirResult.margin >= 0.05f -> {
+                      lastPendingManeuver = detectedDir
+                      detectedDir
+                    }
+                    detectedDir != null && detectedDir == lastPendingManeuver && dirResult.confidence >= 0.50f && dirResult.margin >= 0.03f -> {
+                      detectedDir
+                    }
+                    else -> {
+                      lastPendingManeuver = detectedDir
+                      null
+                    }
+                  }
+
+                  lastDirReadDebug = if (acceptedDir != null) {
+                    "Dir=${acceptedDir.shortCode} (${"%.2f".format(dirResult.confidence)}) ${dirResult.debugSummary}"
+                  } else {
+                    "Dir? ${dirResult.debugSummary}"
+                  }
+
+                  if (acceptedDir != null) {
+                    if (acceptedDir != lastAcceptedManeuver) anyChanged = true
+                    lastAcceptedManeuver = acceptedDir
+                    lastAcceptedManeuverMs = finishNow
+                    lastDecodedManeuver = acceptedDir
+                  }
+                }
+              } finally {
+                swBitmap.recycle()
+              }
+
+              val speedToEmit = acceptedSpeed ?: lastAcceptedOcrLimit?.takeIf { finishNow - lastAcceptedOcrMs < 10_000L }
+              val dirToEmit = acceptedDir ?: lastAcceptedManeuver?.takeIf { finishNow - lastAcceptedManeuverMs < 10_000L }
+              val distValToEmit = lastParsedDistVal
+              val distUnitToEmit = lastParsedDistUnit
+
+              if ((speedToEmit != null || dirToEmit != null) && (anyChanged || finishNow - lastEmitMs >= 2000L)) {
+                lastEmitMs = finishNow
+                val appLabel = NavNotificationParser.alertAppLabel(pkg)
+                val ts = NavNotificationParser.nowText()
+                val diagParts = buildList {
+                  if (speedToEmit != null) add("Max $speedToEmit")
+                  if (dirToEmit != null) add(dirToEmit.labelVi)
+                  if (distValToEmit != null && distUnitToEmit != null) add("${distValToEmit}${distUnitToEmit}")
+                }
+                val summary = diagParts.joinToString(" • ")
+                NavigationNotificationHub.emitOverlayDiagnostic(
+                  pkg = pkg,
+                  appLabel = appLabel,
+                  summary = "[${summary}] $lastSignReadDebug | $lastDirReadDebug",
+                  timestamp = ts,
+                )
+                NavigationNotificationHub.emitUpdate(
+                  ParsedNavUpdate(
+                    source = "GOFA",
+                    appLabel = appLabel,
+                    packageName = pkg,
+                    timestamp = ts,
+                    rawSummary = "$summary (Gofa)",
+                    maneuver = dirToEmit,
+                    turnDistValue = distValToEmit,
+                    turnDistUnit = distUnitToEmit,
+                    speedLimit = speedToEmit,
+                  )
+                )
+              }
+            } catch (e: Throwable) {
+              lastSignReadDebug = "lỗi OCR: ${e.message ?: e.javaClass.simpleName}"
+            } finally {
+              screenshotInFlight.set(false)
+            }
+          }
+
+          override fun onFailure(errorCode: Int) {
+            lastSignReadDebug = "takeScreenshot lỗi #$errorCode"
+            lastDirReadDebug = "takeScreenshot lỗi #$errorCode"
+            screenshotInFlight.set(false)
+          }
+        },
+      )
+    } catch (e: Throwable) {
+      lastSignReadDebug = "takeScreenshot exc: ${e.message ?: e.javaClass.simpleName}"
+      screenshotInFlight.set(false)
+    }
   }
 
   private fun extractSpeedLimitFromBubbles(items: List<NodeItem>): Int? {
@@ -299,7 +683,6 @@ class NavOverlayAccessibilityService : AccessibilityService() {
       if (num in setOf(30, 40, 50, 60, 70, 80, 90, 100, 110, 120)) {
         score += 10
       }
-      // Valid badge area window avoids accidentally preferring status text over real circular badges
       if (item.area in 1200..350_000) {
         score += 5
       }
@@ -307,8 +690,6 @@ class NavOverlayAccessibilityService : AccessibilityService() {
     }
 
     if (candidates.isEmpty()) return null
-    // On Gofa's floating overlay, the red speed-limit circle ("50") is both larger in area
-    // AND sits higher on screen than the smaller green current-speed circle ("0").
     return candidates.maxWithOrNull(
       compareBy<Candidate> { it.score }
         .thenBy { it.area }
@@ -318,7 +699,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
 
   private fun detectCameraHint(folded: String): RoadSignType? = when {
     folded.contains("redlight") || folded.contains("red light") || folded.contains("traffic light") || folded.contains("den do") -> RoadSignType.RED_LIGHT_CAM
-    folded.contains("speedcam") || folded.contains("speed cam") || folded.contains("camera") || folded.contains("cam ") || folded.contains("phat nguoi") -> RoadSignType.SPEED_CAM
+    folded.contains("speedcam") || folded.contains("speed cam") || folded.contains("camera") || folded.contains("phat nguoi") -> RoadSignType.SPEED_CAM
     else -> null
   }
 
@@ -339,8 +720,9 @@ class NavOverlayAccessibilityService : AccessibilityService() {
   }
 
   private fun collectNodes(node: AccessibilityNodeInfo?, out: MutableList<NodeItem>, depth: Int) {
-    if (node == null || depth > 8 || out.size >= 100) return
+    if (node == null || depth > 24 || out.size >= 280) return
 
+    val cls = node.className?.toString().orEmpty()
     val txt = node.text?.toString()?.replace('\n', ' ')?.trim().orEmpty()
     val cd = node.contentDescription?.toString()?.replace('\n', ' ')?.trim().orEmpty()
     val vid = node.viewIdResourceName?.trim().orEmpty()
@@ -356,12 +738,22 @@ class NavOverlayAccessibilityService : AccessibilityService() {
         val pArea = pRect.width().coerceAtLeast(0) * pRect.height().coerceAtLeast(0)
         if (pArea in area..350_000) area = pArea
       }
-      out.add(NodeItem(text = txt, contentDesc = cd, viewId = vid, area = area, centerY = rect.centerY()))
+      out.add(
+        NodeItem(
+          className = cls,
+          text = txt,
+          contentDesc = cd,
+          viewId = vid,
+          rect = rect,
+          area = area,
+          centerY = rect.centerY(),
+        )
+      )
     }
 
     val count = node.childCount
     for (i in 0 until count) {
-      if (out.size >= 100) break
+      if (out.size >= 280) break
       val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
       collectNodes(child, out, depth + 1)
     }
