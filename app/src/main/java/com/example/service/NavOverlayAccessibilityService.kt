@@ -11,8 +11,12 @@ import java.util.regex.Pattern
 /**
  * Strictly read-only AccessibilityService that inspects ONLY Gofa (com.gofa.mobile),
  * VietMap Live, and WYN floating overlay bubbles / navigation windows because Gofa
- * displays speed limits and camera/road-sign alerts in an overlay bubble rather than
- * putting text inside Android status-bar notifications.
+ * displays speed limits and camera/road-sign alerts in floating overlay bubbles rather
+ * than putting text inside Android status-bar notifications.
+ *
+ * Groups ALL overlay windows belonging to the same package before ranking so Gofa's
+ * larger red speed-limit bubble (e.g., "50") always beats its smaller green current-speed
+ * bubble (e.g., "0" or "60"), even when rendered as two separate overlay windows.
  *
  * Does NOT click/perform gestures, does NOT read any other app, and sends nothing off-device.
  */
@@ -23,6 +27,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
     val contentDesc: String,
     val viewId: String,
     val area: Int,
+    val centerY: Int,
   )
 
   private val validSpeedLimits = setOf(20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120)
@@ -43,13 +48,11 @@ class NavOverlayAccessibilityService : AccessibilityService() {
     val now = SystemClock.elapsedRealtime()
     if (now - lastScanMs < 350L) return
     val eventPkg = event?.packageName?.toString().orEmpty()
-    // Fast-path: if event explicitly comes from another regular app and isn't a window-list change,
-    // still scan interactive overlay windows throttled (Gofa bubble may update while Maps/HUD is active).
     if (event != null &&
       event.eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
       eventPkg.isNotBlank() &&
       !NavNotificationParser.isGofaPackage(eventPkg) &&
-      now - lastScanMs < 900L
+      now - lastScanMs < 800L
     ) {
       return
     }
@@ -70,30 +73,34 @@ class NavOverlayAccessibilityService : AccessibilityService() {
     if (!force && now - lastScanMs < 350L) return
     lastScanMs = now
 
+    // Group ALL matching overlay windows by package so separate red-limit & green-speed
+    // floating bubbles from Gofa are always evaluated together!
+    val groupedRoots = linkedMapOf<String, MutableList<AccessibilityNodeInfo>>()
     val windowList = runCatching { windows }.getOrNull().orEmpty()
-    var matchedAny = false
-
     for (win in windowList) {
       val root = runCatching { win.root }.getOrNull() ?: continue
       val pkg = root.packageName?.toString().orEmpty()
       if (!NavNotificationParser.isGofaPackage(pkg)) continue
-      matchedAny = true
-      processTargetRoot(pkg, root, now)
+      groupedRoots.getOrPut(pkg) { mutableListOf() }.add(root)
     }
 
     // Fallback: check active window root if windows list didn't expose overlay
-    if (!matchedAny) {
+    if (groupedRoots.isEmpty()) {
       val activeRoot = runCatching { rootInActiveWindow }.getOrNull() ?: return
       val pkg = activeRoot.packageName?.toString().orEmpty()
       if (NavNotificationParser.isGofaPackage(pkg)) {
-        processTargetRoot(pkg, activeRoot, now)
+        groupedRoots.getOrPut(pkg) { mutableListOf() }.add(activeRoot)
       }
+    }
+
+    groupedRoots.forEach { (pkg, roots) ->
+      processTargetPackage(pkg, roots, now)
     }
   }
 
-  private fun processTargetRoot(pkg: String, root: AccessibilityNodeInfo, now: Long) {
+  private fun processTargetPackage(pkg: String, roots: List<AccessibilityNodeInfo>, now: Long) {
     val items = mutableListOf<NodeItem>()
-    collectNodes(root, items, depth = 0)
+    roots.forEach { root -> collectNodes(root, items, depth = 0) }
     if (items.isEmpty()) return
 
     val appLabel = NavNotificationParser.alertAppLabel(pkg)
@@ -104,22 +111,14 @@ class NavOverlayAccessibilityService : AccessibilityService() {
         val shortId = item.viewId.substringAfter(":id/", "")
         if (shortId.isNotBlank()) add("#$shortId")
       }
-    }.distinct().take(18)
+    }.distinct().take(20)
     val rawDiag = rawParts.joinToString(" | ")
-    val signature = "$pkg|$rawDiag"
+    val signature = "$pkg|w${roots.size}|$rawDiag"
 
     if (signature == lastSignature && now - lastEmitMs < 2500L) return
     lastSignature = signature
     lastEmitMs = now
 
-    NavigationNotificationHub.emitOverlayDiagnostic(
-      pkg = pkg,
-      appLabel = appLabel,
-      summary = rawDiag,
-      timestamp = NavNotificationParser.nowText(),
-    )
-
-    // Combine visible text + contentDescriptions for text-based rule matching
     val visibleText = items.mapNotNull { it.text.takeIf(String::isNotBlank) }.joinToString(" | ")
     val descText = items.mapNotNull { it.contentDesc.takeIf(String::isNotBlank) }.joinToString(" | ")
     val idText = items.mapNotNull { it.viewId.substringAfter(":id/", "").takeIf(String::isNotBlank) }
@@ -130,20 +129,15 @@ class NavOverlayAccessibilityService : AccessibilityService() {
       .filter { it.isNotBlank() }
       .joinToString(" | ")
 
+    // Prefer explicit keyword/km/h parsing first, then Gofa floating-bubble geometry ranking
     val baseParsed = NavNotificationParser.parseGofa(pkg, visibleText, descText, idText)
+    val bubbleSpeedLimit = extractSpeedLimitFromBubbles(items)
+    val speedLimit = bubbleSpeedLimit ?: baseParsed?.speedLimit
 
-    // Smart speed-limit extraction specifically for floating bubble badges (e.g., Gofa red "50" circle vs green "0" circle)
-    var speedLimit = baseParsed?.speedLimit
-    if (speedLimit == null) {
-      speedLimit = extractSpeedLimitFromBubbles(items)
-    }
-
-    // Extra icon/viewId-based camera & road-sign detection if text wasn't explicit
     val foldedAll = NavNotificationParser.foldAscii(combinedForParsing)
     val cameraAlert = baseParsed?.cameraAlert ?: detectCameraHint(foldedAll)
     val roadSign = baseParsed?.roadSign ?: detectRoadSignHint(foldedAll)
 
-    // Extract distance if camera or road sign is present
     var distMeters = baseParsed?.cameraDistMeters ?: baseParsed?.signDistMeters
     if (distMeters == null && (cameraAlert != null || roadSign != null)) {
       val dm = distPattern.matcher(NavNotificationParser.foldAscii(visibleText))
@@ -156,13 +150,24 @@ class NavOverlayAccessibilityService : AccessibilityService() {
       }
     }
 
+    val diagWithResult = buildString {
+      if (speedLimit != null) append("[Max $speedLimit] ")
+      append(rawDiag)
+    }
+    NavigationNotificationHub.emitOverlayDiagnostic(
+      pkg = pkg,
+      appLabel = appLabel,
+      summary = diagWithResult,
+      timestamp = NavNotificationParser.nowText(),
+    )
+
     val maneuver = baseParsed?.maneuver
     if (speedLimit == null && cameraAlert == null && roadSign == null && maneuver == null) return
 
     val summaryParts = buildList {
       if (speedLimit != null) add("Max $speedLimit km/h")
       if (cameraAlert != null) add(if (cameraAlert == RoadSignType.RED_LIGHT_CAM) "Camera đèn đỏ" else "Camera phạt nguội")
-      if (roadSign != null) add(roadSign.name)
+      if (roadSign != null) add(roadSign.labelVi)
       if (distMeters != null) add("${distMeters}m")
     }
 
@@ -186,7 +191,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
   }
 
   private fun extractSpeedLimitFromBubbles(items: List<NodeItem>): Int? {
-    data class Candidate(val value: Int, val score: Int, val area: Int)
+    data class Candidate(val value: Int, val score: Int, val area: Int, val centerY: Int)
     val candidates = mutableListOf<Candidate>()
 
     for (item in items) {
@@ -212,12 +217,21 @@ class NavOverlayAccessibilityService : AccessibilityService() {
       if (num in setOf(30, 40, 50, 60, 70, 80, 90, 100, 110, 120)) {
         score += 10
       }
-      // On Gofa's floating overlay, the speed-limit circle (e.g., red "50") is visibly larger than the current-speed circle (e.g., green "0").
-      candidates.add(Candidate(value = num, score = score, area = item.area))
+      // Valid badge area window avoids accidentally preferring status text over real circular badges
+      if (item.area in 1200..350_000) {
+        score += 5
+      }
+      candidates.add(Candidate(value = num, score = score, area = item.area, centerY = item.centerY))
     }
 
     if (candidates.isEmpty()) return null
-    return candidates.maxWithOrNull(compareBy<Candidate> { it.score }.thenBy { it.area })?.value
+    // On Gofa's floating overlay, the red speed-limit circle ("50") is both larger in area
+    // AND sits higher on screen than the smaller green current-speed circle ("0").
+    return candidates.maxWithOrNull(
+      compareBy<Candidate> { it.score }
+        .thenBy { it.area }
+        .thenBy { -it.centerY }
+    )?.value
   }
 
   private fun detectCameraHint(folded: String): RoadSignType? = when {
@@ -243,10 +257,10 @@ class NavOverlayAccessibilityService : AccessibilityService() {
   }
 
   private fun collectNodes(node: AccessibilityNodeInfo?, out: MutableList<NodeItem>, depth: Int) {
-    if (node == null || depth > 8 || out.size >= 80) return
+    if (node == null || depth > 8 || out.size >= 100) return
 
-    val txt = node.text?.toString()?.trim().orEmpty()
-    val cd = node.contentDescription?.toString()?.trim().orEmpty()
+    val txt = node.text?.toString()?.replace('\n', ' ')?.trim().orEmpty()
+    val cd = node.contentDescription?.toString()?.replace('\n', ' ')?.trim().orEmpty()
     val vid = node.viewIdResourceName?.trim().orEmpty()
 
     if (txt.isNotEmpty() || cd.isNotEmpty() || vid.isNotEmpty()) {
@@ -258,14 +272,14 @@ class NavOverlayAccessibilityService : AccessibilityService() {
         val pRect = Rect()
         runCatching { parent.getBoundsInScreen(pRect) }
         val pArea = pRect.width().coerceAtLeast(0) * pRect.height().coerceAtLeast(0)
-        if (pArea in area..400_000) area = pArea
+        if (pArea in area..350_000) area = pArea
       }
-      out.add(NodeItem(text = txt, contentDesc = cd, viewId = vid, area = area))
+      out.add(NodeItem(text = txt, contentDesc = cd, viewId = vid, area = area, centerY = rect.centerY()))
     }
 
     val count = node.childCount
     for (i in 0 until count) {
-      if (out.size >= 80) break
+      if (out.size >= 100) break
       val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
       collectNodes(child, out, depth + 1)
     }

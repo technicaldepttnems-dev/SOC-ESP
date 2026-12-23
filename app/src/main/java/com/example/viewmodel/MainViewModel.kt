@@ -11,6 +11,7 @@ import com.example.data.StoredSettings
 import com.example.hardware.Esp32BleClient
 import com.example.hardware.GpsTelemetryEngine
 import com.example.model.BleDeviceItem
+import com.example.model.CustomAlertPoint
 import com.example.model.CydHardwareVariant
 import com.example.model.CydTouchPage
 import com.example.model.DestinationTarget
@@ -68,6 +69,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val listenerStatus: StateFlow<ListenerStatus> get() = HudRuntime.listenerStatus
   val otaState: StateFlow<OtaState> get() = HudRuntime.otaState
   val voiceStatus: StateFlow<VoiceStatus> get() = HudRuntime.voiceStatus
+  val overspeedSimActive: StateFlow<Boolean> get() = HudRuntime.overspeedSimActive
 
   fun startBleOta(uri: Uri, context: Context) = HudRuntime.startBleOta(uri, context)
   fun cancelBleOta() = HudRuntime.cancelBleOta()
@@ -84,6 +86,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun setCameraAlert(alert: RoadSignType, distanceMeters: Int = hudState.value.cameraDistanceMeters) =
     HudRuntime.setCameraAlert(alert, distanceMeters)
   fun clearAlerts() = HudRuntime.clearAlerts()
+  fun addCustomAlert(point: CustomAlertPoint) = HudRuntime.addCustomAlert(point)
+  fun removeCustomAlert(id: String) = HudRuntime.removeCustomAlert(id)
+  fun updateCustomAlertsEnabled(enabled: Boolean) = HudRuntime.updateCustomAlertsEnabled(enabled)
   fun setManualTurnInfo(label: String, distanceValue: Int, progress: Float = 0.65f) =
     HudRuntime.setManualTurnInfo(label, distanceValue, progress)
   fun setHudTheme(preset: HudThemePreset) = HudRuntime.setHudTheme(preset)
@@ -95,6 +100,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun toggleHudLayoutMode() = HudRuntime.toggleHudLayoutMode()
   fun toggleVoiceMuted() = HudRuntime.toggleVoiceMuted()
   fun testVoiceAlert() = HudRuntime.testVoiceAlert()
+  fun toggleOverspeedSimulation() = HudRuntime.toggleOverspeedSimulation()
   fun setTouchPreviewPage(page: CydTouchPage) = HudRuntime.setTouchPreviewPage(page)
   fun toggleCydBlePreview() = HudRuntime.toggleCydBlePreview()
   fun connectBleDevice(device: BleDeviceItem) = HudRuntime.connectBleDevice(device)

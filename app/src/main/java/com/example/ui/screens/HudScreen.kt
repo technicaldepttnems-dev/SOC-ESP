@@ -98,6 +98,7 @@ import com.example.model.ManeuverType
 import com.example.model.RoadSignType
 import com.example.service.NavigationNotificationHub
 import com.example.ui.components.CockpitCard
+import com.example.ui.components.CustomAlertsCard
 import com.example.ui.components.CydDisplayPreview
 import com.example.ui.components.ManeuverArrowCanvas
 import com.example.ui.components.RepinavHudContent
@@ -124,6 +125,7 @@ fun HudScreen(
   val listenerStatus by viewModel.listenerStatus.collectAsStateWithLifecycle()
   val appSettings by viewModel.settings.collectAsStateWithLifecycle()
   val voiceStatus by viewModel.voiceStatus.collectAsStateWithLifecycle()
+  val overspeedSimActive by viewModel.overspeedSimActive.collectAsStateWithLifecycle()
 
   val bleConnected = bleState is EspConnectionState.Connected
   val wifiConnected = false
@@ -464,6 +466,29 @@ fun HudScreen(
               Text("Đọc thử")
             }
           }
+          Spacer(Modifier.height(8.dp))
+          Button(
+            onClick = viewModel::toggleOverspeedSimulation,
+            colors = ButtonDefaults.buttonColors(
+              containerColor = if (overspeedSimActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.errorContainer,
+              contentColor = if (overspeedSimActive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onErrorContainer,
+            ),
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("simulate_overspeed_btn"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Speed,
+              contentDescription = "Mô phỏng vượt quá tốc độ",
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+              if (overspeedSimActive) "Dừng mô phỏng quá tốc độ (đang chạy)"
+              else "Mô phỏng quá tốc độ (thử viền đỏ & loa)",
+              maxLines = 1,
+            )
+          }
         }
       }
 
@@ -796,6 +821,18 @@ fun HudScreen(
             }
           }
         }
+      }
+
+      // User-pinned offline GPS alerts (works 100% when screen is locked or route changes)
+      item {
+        CustomAlertsCard(
+          alerts = appSettings.customAlerts,
+          enabled = appSettings.customAlertsEnabled,
+          gps = gps,
+          onToggleEnabled = viewModel::updateCustomAlertsEnabled,
+          onAddAlert = viewModel::addCustomAlert,
+          onRemoveAlert = viewModel::removeCustomAlert,
+        )
       }
 
       // GPS Permission / Optional Quick Google Maps Card

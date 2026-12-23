@@ -14,6 +14,8 @@ import com.example.data.StoredSettings
 import com.example.hardware.Esp32BleClient
 import com.example.hardware.GpsTelemetryEngine
 import com.example.model.BleDeviceItem
+import com.example.model.CustomAlertCategory
+import com.example.model.CustomAlertPoint
 import com.example.model.CydTouchPage
 import com.example.model.DestinationTarget
 import com.example.model.EspConnectionState
@@ -95,6 +97,10 @@ object HudRuntime {
   private val _otaState = MutableStateFlow<OtaState>(OtaState.Idle)
   val otaState: StateFlow<OtaState> = _otaState.asStateFlow()
 
+  private val _overspeedSimActive = MutableStateFlow(false)
+  val overspeedSimActive: StateFlow<Boolean> = _overspeedSimActive.asStateFlow()
+  private var overspeedSimJob: Job? = null
+
   private val _defaultVoiceStatus = MutableStateFlow(VoiceStatus())
   val voiceStatus: StateFlow<VoiceStatus>
     get() = if (initialized) voiceSpeaker.status else _defaultVoiceStatus
@@ -124,6 +130,13 @@ object HudRuntime {
   private var lastSpokenManeuver: ManeuverType? = null
   private var lastTurnSpeakMs = 0L
   private var voiceBaselineCaptured = false
+
+  // Custom offline GPS alert tracking (runs seamlessly even when screen is locked)
+  private var lastExternalAlertMs = 0L
+  private var customCamActive = false
+  private var customSignActive = false
+  private var customSpeedActive = false
+  private var lastCustomAlertPushMs = 0L
 
   @Synchronized
   fun init(context: Context) {
@@ -274,9 +287,14 @@ object HudRuntime {
           etaText = timeFmt.format(Date(etaMillis))
         }
 
+        val effectiveSpeed = if (_overspeedSimActive.value) {
+          _hudState.value.speedValue
+        } else {
+          displaySpeed.roundToInt()
+        }
         _hudState.update {
           it.copy(
-            speedValue = displaySpeed.roundToInt(),
+            speedValue = effectiveSpeed,
             speedUnit = if (stored.useMph) "mph" else "km/h",
             headingDeg = gps.headingDeg,
             bearingDeg = bearing,
@@ -289,6 +307,8 @@ object HudRuntime {
             clockText = timeFmt.format(Date()),
           )
         }
+
+        applyCustomAlerts(gps, stored)
       }
     }
 
@@ -352,6 +372,12 @@ object HudRuntime {
     scope.launch {
       NavigationNotificationHub.latestEvent.collect { update ->
         if (update == null || !_settings.value.autoReadNotifications) return@collect
+        if (update.source == "GOFA") {
+          lastExternalAlertMs = System.currentTimeMillis()
+          if (update.cameraAlert != null) customCamActive = false
+          if (update.roadSign != null) customSignActive = false
+          if (update.speedLimit != null) customSpeedActive = false
+        }
         _hudState.update { current ->
           val nextDistVal = update.turnDistValue ?: current.distanceValue
           val nextDistUnit = update.turnDistUnit ?: current.distanceUnit
@@ -514,6 +540,8 @@ object HudRuntime {
   }
 
   fun clearAlerts() {
+    customCamActive = false
+    customSignActive = false
     _hudState.update {
       it.copy(
         roadSign = RoadSignType.NONE,
@@ -523,6 +551,166 @@ object HudRuntime {
       )
     }
     pushHudNow(silent = true)
+  }
+
+  fun toggleOverspeedSimulation() {
+    if (_overspeedSimActive.value) {
+      stopOverspeedSimulation()
+      return
+    }
+    val curLimit = _hudState.value.speedLimit.let { if (it > 0) it else 50 }
+    val simSpeed = curLimit + 12
+    _overspeedSimActive.value = true
+    _hudState.update {
+      it.copy(
+        speedLimit = curLimit,
+        speedValue = simSpeed,
+      )
+    }
+    pushHudNow(silent = true)
+    _toastMessage.value = "Đang mô phỏng quá tốc độ: $simSpeed / $curLimit km/h (tự tắt sau 12 giây)"
+    overspeedSimJob?.cancel()
+    overspeedSimJob = scope.launch {
+      delay(12_000L)
+      stopOverspeedSimulation()
+    }
+  }
+
+  private fun stopOverspeedSimulation() {
+    overspeedSimJob?.cancel()
+    overspeedSimJob = null
+    if (!_overspeedSimActive.value) return
+    _overspeedSimActive.value = false
+    val gps = gpsEngine.telemetry.value
+    val stored = _settings.value
+    val calibratedKmh = if (gps.speedKmh >= 1.0f) (gps.speedKmh + 3.0f).coerceAtLeast(0f) else 0f
+    val restoreSpeed = if (stored.useMph) (calibratedKmh * 0.621371f).roundToInt() else calibratedKmh.roundToInt()
+    _hudState.update { it.copy(speedValue = restoreSpeed) }
+    pushHudNow(silent = true)
+    _toastMessage.value = "Đã dừng mô phỏng quá tốc độ"
+  }
+
+  fun addCustomAlert(point: CustomAlertPoint) {
+    scope.launch {
+      prefsRepo.addCustomAlert(point)
+    }
+    _toastMessage.value = "Đã ghim: ${point.label} (${point.summaryText()})"
+  }
+
+  fun removeCustomAlert(id: String) {
+    scope.launch {
+      prefsRepo.removeCustomAlert(id)
+    }
+    _toastMessage.value = "Đã xóa điểm cảnh báo"
+  }
+
+  fun updateCustomAlertsEnabled(enabled: Boolean) {
+    scope.launch {
+      prefsRepo.updateCustomAlertsEnabled(enabled)
+    }
+    if (!enabled) {
+      _hudState.update { current ->
+        current.copy(
+          cameraAlert = if (customCamActive) RoadSignType.NONE else current.cameraAlert,
+          cameraDistanceMeters = if (customCamActive) 0 else current.cameraDistanceMeters,
+          roadSign = if (customSignActive) RoadSignType.NONE else current.roadSign,
+          signDistanceMeters = if (customSignActive) 0 else current.signDistanceMeters,
+        )
+      }
+      customCamActive = false
+      customSignActive = false
+      customSpeedActive = false
+      pushHudNow(silent = true)
+    }
+  }
+
+  private fun applyCustomAlerts(gps: GpsTelemetry, stored: StoredSettings) {
+    if (!stored.customAlertsEnabled || stored.customAlerts.isEmpty()) return
+    if (!gps.hasFix || gps.latitude == null || gps.longitude == null) return
+
+    val now = System.currentTimeMillis()
+    val externalFresh = (now - lastExternalAlertMs) < 8_000L
+
+    var bestCam: Pair<CustomAlertPoint, Int>? = null
+    var bestSign: Pair<CustomAlertPoint, Int>? = null
+    var bestSpeed: Pair<CustomAlertPoint, Int>? = null
+
+    for (pt in stored.customAlerts) {
+      val (distF, _) = GpsTelemetryEngine.distanceAndBearing(
+        gps.latitude, gps.longitude, pt.latitude, pt.longitude
+      )
+      val distM = distF.roundToInt()
+      if (distM > pt.radiusMeters) continue
+      when (pt.category) {
+        CustomAlertCategory.CAMERA, CustomAlertCategory.TRAFFIC_LIGHT -> {
+          if (bestCam == null || distM < bestCam!!.second) bestCam = pt to distM
+        }
+        CustomAlertCategory.ROAD_SIGN -> {
+          if (bestSign == null || distM < bestSign!!.second) bestSign = pt to distM
+        }
+        CustomAlertCategory.SPEED_LIMIT -> {
+          if (bestSpeed == null || distM < bestSpeed!!.second) bestSpeed = pt to distM
+        }
+      }
+    }
+
+    var changed = false
+    _hudState.update { current ->
+      var nextCam = current.cameraAlert
+      var nextCamDist = current.cameraDistanceMeters
+      var nextSign = current.roadSign
+      var nextSignDist = current.signDistanceMeters
+      var nextLimit = current.speedLimit
+
+      if (bestCam != null) {
+        val (pt, distM) = bestCam!!
+        val type = if (pt.category == CustomAlertCategory.TRAFFIC_LIGHT) RoadSignType.RED_LIGHT_CAM else RoadSignType.SPEED_CAM
+        if (nextCam != type || nextCamDist != distM) changed = true
+        nextCam = type
+        nextCamDist = distM
+        customCamActive = true
+      } else if (customCamActive && !externalFresh) {
+        nextCam = RoadSignType.NONE
+        nextCamDist = 0
+        customCamActive = false
+        changed = true
+      }
+
+      if (bestSign != null) {
+        val (pt, distM) = bestSign!!
+        if (nextSign != pt.roadSign || nextSignDist != distM) changed = true
+        nextSign = pt.roadSign
+        nextSignDist = distM
+        customSignActive = true
+      } else if (customSignActive && !externalFresh) {
+        nextSign = RoadSignType.NONE
+        nextSignDist = 0
+        customSignActive = false
+        changed = true
+      }
+
+      if (bestSpeed != null) {
+        val (pt, _) = bestSpeed!!
+        if (nextLimit != pt.speedLimit) changed = true
+        nextLimit = pt.speedLimit
+        customSpeedActive = true
+      } else if (customSpeedActive && !externalFresh) {
+        customSpeedActive = false
+      }
+
+      current.copy(
+        cameraAlert = nextCam,
+        cameraDistanceMeters = nextCamDist,
+        roadSign = nextSign,
+        signDistanceMeters = nextSignDist,
+        speedLimit = nextLimit,
+      )
+    }
+
+    if (changed && (now - lastCustomAlertPushMs) >= 400L && isConnected()) {
+      lastCustomAlertPushMs = now
+      pushHudNow(silent = true)
+    }
   }
 
   fun setManualTurnInfo(label: String, distanceValue: Int, progress: Float = 0.65f) {

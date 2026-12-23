@@ -8,7 +8,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.model.CustomAlertCategory
+import com.example.model.CustomAlertPoint
 import com.example.model.DestinationTarget
+import com.example.model.RoadSignType
 import com.example.ui.theme.AppThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -33,7 +36,9 @@ data class StoredSettings(
   val hudLayoutCode: Int = 0,
   val hudVoiceMuted: Boolean = false,
   val autoReadNotifications: Boolean = true,
+  val customAlertsEnabled: Boolean = true,
   val recentDestinations: List<DestinationTarget> = emptyList(),
+  val customAlerts: List<CustomAlertPoint> = emptyList(),
 )
 
 class PreferencesRepository(private val context: Context) {
@@ -53,7 +58,9 @@ class PreferencesRepository(private val context: Context) {
     val HUD_LAYOUT = intPreferencesKey("hud_layout")
     val HUD_VOICE_MUTED = booleanPreferencesKey("hud_voice_muted")
     val AUTO_READ_NOTIFS = booleanPreferencesKey("auto_read_notifs")
+    val CUSTOM_ALERTS_ENABLED = booleanPreferencesKey("custom_alerts_enabled")
     val RECENT_DESTS = stringPreferencesKey("recent_dests")
+    val CUSTOM_ALERTS = stringPreferencesKey("custom_alerts")
   }
 
   val settingsFlow: Flow<StoredSettings> = context.cydDataStore.data.map { prefs ->
@@ -75,7 +82,9 @@ class PreferencesRepository(private val context: Context) {
       hudLayoutCode = prefs[Keys.HUD_LAYOUT] ?: 0,
       hudVoiceMuted = prefs[Keys.HUD_VOICE_MUTED] ?: false,
       autoReadNotifications = prefs[Keys.AUTO_READ_NOTIFS] ?: true,
+      customAlertsEnabled = prefs[Keys.CUSTOM_ALERTS_ENABLED] ?: true,
       recentDestinations = decodeDestinations(prefs[Keys.RECENT_DESTS]),
+      customAlerts = decodeCustomAlerts(prefs[Keys.CUSTOM_ALERTS]),
     )
   }
 
@@ -122,6 +131,10 @@ class PreferencesRepository(private val context: Context) {
     context.cydDataStore.edit { it[Keys.AUTO_READ_NOTIFS] = enabled }
   }
 
+  suspend fun updateCustomAlertsEnabled(enabled: Boolean) {
+    context.cydDataStore.edit { it[Keys.CUSTOM_ALERTS_ENABLED] = enabled }
+  }
+
   suspend fun updateHudLayout(layoutCode: Int, voiceMuted: Boolean) {
     context.cydDataStore.edit {
       it[Keys.HUD_LAYOUT] = layoutCode.coerceIn(0, 1)
@@ -143,6 +156,23 @@ class PreferencesRepository(private val context: Context) {
       val updated = decodeDestinations(prefs[Keys.RECENT_DESTS])
         .filterNot { it.label == target.label }
       prefs[Keys.RECENT_DESTS] = encodeDestinations(updated)
+    }
+  }
+
+  suspend fun addCustomAlert(point: CustomAlertPoint) {
+    context.cydDataStore.edit { prefs ->
+      val existing = decodeCustomAlerts(prefs[Keys.CUSTOM_ALERTS])
+        .filterNot { it.id == point.id }
+      val updated = (listOf(point) + existing).take(120)
+      prefs[Keys.CUSTOM_ALERTS] = encodeCustomAlerts(updated)
+    }
+  }
+
+  suspend fun removeCustomAlert(id: String) {
+    context.cydDataStore.edit { prefs ->
+      val updated = decodeCustomAlerts(prefs[Keys.CUSTOM_ALERTS])
+        .filterNot { it.id == id }
+      prefs[Keys.CUSTOM_ALERTS] = encodeCustomAlerts(updated)
     }
   }
 
@@ -172,6 +202,55 @@ class PreferencesRepository(private val context: Context) {
               latitude = if (obj.has("lat")) obj.getDouble("lat") else null,
               longitude = if (obj.has("lng")) obj.getDouble("lng") else null,
               rawSource = obj.optString("raw"),
+            )
+          )
+        }
+      }
+    }.getOrDefault(emptyList())
+  }
+
+  private fun encodeCustomAlerts(list: List<CustomAlertPoint>): String {
+    val arr = JSONArray()
+    list.forEach { p ->
+      arr.put(JSONObject().apply {
+        put("id", p.id)
+        put("label", p.label)
+        put("lat", p.latitude)
+        put("lng", p.longitude)
+        put("cat", p.category.name)
+        put("limit", p.speedLimit)
+        put("sign", p.roadSign.name)
+        put("rad", p.radiusMeters)
+      })
+    }
+    return arr.toString()
+  }
+
+  private fun decodeCustomAlerts(raw: String?): List<CustomAlertPoint> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+      val arr = JSONArray(raw)
+      buildList {
+        for (i in 0 until arr.length()) {
+          val obj = arr.getJSONObject(i)
+          val id = obj.optString("id")
+          if (id.isBlank() || !obj.has("lat") || !obj.has("lng")) continue
+          val cat = runCatching {
+            CustomAlertCategory.valueOf(obj.optString("cat"))
+          }.getOrDefault(CustomAlertCategory.CAMERA)
+          val sign = runCatching {
+            RoadSignType.valueOf(obj.optString("sign"))
+          }.getOrDefault(RoadSignType.RESIDENTIAL_IN)
+          add(
+            CustomAlertPoint(
+              id = id,
+              label = obj.optString("label").ifBlank { cat.label },
+              latitude = obj.getDouble("lat"),
+              longitude = obj.getDouble("lng"),
+              category = cat,
+              speedLimit = obj.optInt("limit", 50).coerceIn(20, 120),
+              roadSign = sign,
+              radiusMeters = obj.optInt("rad", 300).coerceIn(50, 1500),
             )
           )
         }
