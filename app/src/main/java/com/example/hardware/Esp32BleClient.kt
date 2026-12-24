@@ -65,6 +65,25 @@ class Esp32BleClient(private val context: Context) {
   @Volatile
   var autoReconnectEnabled: Boolean = true
 
+  private val hubPrefs = context.getSharedPreferences("esp_hub", Context.MODE_PRIVATE)
+  @Volatile
+  private var autoScanPending = false
+
+  @SuppressLint("MissingPermission")
+  fun autoConnect() {
+    val state = _connectionState.value
+    if (!autoReconnectEnabled || userDisconnected || !isBluetoothEnabled()) return
+    if (state !is EspConnectionState.Disconnected && state !is EspConnectionState.Error) return
+    val address = hubPrefs.getString("address", null)
+    if (address != null) {
+      val name = hubPrefs.getString("name", null) ?: Esp32Protocol.BLE_DEVICE_NAME
+      mainHandler.post { connectInternal(name, address) }
+    } else {
+      autoScanPending = true
+      mainHandler.post { startScan() }
+    }
+  }
+
   private val discoveredMap = LinkedHashMap<String, BleDeviceItem>()
 
   private val _devices = MutableStateFlow<List<BleDeviceItem>>(emptyList())
@@ -116,6 +135,10 @@ class Esp32BleClient(private val context: Context) {
         rssi = result.rssi,
         isMapHud = isMatch,
       )
+      if (autoScanPending && (advertisesHud || name == Esp32Protocol.BLE_DEVICE_NAME)) {
+        autoScanPending = false
+        mainHandler.post { connect(BleDeviceItem(name, address, result.rssi, true)) }
+      }
       _devices.value = discoveredMap.values.sortedWith(
         compareByDescending<BleDeviceItem> { it.isMapHud }.thenByDescending { it.rssi }
       )
@@ -229,6 +252,7 @@ class Esp32BleClient(private val context: Context) {
     if (servicesReadySent) return
     servicesReadySent = true
     reconnectAttempt = 0
+    hubPrefs.edit().putString("address", activeDeviceAddress).putString("name", activeDeviceName).apply()
     cancelReconnect()
     try {
       activeGatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED)

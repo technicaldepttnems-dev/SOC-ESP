@@ -215,6 +215,8 @@ data class HudState(
   val signDistanceMeters: Int = 0,
   val cameraAlert: RoadSignType = RoadSignType.NONE,
   val cameraDistanceMeters: Int = 0,
+  val camIcon: Int = -1,
+  val signIcon: Int = -1,
   val headingDeg: Float = 0f,
   val bearingDeg: Float = -1f,
   val streetLabel: String = "Chưa chọn điểm đến",
@@ -248,6 +250,8 @@ data class HudState(
       put("sd", signDistanceMeters)
       put("cm", cameraAlert.code)
       put("cd", cameraDistanceMeters)
+      put("ci", camIcon)
+      put("si", signIcon)
       put("h", String.format(java.util.Locale.US, "%.1f", headingDeg).toDouble())
       put("b", String.format(java.util.Locale.US, "%.1f", bearingDeg).toDouble())
       put("st", asciiStreet.take(28))

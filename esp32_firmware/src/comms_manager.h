@@ -416,6 +416,8 @@ public:
             if (doc["rm"].is<const char*>()) hud->remain = doc["rm"].as<String>();
             if (doc["gps"].is<int>()) hud->gpsLive = ((int)doc["gps"] == 1);
             if (doc["cl"].is<const char*>()) hud->clockText = doc["cl"].as<String>();
+            if (doc["ci"].is<int>()) hud->camIcon = constrain((int)doc["ci"], -1, 26);
+            if (doc["si"].is<int>()) hud->signIcon = constrain((int)doc["si"], -1, 26);
 
             bool cfgDirty = false;
             if (doc["th"].is<int>() && settings->theme != (uint8_t)constrain((int)doc["th"], 0, 3)) {

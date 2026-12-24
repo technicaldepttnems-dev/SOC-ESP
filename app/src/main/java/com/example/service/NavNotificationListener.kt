@@ -6,6 +6,7 @@ import android.content.Context
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import com.example.model.GofaSigns
 import com.example.model.ManeuverType
 import com.example.model.RoadSignType
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,6 +74,22 @@ object NavigationNotificationHub {
     val report = sb.toString().trim()
     _lastFullDump.value = report
     return report
+  }
+
+  private val _gofaSigns = MutableStateFlow(GofaSigns())
+  val gofaSigns: StateFlow<GofaSigns> = _gofaSigns.asStateFlow()
+
+  fun emitSigns(signs: GofaSigns) {
+    _gofaSigns.value = signs
+  }
+
+  private var lastRebindMs = 0L
+
+  fun tryRebindIfDisconnected(context: Context) {
+    val now = System.currentTimeMillis()
+    if (_status.value.serviceConnected || now - lastRebindMs < 15_000L) return
+    lastRebindMs = now
+    tryRebind(context)
   }
 
   fun setConnected(connected: Boolean) {
@@ -384,6 +401,7 @@ class NavNotificationListener : NotificationListenerService() {
   }
 
   override fun onListenerConnected() {
+    runCatching { com.example.runtime.HudRuntime.init(applicationContext) }
     super.onListenerConnected()
     activeInstance = this
     NavigationNotificationHub.setConnected(true)

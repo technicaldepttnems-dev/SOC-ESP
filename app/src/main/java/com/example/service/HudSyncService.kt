@@ -72,6 +72,8 @@ class HudSyncService : Service() {
     lastNotifTitle = initialTitle
     lastNotifBody = initialBody
     HudRuntime.setBgServiceRunning(true)
+    RepinavBubble.refresh(this)
+    HudRuntime.ensureEspConnected()
 
     ensureObserverRunning()
     return START_STICKY
@@ -135,6 +137,7 @@ class HudSyncService : Service() {
     // Disconnect BLE (disables auto-reconnect), stop GPS, mark bgServiceRunning=false
     HudRuntime.stopFromNotification()
     releaseWakeLock()
+    RepinavBubble.refresh(this)
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
     nm.cancel(NOTIF_ID)

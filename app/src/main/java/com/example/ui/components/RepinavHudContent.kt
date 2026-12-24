@@ -155,8 +155,8 @@ fun RepinavHudContent(
           text = hud.clockText,
           fontFamily = BeVietnamProFont,
           fontWeight = FontWeight.Medium,
-          fontSize = if (fullScreen) 18.sp else 12.sp,
-          color = RepinavSlate,
+          fontSize = if (fullScreen) 16.sp else 11.sp,
+          color = RepinavTextDark,
         )
       }
 
@@ -168,8 +168,9 @@ fun RepinavHudContent(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        // Left: Solid Crimson Red Speed Limit Badge ("--" or number)
-        Box(
+        // Left: biển tốc độ tối đa giống Gofa (dự phòng: vòng tròn đỏ cũ)
+        val limitIcon = com.example.model.GofaIcons.speedIcon(hud.speedLimit)
+        if (limitIcon >= 0) GofaIconImage(limitIcon, circleSize) else Box(
           modifier = Modifier
             .size(circleSize)
             .shadow(elevation = 6.dp, shape = CircleShape, spotColor = Color.Black.copy(alpha = 0.16f))
@@ -226,9 +227,9 @@ fun RepinavHudContent(
           Text(
             text = hud.speedUnit,
             fontFamily = BeVietnamProFont,
-            fontWeight = FontWeight.Normal,
-            fontSize = if (landscape) 10.sp else (11.sp * scale),
-            color = RepinavSlate,
+            fontWeight = FontWeight.Medium,
+            fontSize = if (fullScreen) 16.sp else 11.sp,
+            color = RepinavTextDark,
           )
         }
 
@@ -384,7 +385,9 @@ fun RepinavHudContent(
         )
 
         // LEFT (under red speed limit): Camera / traffic-light alert with distance pill BELOW icon
-        if (hud.cameraAlert.isCameraAlert()) {
+        if (hud.camIcon >= 0) {
+          GofaSlot(hud.camIcon, hud.cameraDistanceMeters, fullScreen, Modifier.align(Alignment.TopStart))
+        } else if (hud.cameraAlert.isCameraAlert()) {
           val camSize = if (landscape) 48.dp else if (fullScreen) 68.dp else 46.dp
           CameraAlertBadge(
             sign = hud.cameraAlert,
@@ -403,7 +406,9 @@ fun RepinavHudContent(
           )
         }
         // RIGHT (under speaker icon, enlarged): All other road signs with distance pill BELOW icon
-        if (hud.roadSign != RoadSignType.NONE && !hud.roadSign.isCameraAlert()) {
+        if (hud.signIcon >= 0) {
+          GofaSlot(hud.signIcon, hud.signDistanceMeters, fullScreen, Modifier.align(Alignment.TopEnd))
+        } else if (hud.roadSign != RoadSignType.NONE && !hud.roadSign.isCameraAlert()) {
           val signSize = if (landscape) 54.dp else if (fullScreen) 80.dp else 52.dp
           RoadSignAlertBadge(
             sign = hud.roadSign,
@@ -483,10 +488,10 @@ fun RepinavHudContent(
             Text(
               text = "${hud.distanceValue} ${hud.distanceUnit}",
               fontFamily = BeVietnamProFont,
-              fontWeight = FontWeight.Bold,
-              fontSize = if (fullScreen) 19.sp else 13.sp,
-              lineHeight = if (fullScreen) 21.sp else 14.sp,
-              color = RepinavNavy,
+              fontWeight = FontWeight.Medium,
+              fontSize = if (fullScreen) 16.sp else 11.sp,
+              lineHeight = if (fullScreen) 19.sp else 13.sp,
+              color = RepinavTextDark,
               maxLines = 1,
             )
             Text(
@@ -503,9 +508,9 @@ fun RepinavHudContent(
             Text(
               text = "${hud.distanceValue} ${hud.distanceUnit}",
               fontFamily = BeVietnamProFont,
-              fontWeight = FontWeight.Bold,
-              fontSize = if (fullScreen) 26.sp else 18.sp,
-              color = RepinavNavy,
+              fontWeight = FontWeight.Medium,
+              fontSize = if (fullScreen) 16.sp else 11.sp,
+              color = RepinavTextDark,
               maxLines = 1,
             )
           } else if (streetText != null) {
@@ -543,12 +548,33 @@ fun RepinavHudContent(
       }
     }
     }
+    GofaAlertPopup(
+      hud = hud,
+      iconSize = if (fullScreen) 190.dp else 110.dp,
+      modifier = Modifier.align(Alignment.Center),
+    )
     if (fullScreen) {
       OverspeedFlashBorder(
         level = alertLevel,
         strokeWidth = 8.dp,
         cornerRadius = 0.dp,
         modifier = Modifier.matchParentSize(),
+      )
+    }
+  }
+}
+
+@Composable
+private fun GofaSlot(id: Int, distance: Int, fullScreen: Boolean, modifier: Modifier) {
+  Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+    GofaIconImage(id, if (fullScreen) 72.dp else 46.dp)
+    if (distance > 0) {
+      Text(
+        text = formatGofaDistance(distance),
+        fontFamily = BeVietnamProFont,
+        fontWeight = FontWeight.Medium,
+        fontSize = if (fullScreen) 16.sp else 11.sp,
+        color = RepinavTextDark,
       )
     }
   }

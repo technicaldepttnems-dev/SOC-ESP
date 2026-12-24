@@ -2,6 +2,7 @@ package com.example.service
 
 import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
@@ -10,8 +11,11 @@ import android.os.SystemClock
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.example.model.GofaIcons
+import com.example.model.GofaSigns
 import com.example.model.ManeuverType
 import com.example.model.RoadSignType
+import com.example.runtime.HudRuntime
 import java.text.Normalizer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -172,6 +176,42 @@ class NavOverlayAccessibilityService : AccessibilityService() {
   private var lastParsedDistUnit: String? = null
   private var lastParsedRoadName: String? = null
 
+  private class SignSlot(val image: Rect, val labelRect: Rect?, val distance: Int)
+
+  @Volatile private var signSlots: List<SignSlot> = emptyList()
+  @Volatile private var lastSignLayoutSeenMs = 0L
+  private var camMisses = 0
+  private var signMisses = 0
+  @Volatile private var signs = GofaSigns()
+
+  private val templates: List<GofaIconClassifier.Template> by lazy {
+    GofaIcons.NAMES.mapIndexed { id, name ->
+      val bmp = assets.open("gofa_signs/$name.png").use { BitmapFactory.decodeStream(it) }
+      val px = IntArray(bmp.width * bmp.height)
+      bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+      GofaIconClassifier.Template(id, px, bmp.width, bmp.height).also { bmp.recycle() }
+    }
+  }
+
+  private val watchdog = object : Runnable {
+    override fun run() {
+      if (activeInstance !== this@NavOverlayAccessibilityService) return
+      runCatching {
+        val now = SystemClock.elapsedRealtime()
+        // Một callback chụp màn hình bị mất sẽ làm kẹt OCR vĩnh viễn nếu không nhả cờ
+        if (screenshotInFlight.get() && now - lastScreenshotMs > 6_000L) screenshotInFlight.set(false)
+        scanInteractiveWindows(force = true, forceScreenshot = false)
+        if (now - lastSignLayoutSeenMs > 5_000L && signs != GofaSigns()) {
+          signs = GofaSigns()
+          NavigationNotificationHub.emitSigns(signs)
+        }
+        NavigationNotificationHub.tryRebindIfDisconnected(applicationContext)
+        HudRuntime.ensureEspConnected()
+      }
+      mainHandler.postDelayed(this, 2_500L)
+    }
+  }
+
   private var lastSignIconPkg: String? = null
   private var lastSignIconRect: Rect? = null
   private var lastSignOverlapRect: Rect? = null
@@ -182,7 +222,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
       val pkg = lastSignIconPkg
       val signRect = lastSignIconRect
       val dirRect = lastDirIconRect
-      if (activeInstance != null && pkg != null && (signRect != null || dirRect != null)) {
+      if (activeInstance != null && pkg != null && (signRect != null || dirRect != null || signSlots.isNotEmpty())) {
         captureGofaVisuals(pkg, signRect, lastSignOverlapRect, dirRect, force = false)
         mainHandler.postDelayed(this, 1400L)
       }
@@ -192,8 +232,12 @@ class NavOverlayAccessibilityService : AccessibilityService() {
   override fun onServiceConnected() {
     super.onServiceConnected()
     activeInstance = this
+    // Hệ thống có thể khởi động lại tiến trình chỉ để gắn Trợ năng: phải bật lại toàn bộ luồng dữ liệu
+    runCatching { HudRuntime.init(applicationContext) }
+    runCatching { HudRuntime.startBackgroundService(applicationContext) }
     NavigationNotificationHub.setAccessibilityConnected(true)
-    scanInteractiveWindows(force = true, forceScreenshot = true)
+    mainHandler.removeCallbacks(watchdog)
+    mainHandler.post(watchdog)
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -208,7 +252,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
     ) {
       return
     }
-    scanInteractiveWindows(force = false, forceScreenshot = false)
+    runCatching { scanInteractiveWindows(force = false, forceScreenshot = false) }
   }
 
   override fun onInterrupt() {
@@ -218,6 +262,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
   override fun onDestroy() {
     activeInstance = null
     mainHandler.removeCallbacks(signPollRunnable)
+    mainHandler.removeCallbacks(watchdog)
     ocrExecutor.shutdownNow()
     NavigationNotificationHub.setAccessibilityConnected(false)
     super.onDestroy()
@@ -331,11 +376,19 @@ class NavOverlayAccessibilityService : AccessibilityService() {
       }
     }
 
+    roots.firstNotNullOfOrNull { findById(it, "speedSignMainLayout", 0) }?.let { main ->
+      lastSignLayoutSeenMs = now
+      val grid = findById(main, "speedSignTrafficLayout", 0)
+      signSlots = if (grid == null) emptyList() else readSignSlots(grid)
+      // Không còn ảnh nào trong lưới cảnh báo -> không cần chụp, xoá ngay sau 2 lần liên tiếp
+      if (signSlots.isEmpty()) publishSigns(null, null)
+    }
+
     val signRectCopy = speedIconNode?.let { Rect(it.rect) }
     val overlapRectCopy = overlapNode?.let { Rect(it.rect) }
     val dirRectCopy = dirIconNode?.let { Rect(it.rect) }
 
-    if (signRectCopy != null || dirRectCopy != null) {
+    if (signRectCopy != null || dirRectCopy != null || signSlots.isNotEmpty()) {
       val wasIdle = lastSignIconPkg == null
       lastSignIconPkg = pkg
       lastSignIconRect = signRectCopy
@@ -476,7 +529,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
     dirRect: Rect?,
     force: Boolean,
   ) {
-    if (iconRect == null && dirRect == null) return
+    if (iconRect == null && dirRect == null && signSlots.isEmpty()) return
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
       lastSignReadDebug = "Cần Android 11+ để đọc ảnh biển tốc độ"
       lastDirReadDebug = "Cần Android 11+ để đọc mũi tên chỉ dẫn"
@@ -540,7 +593,10 @@ class NavOverlayAccessibilityService : AccessibilityService() {
                       null
                     }
                   }
+                  var matchedSpeed: Int? = null
                   val result = try {
+                    val match = classifyCrop(crop, GofaIcons.SPEED_IDS, localOverlap)
+                    if (match.accepted) matchedSpeed = GofaIcons.speedOf(match.id)
                     GofaSpeedSignReader.readSpeedLimit(crop, localOverlap)
                   } finally {
                     if (crop !== swBitmap) crop.recycle()
@@ -548,6 +604,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
 
                   val detected = result.speedLimit
                   acceptedSpeed = when {
+                    matchedSpeed != null -> matchedSpeed
                     detected != null && result.confidence >= 0.72f && result.margin >= 0.04f -> {
                       lastPendingOcrLimit = detected
                       detected
@@ -573,6 +630,28 @@ class NavOverlayAccessibilityService : AccessibilityService() {
                     lastAcceptedOcrMs = finishNow
                     lastDecodedSpeedLimit = acceptedSpeed
                   }
+                }
+
+                // 1b. Biển báo / camera trong #speedSignTrafficLayout
+                val slots = signSlots
+                if (slots.isNotEmpty()) {
+                  var cam: Pair<Int, Int>? = null
+                  var road: Pair<Int, Int>? = null
+                  for (slot in slots) {
+                    val r = Rect(slot.image)
+                    if (!r.intersect(0, 0, swBitmap.width, swBitmap.height)) continue
+                    val crop = Bitmap.createBitmap(swBitmap, r.left, r.top, r.width(), r.height())
+                    val covered = slot.labelRect?.let { Rect(it).apply { offset(-r.left, -r.top) } }
+                    val match = classifyCrop(crop, GofaIcons.ALERT_IDS, covered)
+                    if (crop !== swBitmap) crop.recycle()
+                    if (!match.accepted) continue
+                    if (GofaIcons.isCamera(match.id)) {
+                      if (cam == null) cam = match.id to slot.distance
+                    } else if (road == null) {
+                      road = match.id to slot.distance
+                    }
+                  }
+                  publishSigns(cam, road)
                 }
 
                 // 2. Turn direction arrow (#imgDirection)
@@ -678,6 +757,65 @@ class NavOverlayAccessibilityService : AccessibilityService() {
     } catch (e: Throwable) {
       lastSignReadDebug = "takeScreenshot exc: ${e.message ?: e.javaClass.simpleName}"
       screenshotInFlight.set(false)
+    }
+  }
+
+  private fun classifyCrop(crop: Bitmap, ids: IntRange, exclude: Rect?): GofaIconClassifier.Match {
+    val px = IntArray(crop.width * crop.height)
+    crop.getPixels(px, 0, crop.width, 0, 0, crop.width, crop.height)
+    val ex = exclude?.let { intArrayOf(it.left, it.top, it.right, it.bottom) }
+    return GofaIconClassifier.classify(px, crop.width, crop.height, templates.filter { it.id in ids }, ex)
+  }
+
+  @Synchronized
+  private fun publishSigns(cam: Pair<Int, Int>?, road: Pair<Int, Int>?) {
+    // Giữ biển thêm 1 lần đọc trượt để màn hình không nhấp nháy
+    camMisses = if (cam == null) camMisses + 1 else 0
+    signMisses = if (road == null) signMisses + 1 else 0
+    val keepCam = cam == null && camMisses < 2
+    val keepRoad = road == null && signMisses < 2
+    val next = GofaSigns(
+      camIcon = cam?.first ?: if (keepCam) signs.camIcon else -1,
+      camDist = cam?.second ?: if (keepCam) signs.camDist else 0,
+      signIcon = road?.first ?: if (keepRoad) signs.signIcon else -1,
+      signDist = road?.second ?: if (keepRoad) signs.signDist else 0,
+    )
+    if (next != signs) {
+      signs = next
+      NavigationNotificationHub.emitSigns(next)
+    }
+  }
+
+  private fun findById(node: AccessibilityNodeInfo, id: String, depth: Int): AccessibilityNodeInfo? {
+    if (node.viewIdResourceName?.substringAfter(":id/") == id) return node
+    if (depth > 20) return null
+    for (i in 0 until node.childCount) {
+      val child = node.getChild(i) ?: continue
+      findById(child, id, depth + 1)?.let { return it }
+    }
+    return null
+  }
+
+  /** ImageView trong lưới thường không có id/text nên collectNodes bỏ qua: duyệt riêng. */
+  private fun readSignSlots(grid: AccessibilityNodeInfo): List<SignSlot> {
+    val images = mutableListOf<Rect>()
+    val labels = mutableListOf<Pair<Rect, String>>()
+    fun walk(n: AccessibilityNodeInfo, depth: Int) {
+      val r = Rect()
+      n.getBoundsInScreen(r)
+      val text = n.text?.toString().orEmpty()
+      if (n.className?.endsWith("ImageView") == true && r.width() >= 48 && r.height() >= 48) images.add(r)
+      else if (text.isNotBlank()) labels.add(r to text)
+      if (depth < 12) for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1) }
+    }
+    walk(grid, 0)
+    return images.map { img ->
+      val label = labels.firstOrNull { (r, _) ->
+        r.centerX() in img.left..img.right && r.top >= img.centerY() && r.top <= img.bottom + img.height() / 4
+      }
+      val dist = label?.second?.let { parseTurnDistance(it) }
+      val meters = dist?.let { if (it.second == "km") it.first * 1000 else it.first } ?: 0
+      SignSlot(img, label?.first, meters)
     }
   }
 

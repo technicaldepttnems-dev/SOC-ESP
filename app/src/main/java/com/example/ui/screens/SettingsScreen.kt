@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -80,6 +81,7 @@ fun SettingsScreen(
         }
       }
 
+      item { BubbleCard() }
       item {
         CockpitCard {
           SectionHeader(title = "Giao diện ứng dụng", icon = Icons.Rounded.Palette)
@@ -235,5 +237,40 @@ private fun ToggleRow(
       onCheckedChange = onCheckedChange,
       modifier = Modifier.testTag(testTag),
     )
+  }
+}
+
+@androidx.compose.runtime.Composable
+private fun BubbleCard() {
+  val context = androidx.compose.ui.platform.LocalContext.current
+  var enabled by androidx.compose.runtime.remember {
+    androidx.compose.runtime.mutableStateOf(com.example.service.RepinavBubble.isEnabled(context))
+  }
+  CockpitCard {
+    androidx.compose.foundation.layout.Column {
+      androidx.compose.material3.Text("Bong bóng Repinav khi app chạy ẩn")
+      androidx.compose.material3.Switch(
+        checked = enabled,
+        onCheckedChange = {
+          enabled = it
+          com.example.service.RepinavBubble.setEnabled(context, it)
+        },
+      )
+      androidx.compose.material3.TextButton(onClick = {
+        context.startActivity(
+          android.content.Intent(
+            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            android.net.Uri.parse("package:" + context.packageName),
+          )
+        )
+      }) { androidx.compose.material3.Text("Cấp quyền hiển thị trên ứng dụng khác") }
+      androidx.compose.material3.TextButton(onClick = {
+        runCatching {
+          context.startActivity(
+            android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+          )
+        }
+      }) { androidx.compose.material3.Text("Tắt tối ưu pin (giữ Trợ năng không bị ngắt)") }
+    }
   }
 }

@@ -13,6 +13,8 @@ class FirmwareAssetsRepository(private val context: Context) {
       Triple("repinav_ui.h", "UI REPINAV (Nền trắng • Xe máy 16-bit)", "Khớp 100% giao diện REPINAV sáng & chuyển đổi nhanh"),
       Triple("repinav_scooter_bmp.h", "Ảnh xe máy RGB565 & chữ tiếng Việt", "Lưu PROGMEM Flash (0 KB heap RAM)"),
       Triple("vn_font_13.h", "Font tiếng Việt có dấu (229 ký tự)", "4-bit anti-aliased PROGMEM (8 KB) cho tên đường"),
+      Triple("gofa_icons.h", "Ảnh 27 biển Gofa", "4-bit PROGMEM"),
+      Triple("gofa_draw.h", "Vẽ biển & popup 3 giây", "Phóng to cảnh báo giữa màn hình"),
       Triple("comms_manager.h", "Bluetooth BLE + Wi-Fi AP/STA", "GATT Server Nordic UART + WebServer cổng 80"),
       Triple("touch_settings_ui.h", "Cài đặt cảm ứng & Bàn phím Wi-Fi", "Ghép nối BLE, quét Wi-Fi, đổi theme/UI & xoay"),
       Triple("platformio.ini", "Cấu hình PlatformIO & huge_app", "Tự động gọi script gộp file .bin tại 0x0"),

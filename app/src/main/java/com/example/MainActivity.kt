@@ -21,6 +21,20 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  override fun onStart() {
+    super.onStart()
+    com.example.service.RepinavBubble.appVisible = true
+    com.example.service.RepinavBubble.refresh(this)
+    com.example.runtime.HudRuntime.init(applicationContext)
+    com.example.runtime.HudRuntime.ensureEspConnected()
+  }
+
+  override fun onStop() {
+    super.onStop()
+    com.example.service.RepinavBubble.appVisible = false
+    if (!isChangingConfigurations) com.example.service.RepinavBubble.refresh(this)
+  }
+
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)

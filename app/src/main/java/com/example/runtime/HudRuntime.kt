@@ -19,6 +19,8 @@ import com.example.model.CustomAlertPoint
 import com.example.model.CydTouchPage
 import com.example.model.DestinationTarget
 import com.example.model.EspConnectionState
+import com.example.model.GofaIcons
+import com.example.model.GofaSigns
 import com.example.model.Esp32Protocol
 import com.example.model.GpsTelemetry
 import com.example.model.HudLayoutMode
@@ -368,6 +370,39 @@ object HudRuntime {
       }
     }
 
+    scope.launch {
+      var previous = GofaSigns()
+      NavigationNotificationHub.gofaSigns.collect { s ->
+        if (s == previous) return@collect
+        val hadCam = previous.camIcon >= 0
+        val hadSign = previous.signIcon >= 0
+        previous = s
+        if (!_settings.value.autoReadNotifications) return@collect
+        lastExternalAlertMs = System.currentTimeMillis()
+        if (s.camIcon >= 0) customCamActive = false
+        if (s.signIcon >= 0) customSignActive = false
+        _hudState.update {
+          var next = it
+          if (s.camIcon >= 0 || hadCam) {
+            next = next.copy(
+              camIcon = s.camIcon,
+              cameraAlert = GofaIcons.signType(s.camIcon),
+              cameraDistanceMeters = s.camDist,
+            )
+          }
+          if (s.signIcon >= 0 || hadSign) {
+            next = next.copy(
+              signIcon = s.signIcon,
+              roadSign = GofaIcons.signType(s.signIcon),
+              signDistanceMeters = s.signDist,
+            )
+          }
+          next
+        }
+        pushHudNow(silent = true)
+      }
+    }
+
     // Auto-read navigation notifications from Google Maps, VietMap Live, Gofa, WYN
     scope.launch {
       NavigationNotificationHub.latestEvent.collect { update ->
@@ -420,12 +455,24 @@ object HudRuntime {
       while (true) {
         val interval = _settings.value.refreshIntervalMs.coerceIn(250, 2000).toLong()
         _hudState.update { it.copy(clockText = timeFmt.format(Date())) }
+        ensureEspConnected()
         if (!otaBusy && _settings.value.autoSync && isConnected()) {
           pushHudNow(silent = true)
         }
         delay(interval)
       }
     }
+  }
+
+  private var lastAutoConnectMs = 0L
+
+  /** Tự nối ESP32 hub đã lưu (hoặc quét tìm) trừ khi người dùng đã chủ động ngắt. */
+  fun ensureEspConnected() {
+    if (!initialized || otaBusy) return
+    val now = System.currentTimeMillis()
+    if (now - lastAutoConnectMs < 15_000L) return
+    lastAutoConnectMs = now
+    bleClient.autoConnect()
   }
 
   fun setBgServiceRunning(running: Boolean) {
@@ -660,6 +707,8 @@ object HudRuntime {
     }
 
     var changed = false
+    var _iconReset = false
+    var _signReset = false
     _hudState.update { current ->
       var nextCam = current.cameraAlert
       var nextCamDist = current.cameraDistanceMeters
@@ -672,6 +721,7 @@ object HudRuntime {
         val type = if (pt.category == CustomAlertCategory.TRAFFIC_LIGHT) RoadSignType.RED_LIGHT_CAM else RoadSignType.SPEED_CAM
         if (nextCam != type || nextCamDist != distM) changed = true
         nextCam = type
+        _iconReset = true
         nextCamDist = distM
         customCamActive = true
       } else if (customCamActive && !externalFresh) {
@@ -685,6 +735,7 @@ object HudRuntime {
         val (pt, distM) = bestSign!!
         if (nextSign != pt.roadSign || nextSignDist != distM) changed = true
         nextSign = pt.roadSign
+        _signReset = true
         nextSignDist = distM
         customSignActive = true
       } else if (customSignActive && !externalFresh) {
@@ -704,6 +755,8 @@ object HudRuntime {
       }
 
       current.copy(
+        camIcon = if (_iconReset || nextCam == RoadSignType.NONE) -1 else current.camIcon,
+        signIcon = if (_signReset || nextSign == RoadSignType.NONE) -1 else current.signIcon,
         cameraAlert = nextCam,
         cameraDistanceMeters = nextCamDist,
         roadSign = nextSign,

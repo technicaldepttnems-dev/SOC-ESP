@@ -9,7 +9,6 @@
 #include <Arduino.h>
 #include <SPI.h>
 #include <TFT_eSPI.h>
-#include "vn_font_13.h"
 #include <XPT2046_Touchscreen.h>
 #include <Preferences.h>
 #include "hud_ui.h"
@@ -42,6 +41,7 @@ HudUiRenderer hudRenderer;
 RepinavUiRenderer repinavRenderer;
 CommsManager comms;
 TouchSettingsUi touchUi;
+GofaPopup gofaPopup;
 
 unsigned long lastFrameMs = 0;
 unsigned long lastTouchMs = 0;
@@ -71,10 +71,10 @@ void drawOtaProgressScreen(uint8_t pct, size_t rxBytes, size_t totalBytes, const
         tft.fillScreen(BG);
         tft.setTextDatum(MC_DATUM);
         tft.setTextColor(ACCENT);
-        vnDrawString(tft, "FIRMWARE UPDATE", screenW / 2, screenH / 2 - 64, 4, ACCENT, BG);
+        tft.drawString("FIRMWARE UPDATE", screenW / 2, screenH / 2 - 64, 4);
         tft.fillRoundRect(20, screenH / 2 - 14, screenW - 40, 22, 11, TRACK);
         tft.setTextColor(MUTED);
-        vnDrawString(tft, "Do not power off ESP32", screenW / 2, screenH / 2 + 58, 2, MUTED, BG);
+        tft.drawString("Do not power off ESP32", screenW / 2, screenH / 2 + 58, 2);
         otaScreenShown = true;
         lastOtaPct = -1;
         lastOtaText = "";
@@ -92,13 +92,13 @@ void drawOtaProgressScreen(uint8_t pct, size_t rxBytes, size_t totalBytes, const
         tft.fillRect(screenW / 2 - 50, screenH / 2 - 44, 100, 24, BG);
         tft.setTextDatum(MC_DATUM);
         tft.setTextColor(WHITE);
-        vnDrawString(tft, pBuf, screenW / 2, screenH / 2 - 32, 4, WHITE, BG);
+        tft.drawString(pBuf, screenW / 2, screenH / 2 - 32, 4);
 
         char kbBuf[32];
         snprintf(kbBuf, sizeof(kbBuf), "%u / %u KB", (unsigned)(rxBytes / 1024), (unsigned)(totalBytes / 1024));
         tft.fillRect(16, screenH / 2 + 16, screenW - 32, 18, BG);
         tft.setTextColor(MUTED);
-        vnDrawString(tft, kbBuf, screenW / 2, screenH / 2 + 25, 2, MUTED, BG);
+        tft.drawString(kbBuf, screenW / 2, screenH / 2 + 25, 2);
         lastOtaPct = (int)pct;
     }
 
@@ -106,7 +106,7 @@ void drawOtaProgressScreen(uint8_t pct, size_t rxBytes, size_t totalBytes, const
         tft.fillRect(10, screenH / 2 + 34, screenW - 20, 16, BG);
         tft.setTextDatum(MC_DATUM);
         tft.setTextColor(doneOk ? 0x0DE0 : WHITE);
-        vnDrawString(tft, statusText, screenW / 2, screenH / 2 + 42, 1, doneOk ? 0x0DE0 : WHITE, BG);
+        tft.drawString(statusText, screenW / 2, screenH / 2 + 42, 1);
         lastOtaText = statusText;
     }
 }
@@ -301,6 +301,17 @@ void loop() {
 
         bool modeChanged = (settings.uiStyle != lastUiStyle || touchUi.currentScreen != lastUiScreen);
         bool themeChanged = (settings.theme != lastClassicTheme);
+
+        bool popupDone = false;
+        if (touchUi.currentScreen == SCR_HUD &&
+            gofaPopup.step(tft, screenW, screenH, hudData, popupDone)) {
+            return;
+        }
+        if (popupDone) {
+            repinavRenderer.invalidate();
+            hudRenderer.invalidateClassic();
+            modeChanged = true;
+        }
 
         if (touchUi.currentScreen == SCR_HUD) {
             if (settings.uiStyle == 1) {
