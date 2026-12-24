@@ -28,6 +28,7 @@ import com.example.model.PinoutRow
 import com.example.model.RoadSignType
 import com.example.runtime.HudRuntime
 import com.example.service.ListenerStatus
+import com.example.ui.components.GofaPopupEvent
 import com.example.ui.theme.AppThemeMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -70,6 +71,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val otaState: StateFlow<OtaState> get() = HudRuntime.otaState
   val voiceStatus: StateFlow<VoiceStatus> get() = HudRuntime.voiceStatus
   val overspeedSimActive: StateFlow<Boolean> get() = HudRuntime.overspeedSimActive
+  val simulatedPopup: StateFlow<GofaPopupEvent?> get() = HudRuntime.simulatedPopup
 
   fun startBleOta(uri: Uri, context: Context) = HudRuntime.startBleOta(uri, context)
   fun cancelBleOta() = HudRuntime.cancelBleOta()
@@ -101,6 +103,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun updateSpeedOffset(band: Int, value: Int) = HudRuntime.updateSpeedOffset(band, value)
   fun toggleVoiceMuted() = HudRuntime.toggleVoiceMuted()
   fun testVoiceAlert() = HudRuntime.testVoiceAlert()
+  fun simulateSpeedLimitPopup() = HudRuntime.simulateSpeedLimitPopup()
+  fun simulateCameraPopup() = HudRuntime.simulateCameraPopup()
+  fun dismissSimulatedPopup() = HudRuntime.dismissSimulatedPopup()
   fun toggleOverspeedSimulation() = HudRuntime.toggleOverspeedSimulation()
   fun setTouchPreviewPage(page: CydTouchPage) = HudRuntime.setTouchPreviewPage(page)
   fun toggleCydBlePreview() = HudRuntime.toggleCydBlePreview()

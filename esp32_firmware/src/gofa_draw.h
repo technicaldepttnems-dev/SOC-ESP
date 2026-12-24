@@ -1,10 +1,16 @@
-// Ve bien Gofa va popup phong to 3 giay
+// Ve bien Gofa va popup phong to 3 giay (ro net, co tieu de tieng Viet va vien mau noi bat)
 #pragma once
 #include <Arduino.h>
 #include <TFT_eSPI.h>
 #include "gofa_icons.h"
 #include "hud_ui.h"
 #include "vn_font_13.h"
+
+#define GOFA_COL_RED    0xF20B  // #F3425E
+#define GOFA_COL_BLUE   0x343E  // #3584F7
+#define GOFA_COL_SLATE  0x42AD  // #475569
+#define GOFA_COL_DARK   0x10A2  // #111827
+#define GOFA_COL_DANGER 0xE907  // #EF233C
 
 // Ve bien `id` tam (cx,cy) duong kinh d, lay mau 2x2 cho muot
 static inline void gofaDrawIcon(TFT_eSPI& tft, int id, int cx, int cy, int d, uint16_t bg = 0xFFFF) {
@@ -28,10 +34,35 @@ static inline void gofaDrawIcon(TFT_eSPI& tft, int id, int cx, int cy, int d, ui
     }
 }
 
+static inline uint16_t gofaAccentColor(int id) {
+    if (id == 11) return GOFA_COL_BLUE;   // urban_start
+    if (id == 10 || id == 12) return GOFA_COL_SLATE; // end_no_overtaking, urban_end
+    return GOFA_COL_RED;
+}
+
+static inline String gofaTitle(int id) {
+    static const char* const TITLES[GOFA_ICON_COUNT] = {
+        "Tốc độ tối đa 30", "Tốc độ tối đa 40", "Tốc độ tối đa 50",
+        "Tốc độ tối đa 60", "Tốc độ tối đa 70", "Tốc độ tối đa 80",
+        "Tốc độ tối đa 90", "Tốc độ tối đa 100", "Tốc độ tối đa 120",
+        "Cấm vượt", "Hết cấm vượt",
+        "Vào khu dân cư", "Hết khu dân cư",
+        "Cấm đỗ xe", "Cấm dừng & đỗ",
+        "Cấm đỗ ngày lẻ", "Cấm đỗ ngày chẵn",
+        "Cấm rẽ trái", "Cấm rẽ phải",
+        "Cấm quay đầu trái", "Cấm quay đầu phải",
+        "Cấm rẽ trái & QĐ", "Cấm rẽ phải & QĐ",
+        "Camera phạt nguội", "Camera tốc độ",
+        "Camera đèn đỏ", "Camera AI"
+    };
+    if (id < 0 || id >= GOFA_ICON_COUNT) return "Cảnh báo";
+    return String(TITLES[id]);
+}
+
 // Chu cung font voi ten duong, can giua
 static inline void gofaText(TFT_eSPI& tft, const String& s, int cx, int cy, uint16_t fg, uint16_t bg) {
     int w = vnMeasureText(s);
-    vnDrawText(tft, cx - w / 2, cy + 4, cx - w / 2 - 2, cx + w / 2 + 3, s, fg, bg);
+    vnDrawText(tft, cx - w / 2, cy + 4, cx - w / 2 - 4, cx + w / 2 + 5, s, fg, bg);
 }
 
 static inline String gofaDistance(int32_t m) {
@@ -54,7 +85,7 @@ public:
         if (d.camIcon != lastCam) { push(d.camIcon); lastCam = d.camIcon; }
         if (d.signIcon != lastSign) { push(d.signIcon); lastSign = d.signIcon; }
 
-        if (current >= 0 && millis() - startMs >= 3000UL) {
+        if (current >= 0 && millis() - startMs >= 3200UL) {
             current = -1;
             if (count == 0) { finished = true; return false; }
         }
@@ -68,24 +99,48 @@ public:
             fresh = true;
         }
         int cx = w / 2, cy = h / 2;
+        bool landscape = (w > h);
+        int boxW = landscape ? 228 : 204;
+        int boxH = landscape ? 210 : 260;
+        int x0 = cx - boxW / 2;
+        int y0 = cy - boxH / 2;
+        int iconD = landscape ? 110 : 144;
+        int iconCy = y0 + (landscape ? 90 : 108);
+        int pillY = y0 + boxH - (landscape ? 58 : 70);
+        int spdY = y0 + boxH - (landscape ? 22 : 26);
+
+        uint16_t accent = gofaAccentColor(current);
         int32_t dist = (current == d.camIcon) ? d.cameraDist : (current == d.signIcon) ? d.signDist : 0;
         int spd = (int)roundf(d.speed);
+
         if (fresh) {
-            tft.fillRoundRect(cx - 85, cy - 100, 170, 200, 16, 0xFFFF);
-            tft.drawRoundRect(cx - 85, cy - 100, 170, 200, 16, 0xC618);
-            gofaDrawIcon(tft, current, cx, cy - 24, 130);
+            // Card trang sac net + vien mau Gofa day 3px
+            tft.fillRoundRect(x0, y0, boxW, boxH, 18, 0xFFFF);
+            for (int i = 0; i < 3; i++) {
+                tft.drawRoundRect(x0 + i, y0 + i, boxW - i * 2, boxH - i * 2, 18 - i, accent);
+            }
+            // Tieu de tieng Viet tren cung
+            gofaText(tft, gofaTitle(current), cx, y0 + (landscape ? 18 : 21), GOFA_COL_DARK, 0xFFFF);
+            // Bieu tuong Gofa lon & sac net
+            gofaDrawIcon(tft, current, cx, iconCy, iconD, 0xFFFF);
             lastDist = -1;
             lastSpd = -1;
         }
         if (dist != lastDist) {
-            tft.fillRect(cx - 70, cy + 48, 140, 18, 0xFFFF);
-            if (dist > 0) gofaText(tft, gofaDistance(dist), cx, cy + 57, 0x1947, 0xFFFF);
+            tft.fillRect(x0 + 18, pillY - 4, boxW - 36, 28, 0xFFFF);
+            if (dist > 0) {
+                String ds = String("Còn ") + gofaDistance(dist);
+                int pillW = vnMeasureText(ds) + 28;
+                if (pillW > boxW - 32) pillW = boxW - 32;
+                tft.fillRoundRect(cx - pillW / 2, pillY - 2, pillW, 24, 12, accent);
+                gofaText(tft, ds, cx, pillY + 9, 0xFFFF, accent);
+            }
             lastDist = dist;
         }
-        if (spd != lastSpd) {   // van thay toc do hien tai trong luc popup
-            tft.fillRect(cx - 70, cy + 72, 140, 18, 0xFFFF);
-            gofaText(tft, String(spd) + " " + d.speedUnit, cx, cy + 81,
-                     (d.speedLimit && spd > d.speedLimit) ? 0xD145 : 0x1947, 0xFFFF);
+        if (spd != lastSpd) {
+            tft.fillRect(x0 + 24, spdY - 10, boxW - 48, 22, 0xFFFF);
+            uint16_t sc = (d.speedLimit && spd > d.speedLimit) ? GOFA_COL_DANGER : GOFA_COL_DARK;
+            gofaText(tft, String(spd) + " " + d.speedUnit, cx, spdY, sc, 0xFFFF);
             lastSpd = spd;
         }
         return true;

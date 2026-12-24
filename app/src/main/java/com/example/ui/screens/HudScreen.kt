@@ -57,6 +57,8 @@ import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -109,6 +111,7 @@ import com.example.service.NavigationNotificationHub
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.CustomAlertsCard
 import com.example.ui.components.CydDisplayPreview
+import com.example.ui.components.GofaAlertPopupOverlay
 import com.example.ui.components.ManeuverArrowCanvas
 import com.example.ui.components.RepinavHudContent
 import com.example.ui.components.RoadSignCanvas
@@ -135,6 +138,7 @@ fun HudScreen(
   val appSettings by viewModel.settings.collectAsStateWithLifecycle()
   val voiceStatus by viewModel.voiceStatus.collectAsStateWithLifecycle()
   val overspeedSimActive by viewModel.overspeedSimActive.collectAsStateWithLifecycle()
+  val simulatedPopup by viewModel.simulatedPopup.collectAsStateWithLifecycle()
 
   val bleConnected = bleState is EspConnectionState.Connected
   val wifiConnected = false
@@ -602,27 +606,81 @@ fun HudScreen(
             }
           }
           Spacer(Modifier.height(8.dp))
-          Button(
-            onClick = viewModel::toggleOverspeedSimulation,
-            colors = ButtonDefaults.buttonColors(
-              containerColor = if (overspeedSimActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.errorContainer,
-              contentColor = if (overspeedSimActive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onErrorContainer,
-            ),
-            modifier = Modifier
-              .fillMaxWidth()
-              .testTag("simulate_overspeed_btn"),
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
           ) {
-            Icon(
-              imageVector = Icons.Rounded.Speed,
-              contentDescription = "Mô phỏng vượt quá tốc độ",
-              modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-              if (overspeedSimActive) "Dừng mô phỏng tốc độ (đang chạy)"
-              else "Mô phỏng tốc độ (Vàng → Cam → Đỏ)",
-              maxLines = 1,
-            )
+            FilledTonalButton(
+              onClick = viewModel::simulateSpeedLimitPopup,
+              contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("simulate_speed_limit_popup_btn"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = "Mô phỏng phóng to cảnh báo tốc độ",
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(Modifier.width(4.dp))
+              Text(
+                text = "Biển TĐ",
+                fontSize = 12.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            FilledTonalButton(
+              onClick = viewModel::simulateCameraPopup,
+              contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("simulate_camera_popup_btn"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Videocam,
+                contentDescription = "Mô phỏng phóng to cảnh báo camera",
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(Modifier.width(4.dp))
+              Text(
+                text = "Camera",
+                fontSize = 12.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
+            Button(
+              onClick = viewModel::toggleOverspeedSimulation,
+              contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = if (overspeedSimActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.errorContainer,
+                contentColor = if (overspeedSimActive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onErrorContainer,
+              ),
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("simulate_overspeed_btn"),
+            ) {
+              Icon(
+                imageVector = Icons.Rounded.Speed,
+                contentDescription = "Mô phỏng tốc độ",
+                modifier = Modifier.size(16.dp),
+              )
+              Spacer(Modifier.width(4.dp))
+              Text(
+                text = if (overspeedSimActive) "Dừng TĐ" else "Tốc độ",
+                fontSize = 12.sp,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
           }
         }
       }
@@ -1185,6 +1243,12 @@ fun HudScreen(
         }
       }
     }
+
+    GofaAlertPopupOverlay(
+      event = simulatedPopup,
+      hud = hud,
+      onDismiss = viewModel::dismissSimulatedPopup,
+    )
   }
 
   val currentDump = gofaDumpText

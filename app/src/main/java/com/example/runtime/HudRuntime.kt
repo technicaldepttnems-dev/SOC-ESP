@@ -34,6 +34,7 @@ import com.example.service.HudSyncService
 import com.example.service.RepinavBubble
 import com.example.service.ListenerStatus
 import com.example.service.NavigationNotificationHub
+import com.example.ui.components.GofaPopupEvent
 import com.example.ui.theme.AppThemeMode
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -103,6 +104,11 @@ object HudRuntime {
   private val _overspeedSimActive = MutableStateFlow(false)
   val overspeedSimActive: StateFlow<Boolean> = _overspeedSimActive.asStateFlow()
   private var overspeedSimJob: Job? = null
+
+  private val _simulatedPopup = MutableStateFlow<GofaPopupEvent?>(null)
+  val simulatedPopup: StateFlow<GofaPopupEvent?> = _simulatedPopup.asStateFlow()
+  private var simLimitIdx = 0
+  private var simCamIdx = 0
 
   private val _defaultVoiceStatus = MutableStateFlow(VoiceStatus())
   val voiceStatus: StateFlow<VoiceStatus>
@@ -629,6 +635,54 @@ object HudRuntime {
       )
     }
     pushHudNow(silent = true)
+  }
+
+  fun simulateSpeedLimitPopup() {
+    val limits = listOf(60, 80, 50, 100, 40)
+    var nextLimit = limits[simLimitIdx % limits.size]
+    simLimitIdx++
+    if (nextLimit == _hudState.value.speedLimit) {
+      nextLimit = limits[simLimitIdx % limits.size]
+      simLimitIdx++
+    }
+    val iconId = GofaIcons.speedIcon(nextLimit)
+    customSpeedActive = false
+    lastExternalAlertMs = System.currentTimeMillis()
+    _hudState.update { it.copy(speedLimit = nextLimit) }
+    if (iconId >= 0) {
+      _simulatedPopup.value = GofaPopupEvent(iconId = iconId, distanceMeters = 0)
+    }
+    pushHudNow(silent = true)
+    _toastMessage.value = "Mô phỏng biển tốc độ $nextLimit ${_hudState.value.speedUnit}"
+  }
+
+  fun simulateCameraPopup() {
+    val cams = listOf(
+      Triple("cam_speed", 200, "Camera tốc độ"),
+      Triple("cam_redlight", 300, "Camera phạt nguội"),
+      Triple("cam_ai", 250, "Camera AI"),
+      Triple("cam", 150, "Camera giám sát"),
+    )
+    val (name, dist, label) = cams[simCamIdx % cams.size]
+    simCamIdx++
+    val iconId = GofaIcons.NAMES.indexOf(name)
+    if (iconId < 0) return
+    customCamActive = false
+    lastExternalAlertMs = System.currentTimeMillis()
+    _hudState.update {
+      it.copy(
+        camIcon = iconId,
+        cameraAlert = GofaIcons.signType(iconId),
+        cameraDistanceMeters = dist,
+      )
+    }
+    _simulatedPopup.value = GofaPopupEvent(iconId = iconId, distanceMeters = dist)
+    pushHudNow(silent = true)
+    _toastMessage.value = "Mô phỏng $label ($dist m)"
+  }
+
+  fun dismissSimulatedPopup() {
+    _simulatedPopup.value = null
   }
 
   fun toggleOverspeedSimulation() {
