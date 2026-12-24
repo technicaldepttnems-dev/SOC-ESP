@@ -27,6 +27,9 @@ data class StoredSettings(
   val refreshIntervalMs: Int = 500,
   val keepScreenAwake: Boolean = true,
   val autoSync: Boolean = true,
+  val offset30: Int = 3,
+  val offset40: Int = 3,
+  val offset50: Int = 3,
   val espWifiIp: String = "192.168.4.1",
   val espWifiPort: Int = 80,
   val hudThemeCode: Int = 0,
@@ -48,6 +51,9 @@ class PreferencesRepository(private val context: Context) {
     val USE_IMPERIAL_DIST = booleanPreferencesKey("use_imperial_dist")
     val REFRESH_MS = intPreferencesKey("refresh_ms")
     val KEEP_AWAKE = booleanPreferencesKey("keep_awake")
+    val OFFSET_30 = intPreferencesKey("speed_offset_30")
+    val OFFSET_40 = intPreferencesKey("speed_offset_40")
+    val OFFSET_50 = intPreferencesKey("speed_offset_50")
     val AUTO_SYNC = booleanPreferencesKey("auto_sync")
     val WIFI_IP = stringPreferencesKey("wifi_ip")
     val WIFI_PORT = intPreferencesKey("wifi_port")
@@ -73,6 +79,9 @@ class PreferencesRepository(private val context: Context) {
       refreshIntervalMs = prefs[Keys.REFRESH_MS] ?: 500,
       keepScreenAwake = prefs[Keys.KEEP_AWAKE] ?: true,
       autoSync = prefs[Keys.AUTO_SYNC] ?: true,
+      offset30 = prefs[Keys.OFFSET_30] ?: 3,
+      offset40 = prefs[Keys.OFFSET_40] ?: 3,
+      offset50 = prefs[Keys.OFFSET_50] ?: 3,
       espWifiIp = prefs[Keys.WIFI_IP] ?: "192.168.4.1",
       espWifiPort = prefs[Keys.WIFI_PORT] ?: 80,
       hudThemeCode = prefs[Keys.HUD_THEME] ?: 0,
@@ -105,6 +114,15 @@ class PreferencesRepository(private val context: Context) {
 
   suspend fun updateKeepAwake(enabled: Boolean) {
     context.cydDataStore.edit { it[Keys.KEEP_AWAKE] = enabled }
+  }
+
+  suspend fun updateSpeedOffset(band: Int, value: Int) {
+    val key = when (band) {
+      0 -> Keys.OFFSET_30
+      1 -> Keys.OFFSET_40
+      else -> Keys.OFFSET_50
+    }
+    context.cydDataStore.edit { it[key] = value.coerceIn(-20, 20) }
   }
 
   suspend fun updateAutoSync(enabled: Boolean) {

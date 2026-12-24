@@ -408,6 +408,130 @@ fun HudScreen(
         }
       }
 
+      // Bù sai số tốc độ GPS theo từng dải
+      item {
+        CockpitCard {
+          SectionHeader(title = "Sai số tốc độ (km/h)", icon = Icons.Rounded.Speed)
+          Spacer(Modifier.height(8.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            SpeedOffsetField("30 – 40", appSettings.offset30, Modifier.weight(1f)) {
+              viewModel.updateSpeedOffset(0, it)
+            }
+            SpeedOffsetField("40 – 50", appSettings.offset40, Modifier.weight(1f)) {
+              viewModel.updateSpeedOffset(1, it)
+            }
+            SpeedOffsetField("Từ 50", appSettings.offset50, Modifier.weight(1f)) {
+              viewModel.updateSpeedOffset(2, it)
+            }
+          }
+          Spacer(Modifier.height(6.dp))
+          Text(
+            text = "Số được cộng vào tốc độ GPS (nhập số âm để trừ). Dưới 30 km/h vẫn cộng 3.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      }
+
+      // GPS Permission / Optional Quick Google Maps Card
+      item {
+        CockpitCard {
+          SectionHeader(
+            title = "GPS & Mở nhanh Maps / Gofa",
+            icon = Icons.Rounded.Map,
+            trailing = {
+              if (!hasLocationPerm) {
+                FilledTonalButton(
+                  onClick = {
+                    locationLauncher.launch(
+                      arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION,
+                      )
+                    )
+                  },
+                  modifier = Modifier.testTag("grant_gps_btn"),
+                ) {
+                  Text("Bật GPS", fontSize = 12.sp)
+                }
+              }
+            },
+          )
+          Spacer(Modifier.height(10.dp))
+          Text(
+            text = destination?.let {
+              val coords = if (it.latitude != null && it.longitude != null) {
+                " (${String.format(java.util.Locale.US, "%.4f, %.4f", it.latitude, it.longitude)})"
+              } else ""
+              "Điểm đến ghim sẵn: ${it.label}$coords"
+            } ?: "Mở nhanh Google Maps hoặc Gofa để nhập địa điểm dẫn đường trực tiếp. Khi đã cấp quyền đọc thông báo / bong bóng nổi, app sẽ tự động lấy dữ liệu sang ESP32.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Spacer(Modifier.height(10.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Button(
+              onClick = {
+                val target = destination ?: DestinationTarget(label = streetInput)
+                val uri = GoogleMapsShareParser.buildGoogleMapsLaunchUri(target)
+                val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                  setPackage("com.google.android.apps.maps")
+                }
+                val fallback = Intent(Intent.ACTION_VIEW, uri)
+                runCatching { context.startActivity(intent) }
+                  .onFailure { runCatching { context.startActivity(fallback) } }
+              },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("open_google_maps_btn"),
+            ) {
+              Icon(Icons.Rounded.Map, contentDescription = stringResource(R.string.cd_open_maps), modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Google Maps", maxLines = 1)
+            }
+            FilledTonalButton(
+              onClick = {
+                val launch = context.packageManager.getLaunchIntentForPackage("com.gofa.mobile")
+                if (launch != null) {
+                  launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  runCatching { context.startActivity(launch) }
+                } else {
+                  val storeIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://play.google.com/store/apps/details?id=com.gofa.mobile"),
+                  )
+                  runCatching { context.startActivity(storeIntent) }
+                }
+              },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("open_gofa_btn"),
+            ) {
+              Icon(Icons.Rounded.Navigation, contentDescription = stringResource(R.string.cd_open_gofa), modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Mở Gofa", maxLines = 1)
+            }
+          }
+          Spacer(Modifier.height(8.dp))
+          OutlinedButton(
+            onClick = { viewModel.pushHudNow(silent = false) },
+            modifier = Modifier
+              .fillMaxWidth()
+              .testTag("push_hud_btn"),
+          ) {
+            Icon(Icons.Rounded.Send, contentDescription = stringResource(R.string.cd_push_hud), modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Gửi ngay tới ESP32")
+          }
+        }
+      }
+
       // Voice Alert Speaker Card (Vietnamese TTS synced with ESP32 mute button)
       item {
         val voiceOn = !hud.voiceMuted
@@ -859,102 +983,6 @@ fun HudScreen(
         )
       }
 
-      // GPS Permission / Optional Quick Google Maps Card
-      item {
-        CockpitCard {
-          SectionHeader(
-            title = "GPS & Mở nhanh Maps / Gofa",
-            icon = Icons.Rounded.Map,
-            trailing = {
-              if (!hasLocationPerm) {
-                FilledTonalButton(
-                  onClick = {
-                    locationLauncher.launch(
-                      arrayOf(
-                        Manifest.permission.ACCESS_FINE_LOCATION,
-                        Manifest.permission.ACCESS_COARSE_LOCATION,
-                      )
-                    )
-                  },
-                  modifier = Modifier.testTag("grant_gps_btn"),
-                ) {
-                  Text("Bật GPS", fontSize = 12.sp)
-                }
-              }
-            },
-          )
-          Spacer(Modifier.height(10.dp))
-          Text(
-            text = destination?.let {
-              val coords = if (it.latitude != null && it.longitude != null) {
-                " (${String.format(java.util.Locale.US, "%.4f, %.4f", it.latitude, it.longitude)})"
-              } else ""
-              "Điểm đến ghim sẵn: ${it.label}$coords"
-            } ?: "Mở nhanh Google Maps hoặc Gofa để nhập địa điểm dẫn đường trực tiếp. Khi đã cấp quyền đọc thông báo / bong bóng nổi, app sẽ tự động lấy dữ liệu sang ESP32.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Spacer(Modifier.height(10.dp))
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Button(
-              onClick = {
-                val target = destination ?: DestinationTarget(label = streetInput)
-                val uri = GoogleMapsShareParser.buildGoogleMapsLaunchUri(target)
-                val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                  setPackage("com.google.android.apps.maps")
-                }
-                val fallback = Intent(Intent.ACTION_VIEW, uri)
-                runCatching { context.startActivity(intent) }
-                  .onFailure { runCatching { context.startActivity(fallback) } }
-              },
-              modifier = Modifier
-                .weight(1f)
-                .testTag("open_google_maps_btn"),
-            ) {
-              Icon(Icons.Rounded.Map, contentDescription = stringResource(R.string.cd_open_maps), modifier = Modifier.size(16.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Google Maps", maxLines = 1)
-            }
-            FilledTonalButton(
-              onClick = {
-                val launch = context.packageManager.getLaunchIntentForPackage("com.gofa.mobile")
-                if (launch != null) {
-                  launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                  runCatching { context.startActivity(launch) }
-                } else {
-                  val storeIntent = Intent(
-                    Intent.ACTION_VIEW,
-                    Uri.parse("https://play.google.com/store/apps/details?id=com.gofa.mobile"),
-                  )
-                  runCatching { context.startActivity(storeIntent) }
-                }
-              },
-              modifier = Modifier
-                .weight(1f)
-                .testTag("open_gofa_btn"),
-            ) {
-              Icon(Icons.Rounded.Navigation, contentDescription = stringResource(R.string.cd_open_gofa), modifier = Modifier.size(16.dp))
-              Spacer(Modifier.width(6.dp))
-              Text("Mở Gofa", maxLines = 1)
-            }
-          }
-          Spacer(Modifier.height(8.dp))
-          OutlinedButton(
-            onClick = { viewModel.pushHudNow(silent = false) },
-            modifier = Modifier
-              .fillMaxWidth()
-              .testTag("push_hud_btn"),
-          ) {
-            Icon(Icons.Rounded.Send, contentDescription = stringResource(R.string.cd_push_hud), modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Gửi ngay tới ESP32")
-          }
-        }
-      }
-
       // Quick Turn-by-Turn Controller Card
       item {
         CockpitCard {
@@ -1219,6 +1247,29 @@ fun HudScreen(
       },
     )
   }
+}
+
+@Composable
+private fun SpeedOffsetField(
+  label: String,
+  value: Int,
+  modifier: Modifier = Modifier,
+  onChange: (Int) -> Unit,
+) {
+  var text by remember(value) { mutableStateOf(value.toString()) }
+  OutlinedTextField(
+    value = text,
+    onValueChange = { input ->
+      if (input.matches(Regex("-?\\d{0,2}"))) {
+        text = input
+        input.toIntOrNull()?.let(onChange)
+      }
+    },
+    label = { Text(label, maxLines = 1) },
+    singleLine = true,
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+    modifier = modifier,
+  )
 }
 
 @Composable

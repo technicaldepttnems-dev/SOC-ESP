@@ -193,6 +193,29 @@ class NavOverlayAccessibilityService : AccessibilityService() {
     }
   }
 
+  private var lastGofaSeenMs = 0L
+
+  /**
+   * Gofa vừa xuất hiện trở lại (vắng ít nhất 8 giây) thì chạy lại dịch vụ nền.
+   * Gofa vẫn đang mở lúc bấm Dừng thì không tự bật lại ngay.
+   */
+  private fun trackGofaPresence() {
+    val now = SystemClock.elapsedRealtime()
+    val activePkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull().orEmpty()
+    val present = NavNotificationParser.isGofaPackage(activePkg) ||
+      runCatching { windows }.getOrNull().orEmpty().any {
+        NavNotificationParser.isGofaPackage(it.root?.packageName?.toString().orEmpty())
+      }
+    if (present) {
+      val reopened = lastGofaSeenMs == 0L || now - lastGofaSeenMs >= 8_000L
+      lastGofaSeenMs = now
+      if (reopened) HudRuntime.resumeForGofa(applicationContext)
+    } else if (activePkg == "com.android.systemui" && now - lastGofaSeenMs < 8_000L) {
+      // Đang kéo thanh thông báo (che mất Gofa): chưa tính là đã đóng Gofa
+      lastGofaSeenMs = now
+    }
+  }
+
   private val watchdog = object : Runnable {
     override fun run() {
       if (activeInstance !== this@NavOverlayAccessibilityService) return
@@ -200,6 +223,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
         val now = SystemClock.elapsedRealtime()
         // Một callback chụp màn hình bị mất sẽ làm kẹt OCR vĩnh viễn nếu không nhả cờ
         if (screenshotInFlight.get() && now - lastScreenshotMs > 6_000L) screenshotInFlight.set(false)
+        trackGofaPresence()
         scanInteractiveWindows(force = true, forceScreenshot = false)
         if (now - lastSignLayoutSeenMs > 5_000L && signs != GofaSigns()) {
           signs = GofaSigns()
