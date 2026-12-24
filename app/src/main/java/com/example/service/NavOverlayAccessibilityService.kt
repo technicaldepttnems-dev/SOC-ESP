@@ -11,6 +11,8 @@ import android.os.SystemClock
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import android.view.inputmethod.InputMethodManager
 import com.example.model.GofaIcons
 import com.example.model.GofaSigns
 import com.example.model.ManeuverType
@@ -194,6 +196,50 @@ class NavOverlayAccessibilityService : AccessibilityService() {
   }
 
   private var lastGofaSeenMs = 0L
+  private var cachedImePkgs: Set<String> = emptySet()
+  private var lastImeRefreshMs = 0L
+
+  private fun refreshImePackages(now: Long) {
+    if (now - lastImeRefreshMs < 60_000L && cachedImePkgs.isNotEmpty()) return
+    lastImeRefreshMs = now
+    cachedImePkgs = runCatching {
+      val imm = getSystemService(InputMethodManager::class.java)
+      imm?.enabledInputMethodList?.mapNotNull { it.packageName }?.toSet().orEmpty()
+    }.getOrDefault(emptySet())
+  }
+
+  private fun isIgnoredForegroundPackage(pkg: String, now: Long): Boolean {
+    if (pkg.isBlank() || pkg == packageName || pkg == "android" || pkg == "com.android.systemui") return true
+    refreshImePackages(now)
+    return pkg in cachedImePkgs
+  }
+
+  private fun updateForegroundAppForBubble(event: AccessibilityEvent?, now: Long) {
+    val activePkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull().orEmpty()
+    var resolved = activePkg.takeIf { !isIgnoredForegroundPackage(it, now) }
+
+    if (resolved == null && event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+      val evPkg = event.packageName?.toString().orEmpty()
+      if (!isIgnoredForegroundPackage(evPkg, now)) {
+        resolved = evPkg
+      }
+    }
+
+    if (resolved == null) {
+      resolved = runCatching {
+        windows.orEmpty()
+          .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+          .sortedByDescending { it.layer }
+          .firstNotNullOfOrNull { win ->
+            win.root?.packageName?.toString()?.takeIf { !isIgnoredForegroundPackage(it, now) }
+          }
+      }.getOrNull()
+    }
+
+    if (resolved != null) {
+      RepinavBubble.setForegroundPackage(applicationContext, resolved)
+    }
+  }
 
   /**
    * Gofa vừa xuất hiện trở lại (vắng ít nhất 8 giây) thì chạy lại dịch vụ nền.
@@ -223,6 +269,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
         val now = SystemClock.elapsedRealtime()
         // Một callback chụp màn hình bị mất sẽ làm kẹt OCR vĩnh viễn nếu không nhả cờ
         if (screenshotInFlight.get() && now - lastScreenshotMs > 6_000L) screenshotInFlight.set(false)
+        updateForegroundAppForBubble(null, now)
         trackGofaPresence()
         scanInteractiveWindows(force = true, forceScreenshot = false)
         if (now - lastSignLayoutSeenMs > 5_000L && signs != GofaSigns()) {
@@ -266,6 +313,12 @@ class NavOverlayAccessibilityService : AccessibilityService() {
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     val now = SystemClock.elapsedRealtime()
+    if (event != null &&
+      (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+        event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED)
+    ) {
+      runCatching { updateForegroundAppForBubble(event, now) }
+    }
     if (now - lastScanMs < 350L) return
     val eventPkg = event?.packageName?.toString().orEmpty()
     if (event != null &&
