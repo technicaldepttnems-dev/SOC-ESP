@@ -256,6 +256,20 @@ private fun BubbleCard() {
           com.example.service.RepinavBubble.setEnabled(context, it)
         },
       )
+      var autoA11y by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(com.example.service.AccessibilityAutoEnable.isOn(context))
+      }
+      androidx.compose.material3.Text(
+        if (com.example.service.AccessibilityAutoEnable.hasPermission(context)) "Tự bật lại Trợ năng"
+        else "Tự bật lại Trợ năng (chưa cấp quyền bằng adb)"
+      )
+      androidx.compose.material3.Switch(
+        checked = autoA11y,
+        onCheckedChange = {
+          autoA11y = it
+          com.example.service.AccessibilityAutoEnable.setOn(context, it)
+        },
+      )
       androidx.compose.material3.TextButton(onClick = {
         context.startActivity(
           android.content.Intent(

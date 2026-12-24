@@ -98,6 +98,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun rotateHudNext() = HudRuntime.rotateHudNext()
   fun setHudLayoutMode(mode: HudLayoutMode) = HudRuntime.setHudLayoutMode(mode)
   fun toggleHudLayoutMode() = HudRuntime.toggleHudLayoutMode()
+  fun updateSpeedOffset(band: Int, value: Int) = HudRuntime.updateSpeedOffset(band, value)
   fun toggleVoiceMuted() = HudRuntime.toggleVoiceMuted()
   fun testVoiceAlert() = HudRuntime.testVoiceAlert()
   fun toggleOverspeedSimulation() = HudRuntime.toggleOverspeedSimulation()

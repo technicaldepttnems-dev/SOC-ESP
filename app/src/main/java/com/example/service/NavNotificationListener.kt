@@ -426,6 +426,28 @@ class NavNotificationListener : NotificationListenerService() {
     processNotification(sbn)
   }
 
+  private val alertKeys = mutableSetOf<String>()
+  private var alertGoneMs = 0L
+
+  /** Gofa vừa được mở lại (thông báo mới sau khi vắng ít nhất 8 giây). */
+  private fun onAlertAppSeen(key: String) {
+    val reopened = alertKeys.isEmpty() &&
+      (alertGoneMs == 0L || android.os.SystemClock.elapsedRealtime() - alertGoneMs >= 8_000L)
+    alertKeys.add(key)
+    if (reopened) {
+      AccessibilityAutoEnable.ensure(applicationContext)
+      com.example.runtime.HudRuntime.resumeForGofa(applicationContext)
+    }
+  }
+
+  override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+    super.onNotificationRemoved(sbn)
+    val key = sbn?.key ?: return
+    if (alertKeys.remove(key) && alertKeys.isEmpty()) {
+      alertGoneMs = android.os.SystemClock.elapsedRealtime()
+    }
+  }
+
   private fun processNotification(sbn: StatusBarNotification?) {
     sbn ?: return
     val pkg = sbn.packageName ?: return
@@ -433,6 +455,7 @@ class NavNotificationListener : NotificationListenerService() {
     val isAlertApp = NavNotificationParser.isGofaPackage(pkg)
     // Strictly ignore all non-navigation apps immediately
     if (!isMaps && !isAlertApp) return
+    if (isAlertApp) onAlertAppSeen(sbn.key)
 
     val notification = sbn.notification ?: return
     val extras = notification.extras ?: return

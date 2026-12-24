@@ -23,6 +23,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onStart() {
     super.onStart()
+    com.example.service.AccessibilityAutoEnable.ensure(this)
     com.example.service.RepinavBubble.appVisible = true
     com.example.service.RepinavBubble.refresh(this)
     com.example.runtime.HudRuntime.init(applicationContext)

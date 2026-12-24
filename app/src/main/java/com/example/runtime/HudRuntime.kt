@@ -31,6 +31,7 @@ import com.example.model.OtaState
 import com.example.model.PacketLogEntry
 import com.example.model.RoadSignType
 import com.example.service.HudSyncService
+import com.example.service.RepinavBubble
 import com.example.service.ListenerStatus
 import com.example.service.NavigationNotificationHub
 import com.example.ui.theme.AppThemeMode
@@ -239,11 +240,11 @@ object HudRuntime {
       }
     }
 
-    // Real GPS telemetry with +3 km/h calibration offset while moving (+4 adjusted -1)
+    // Tốc độ GPS thực + sai số theo dải do người dùng nhập
     scope.launch {
       gpsEngine.telemetry.collect { gps ->
         val stored = _settings.value
-        val calibratedKmh = if (gps.speedKmh >= 1.0f) (gps.speedKmh + 3.0f).coerceAtLeast(0f) else 0f
+        val calibratedKmh = calibrateKmh(gps.speedKmh, stored)
         val displaySpeed = if (stored.useMph) (calibratedKmh * 0.621371f) else calibratedKmh
         val dest = _activeDestination.value
         var distVal = _hudState.value.distanceValue
@@ -475,6 +476,36 @@ object HudRuntime {
     bleClient.autoConnect()
   }
 
+  private fun calibrateKmh(rawKmh: Float, s: StoredSettings): Float {
+    if (rawKmh < 1.0f) return 0f
+    val offset = when {
+      rawKmh >= 50f -> s.offset50
+      rawKmh >= 40f -> s.offset40
+      rawKmh >= 30f -> s.offset30
+      else -> 3
+    }
+    return (rawKmh + offset).coerceAtLeast(0f)
+  }
+
+  fun updateSpeedOffset(band: Int, value: Int) {
+    scope.launch { prefsRepo.updateSpeedOffset(band, value) }
+  }
+
+  /** Gọi khi Gofa được mở lại: chạy lại dịch vụ nền + bong bóng sau khi đã bấm Dừng. */
+  fun resumeForGofa(context: Context) {
+    init(context)
+    if (_bgServiceRunning.value) return
+    bleClient.allowAutoConnect()
+    lastAutoConnectMs = 0L
+    runCatching { startBackgroundService(context) }.onFailure {
+      // Máy chặn khởi động dịch vụ từ nền: vẫn bật GPS và bong bóng
+      _bgServiceRunning.value = true
+      runCatching { gpsEngine.start() }
+    }
+    RepinavBubble.refresh(context)
+    ensureEspConnected()
+  }
+
   fun setBgServiceRunning(running: Boolean) {
     _bgServiceRunning.value = running
   }
@@ -635,7 +666,7 @@ object HudRuntime {
     _overspeedSimActive.value = false
     val gps = gpsEngine.telemetry.value
     val stored = _settings.value
-    val calibratedKmh = if (gps.speedKmh >= 1.0f) (gps.speedKmh + 3.0f).coerceAtLeast(0f) else 0f
+    val calibratedKmh = calibrateKmh(gps.speedKmh, stored)
     val restoreSpeed = if (stored.useMph) (calibratedKmh * 0.621371f).roundToInt() else calibratedKmh.roundToInt()
     _hudState.update { it.copy(speedValue = restoreSpeed) }
     pushHudNow(silent = true)

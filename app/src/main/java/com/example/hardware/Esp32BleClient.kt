@@ -69,6 +69,12 @@ class Esp32BleClient(private val context: Context) {
   @Volatile
   private var autoScanPending = false
 
+  /** Bỏ trạng thái "người dùng đã ngắt" để tự nối lại. */
+  fun allowAutoConnect() {
+    userDisconnected = false
+    reconnectAttempt = 0
+  }
+
   @SuppressLint("MissingPermission")
   fun autoConnect() {
     val state = _connectionState.value
