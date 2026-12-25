@@ -145,12 +145,12 @@ public:
 
     class ReadCb : public BLECharacteristicCallbacks {
         GofaHudBle* owner;
-        uint8_t bit;
+        uint8_t flagBit;
     public:
-        ReadCb(GofaHudBle* o, uint8_t b) : owner(o), bit(b) {}
+        ReadCb(GofaHudBle* o, uint8_t b) : owner(o), flagBit(b) {}
         void onRead(BLECharacteristic* pChar) override {
-            owner->disReadMask = owner->disReadMask | bit;
-            owner->disReadPending = owner->disReadPending | bit;
+            owner->disReadMask = owner->disReadMask | flagBit;
+            owner->disReadPending = owner->disReadPending | flagBit;
             owner->disReadTotal = owner->disReadTotal + 1;
         }
     };
