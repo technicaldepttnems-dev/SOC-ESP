@@ -906,9 +906,8 @@ object HudRuntime {
   }
 
   fun setHudLayoutMode(mode: HudLayoutMode) {
-    // Both Classic HUD & REPINAV default cleanly to 0° (240x320 portrait)
-    // so switching never reallocates the sprite on ESP32 and stays instant!
-    val targetRot = 0
+    // REPINAV defaults to 90° (320x240 landscape); Classic HUD defaults to 0° (240x320 portrait)
+    val targetRot = if (mode == HudLayoutMode.REPINAV) 1 else 0
     _hudState.update { it.copy(layoutMode = mode, rotation = targetRot) }
     scope.launch {
       prefsRepo.updateHudLayout(mode.code, _hudState.value.voiceMuted)
@@ -922,7 +921,7 @@ object HudRuntime {
     _touchPreviewPage.value = CydTouchPage.HUD
     sendConfigCommand()
     _toastMessage.value = if (mode == HudLayoutMode.REPINAV) {
-      "Đã chuyển sang giao diện REPINAV (0°)"
+      "Đã chuyển sang giao diện REPINAV (90°)"
     } else {
       "Đã quay lại Classic HUD (0°)"
     }

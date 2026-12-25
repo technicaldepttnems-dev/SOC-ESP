@@ -134,10 +134,10 @@ void loadSettings() {
     prefs.begin("cyd_hud", true);
     settings.theme = prefs.getUChar("theme", 0);
     settings.brightness = prefs.getUChar("bright", 88);
-    // Default Classic HUD orientation = 0 deg (Portrait 240x320)
-    settings.rotation = prefs.getUChar("rot", 0);
+    // Default REPINAV orientation = 90 deg (Landscape 320x240)
+    settings.rotation = prefs.getUChar("rot", 1);
     settings.autoDim = prefs.getBool("autoDim", false);
-    settings.uiStyle = prefs.getUChar("uiStyle", 0);
+    settings.uiStyle = prefs.getUChar("uiStyle", 1);
     settings.voiceMuted = prefs.getBool("voiceMute", false);
     settings.bleEnabled = prefs.getBool("bleEn", true);
     prefs.end();

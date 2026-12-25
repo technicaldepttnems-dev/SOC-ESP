@@ -225,9 +225,9 @@ data class HudState(
   val gpsLive: Boolean = false,
   val themePreset: HudThemePreset = HudThemePreset.OBSIDIAN_CYAN,
   val brightness: Int = 88,
-  val rotation: Int = 0, // 0 = 0° Portrait (240x320)
+  val rotation: Int = 1, // 1 = 90° Landscape (320x240)
   val autoDimLdr: Boolean = false,
-  val layoutMode: HudLayoutMode = HudLayoutMode.CLASSIC,
+  val layoutMode: HudLayoutMode = HudLayoutMode.REPINAV,
   val voiceMuted: Boolean = false,
   val clockText: String = "00:00",
   val bleEnabledOnCyd: Boolean = true,

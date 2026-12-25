@@ -30,9 +30,9 @@
 struct DeviceSettings {
     uint8_t  theme = 0;        // 0..3
     uint8_t  brightness = 88;  // 10..100
-    uint8_t  rotation = 0;     // 0 = Default Portrait 240x320 (0 deg)
+    uint8_t  rotation = 1;     // 1 = Default Landscape 320x240 (90 deg)
     bool     autoDim = false;
-    uint8_t  uiStyle = 0;      // 0 = Classic HUD, 1 = REPINAV
+    uint8_t  uiStyle = 1;      // 0 = Classic HUD, 1 = REPINAV
     bool     voiceMuted = false;
     bool     bleEnabled = true;
     uint32_t pairPin = 243208;

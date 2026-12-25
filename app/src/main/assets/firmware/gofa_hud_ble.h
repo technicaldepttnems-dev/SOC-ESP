@@ -534,13 +534,12 @@ public:
                 break;
             }
             case GOFA_CHAR_NAV_UUID: {
+                // Confirmed from live GOFA hex: f1=state (1=idle, 2=nav), f4=maneuver, f5=distance_m
                 uint32_t state = hasVar[1] ? fVar[1] : 0;
                 if (state == 2) {
-                    String road = hasStr[3] && fStr[3].length() > 0 ? fStr[3] : (hasStr[2] ? fStr[2] : "");
-                    if (road.length() > 0) {
-                        hud->streetVn = road;
-                        hud->street = road;
-                    }
+                    String road = (hasStr[3] && fStr[3].length() > 0) ? fStr[3] : (hasStr[2] ? fStr[2] : "");
+                    hud->streetVn = road;
+                    hud->street = road;
                     hud->maneuver = hasVar[4] ? maneuverFromGofa(fVar[4]) : 0;
                     if (hasVar[5]) {
                         uint32_t d = fVar[5];
@@ -551,13 +550,16 @@ public:
                             hud->distValue = (int32_t)d;
                             hud->distUnit = "m";
                         }
+                    } else {
+                        hud->distValue = 0;
+                        hud->distUnit = "m";
                     }
                 } else {
-                    if (hasStr[2] && fStr[2].length() > 0) {
-                        hud->streetVn = fStr[2];
-                        hud->street = fStr[2];
-                    }
+                    hud->streetVn = hasStr[2] ? fStr[2] : "";
+                    hud->street = hud->streetVn;
+                    hud->maneuver = 0;
                     hud->distValue = 0;
+                    hud->distUnit = "m";
                 }
                 break;
             }
