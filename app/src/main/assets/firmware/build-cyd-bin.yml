@@ -29,16 +29,13 @@ jobs:
         run: |
           pip install --upgrade platformio esptool
 
-      - name: Build & merge ILI9341 (1 cổng Micro-USB)
-        run: pio run -e cyd_ili9341
-
       - name: Build & merge ST7789 (2 cổng USB-C + Micro)
         run: pio run -e cyd_st7789
 
       - name: Upload merged 0x0 & wireless BLE OTA BIN files
         uses: actions/upload-artifact@v4
         with:
-          name: CYD_MapMirror_Bins
+          name: CYD_MapMirror_ST7789_Bins
           path: |
             esp32_firmware/CYD_MapMirror_*_0x0.bin
             esp32_firmware/CYD_MapMirror_*_ota.bin

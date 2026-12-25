@@ -223,7 +223,7 @@ public:
         dis->start();
 
         // 2) GOFA Data Service (0x2A60) — accept WRITE and WRITE_NR
-        BLEService* gofa = server->createService(BLEUUID(GOFA_SERVICE_UUID), 20);
+        BLEService* gofa = server->createService(BLEUUID(GOFA_SERVICE_UUID), (uint32_t)20);
         const uint16_t writeChars[] = {
             GOFA_CHAR_SIGNS_UUID,
             GOFA_CHAR_SPEED_UUID,
@@ -567,9 +567,9 @@ public:
         uint8_t pending = disReadPending;
         if (pending != 0) {
             disReadPending = 0;
-            if (pending & 0x01) Serial.println("[GOFA-HUD] DIS READ 0x2A26 (FW=" GOFA_FW_VER_STR ")");
-            if (pending & 0x02) Serial.println("[GOFA-HUD] DIS READ 0x2A27 (HW=" GOFA_HW_VER_STR ")");
-            if (pending & 0x04) Serial.println("[GOFA-HUD] DIS READ 0x2A24 (Model=" GOFA_MODEL_STR ")");
+            if (pending & 0x01) Serial.println("[GOFA-HUD] DIS READ 0x2A26 (FW=G1.1.2)");
+            if (pending & 0x02) Serial.println("[GOFA-HUD] DIS READ 0x2A27 (HW=CYD-REV1)");
+            if (pending & 0x04) Serial.println("[GOFA-HUD] DIS READ 0x2A24 (Model=CYD-HUD)");
             if (pending & 0x08) Serial.println("[GOFA-HUD] DIS READ 0x2A3F (Err=0x00)");
         }
         RawPacket pkt;
