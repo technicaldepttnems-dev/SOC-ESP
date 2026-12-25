@@ -117,8 +117,8 @@ public:
     }
 
     void enqueue(uint16_t charUuid, const uint8_t* ptr, size_t len) {
-        if (!ptr || len == 0) return;
         size_t copyLen = (len > MAX_PKT_LEN) ? MAX_PKT_LEN : len;
+        if (copyLen > 0 && !ptr) return;
         portENTER_CRITICAL(&qMux);
         int next = (qHead + 1) % QUEUE_SIZE;
         if (next == qTail) {
@@ -126,7 +126,9 @@ public:
         }
         queue[qHead].charUuid = charUuid;
         queue[qHead].len = (uint8_t)copyLen;
-        memcpy(queue[qHead].data, ptr, copyLen);
+        if (copyLen > 0) {
+            memcpy(queue[qHead].data, ptr, copyLen);
+        }
         qHead = next;
         portEXIT_CRITICAL(&qMux);
     }
@@ -164,13 +166,12 @@ public:
             owner->writeCbCount = owner->writeCbCount + 1;
             owner->lastWriteUuid = uuid16;
             std::string raw = pChar->getValue();
-            if (!raw.empty()) {
-                owner->enqueue(
-                    uuid16,
-                    reinterpret_cast<const uint8_t*>(raw.data()),
-                    raw.size()
-                );
-            }
+            // 0-byte writes are valid proto3 all-default messages (e.g. speed = 0 on 0x3031)
+            owner->enqueue(
+                uuid16,
+                raw.empty() ? nullptr : reinterpret_cast<const uint8_t*>(raw.data()),
+                raw.size()
+            );
         }
     };
 
@@ -525,6 +526,9 @@ public:
                     hud->gpsLive = true;
                 } else if (firstFloat >= 0.0f && firstFloat < 300.0f) {
                     hud->speed = firstFloat;
+                    hud->gpsLive = true;
+                } else if (pkt.len == 0) {
+                    hud->speed = 0.0f;
                     hud->gpsLive = true;
                 }
                 break;
