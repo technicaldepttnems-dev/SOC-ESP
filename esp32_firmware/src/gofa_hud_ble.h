@@ -548,6 +548,11 @@ public:
                 break;
             }
             case GOFA_CHAR_NAV_UUID: {
+                // Keep Google Maps turn-by-turn from APK intact when active (<15s old)
+                bool apkNavFresh = (hud->lastApkNavMs > 0 && (millis() - hud->lastApkNavMs) < 15000UL);
+                if (apkNavFresh) {
+                    break;
+                }
                 // Confirmed from live GOFA hex: f1=state (1=idle, 2=nav), f4=maneuver, f5=distance_m
                 uint32_t state = hasVar[1] ? fVar[1] : 0;
                 if (state == 2) {

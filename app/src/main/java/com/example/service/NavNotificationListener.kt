@@ -444,11 +444,8 @@ class NavNotificationListener : NotificationListenerService() {
   private fun processNotification(sbn: StatusBarNotification?) {
     sbn ?: return
     val pkg = sbn.packageName ?: return
-    val isMaps = NavNotificationParser.isGoogleMapsPackage(pkg)
-    val isAlertApp = NavNotificationParser.isGofaPackage(pkg)
-    // Strictly ignore all non-navigation apps immediately
-    if (!isMaps && !isAlertApp) return
-    if (isAlertApp) onAlertAppSeen(sbn.key)
+    // APK only forwards Google Maps turn-by-turn directions; GOFA connects directly to ESP32 over BLE.
+    if (!NavNotificationParser.isGoogleMapsPackage(pkg)) return
 
     val notification = sbn.notification ?: return
     val extras = notification.extras ?: return
@@ -474,20 +471,15 @@ class NavNotificationListener : NotificationListenerService() {
     val combinedRaw = listOf(title, text, subText)
       .filter { it.isNotBlank() }
       .joinToString(" | ")
-    val appLabel = if (isMaps) "Google Maps" else NavNotificationParser.alertAppLabel(pkg)
     NavigationNotificationHub.emitRawDiagnostic(
       pkg = pkg,
-      appLabel = appLabel,
+      appLabel = "Google Maps",
       summary = combinedRaw,
       timestamp = NavNotificationParser.nowText(),
-      isAlertApp = isAlertApp,
+      isAlertApp = false,
     )
 
-    val parsed = if (isMaps) {
-      NavNotificationParser.parseGoogleMaps(pkg, title, text, subText)
-    } else {
-      NavNotificationParser.parseGofa(pkg, title, text, subText)
-    }
+    val parsed = NavNotificationParser.parseGoogleMaps(pkg, title, text, subText)
     if (parsed != null) {
       NavigationNotificationHub.emitUpdate(parsed)
     }

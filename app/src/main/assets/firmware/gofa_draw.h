@@ -1,4 +1,4 @@
-// Ve bien Gofa va popup phong to 3 giay (ro net, co tieu de tieng Viet va vien mau noi bat)
+// Ve bien Gofa va popup phong to (3s khi 1 bien, 2s/bien khi nhieu bien lien tiep)
 #pragma once
 #include <Arduino.h>
 #include <TFT_eSPI.h>
@@ -85,13 +85,17 @@ public:
         if (d.camIcon != lastCam) { push(d.camIcon); lastCam = d.camIcon; }
         if (d.signIcon != lastSign) { push(d.signIcon); lastSign = d.signIcon; }
 
-        if (current >= 0 && millis() - startMs >= 3000UL) {
-            current = -1;
-            if (count == 0) { finished = true; return false; }
+        if (current >= 0) {
+            unsigned long showMs = burstMulti ? 2000UL : 3000UL;
+            if (millis() - startMs >= showMs) {
+                current = -1;
+                if (count == 0) { burstMulti = false; finished = true; return false; }
+            }
         }
         bool fresh = false;
         if (current < 0) {
-            if (count == 0) return false;
+            if (count == 0) { burstMulti = false; return false; }
+            if (count > 1) burstMulti = true;
             current = queue[0];
             for (int i = 1; i < count; i++) queue[i - 1] = queue[i];
             count--;
@@ -145,13 +149,18 @@ public:
         }
         return true;
     }
-    void dismiss() { current = -1; count = 0; }
+    void dismiss() { current = -1; count = 0; burstMulti = false; }
 
 private:
-    void push(int id) { if (id >= 0 && count < 4) queue[count++] = id; }
+    void push(int id) {
+        if (id < 0 || count >= 4) return;
+        queue[count++] = id;
+        if (current >= 0 || count > 1) burstMulti = true;
+    }
     int queue[4] = {0, 0, 0, 0};
     int count = 0;
     int current = -1;
+    bool burstMulti = false;
     uint16_t lastLimit = 60;
     int lastCam = -1, lastSign = -1;
     int32_t lastDist = -1;

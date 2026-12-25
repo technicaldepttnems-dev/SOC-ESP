@@ -268,6 +268,29 @@ data class HudState(
       put("cl", clockText)
     }.toString()
   }
+
+  /** Payload sent over BLE UART to ESP32: Google Maps turn-by-turn + display settings only (GOFA owns speed/signs). */
+  fun toNavOnlyJson(asciiStreet: String, streetUtf8: String = ""): String {
+    return JSONObject().apply {
+      put("t", "hud")
+      put("m", maneuver.code)
+      put("d", distanceValue)
+      put("du", distanceUnit)
+      put("dp", String.format(java.util.Locale.US, "%.2f", distanceProgress.coerceIn(0f, 1f)).toDouble())
+      put("h", String.format(java.util.Locale.US, "%.1f", headingDeg).toDouble())
+      put("b", String.format(java.util.Locale.US, "%.1f", bearingDeg).toDouble())
+      put("st", asciiStreet.take(28))
+      put("sv", streetUtf8.take(36))
+      put("eta", etaText)
+      put("rm", remainingText)
+      put("th", themePreset.code)
+      put("br", brightness)
+      put("rt", rotation)
+      put("ad", if (autoDimLdr) 1 else 0)
+      put("ui", layoutMode.code)
+      put("vm", if (voiceMuted) 1 else 0)
+    }.toString()
+  }
 }
 
 data class FirmwareFileInfo(

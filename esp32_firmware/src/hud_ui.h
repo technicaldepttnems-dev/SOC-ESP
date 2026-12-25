@@ -80,6 +80,7 @@ struct HudData {
     String   clockText = "--:--";
     int8_t   camIcon = -1;        // anh bien Gofa (-1 = khong co)
     int8_t   signIcon = -1;
+    unsigned long lastApkNavMs = 0; // timestamp of last active Google Maps nav update from APK
 };
 
 class HudUiRenderer {

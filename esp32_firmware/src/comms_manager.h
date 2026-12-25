@@ -625,47 +625,50 @@ public:
         const char* type = doc["t"] | "hud";
 
         if (strcmp(type, "hud") == 0 && hud) {
-            if (doc["m"].is<int>())  hud->maneuver = constrain((int)doc["m"], 0, 9);
-            if (doc["d"].is<int>())  hud->distValue = doc["d"];
+            // Speed, speed limit, cameras, road signs, GPS live & clock are owned strictly by GOFA BLE (0x2A60).
+            // APK BLE UART only supplies Google Maps turn-by-turn navigation & device settings.
+            bool hasNavContent = false;
+            if (doc["m"].is<int>()) {
+                int mv = constrain((int)doc["m"], 0, 9);
+                hud->maneuver = mv;
+                if (mv != 0) hasNavContent = true;
+            }
+            if (doc["d"].is<int>()) {
+                int dv = max(0, (int)doc["d"]);
+                hud->distValue = dv;
+                if (dv > 0) hasNavContent = true;
+            }
             if (doc["du"].is<const char*>()) hud->distUnit = doc["du"].as<String>();
             if (doc["dp"].is<float>() || doc["dp"].is<int>()) hud->distProgress = doc["dp"];
-            if (doc["s"].is<float>() || doc["s"].is<int>())   hud->speed = doc["s"];
-            if (doc["u"].is<const char*>())  hud->speedUnit = doc["u"].as<String>();
-            if (doc["sl"].is<int>()) hud->speedLimit = constrain((int)doc["sl"], 0, 200);
-            bool hasCmKey = doc["cm"].is<int>();
-            if (hasCmKey) {
-                hud->cameraAlert = constrain((int)doc["cm"], 0, 2);
-            }
-            if (doc["cd"].is<int>()) {
-                hud->cameraDist = max(0, (int)doc["cd"]);
-            }
-            if (doc["sg"].is<int>()) {
-                uint8_t sgVal = constrain((int)doc["sg"], 0, 15);
-                if (!hasCmKey && (sgVal == 1 || sgVal == 2)) {
-                    hud->cameraAlert = sgVal;
-                    hud->roadSign = 0;
-                    if (doc["sd"].is<int>() && !doc["cd"].is<int>()) {
-                        hud->cameraDist = max(0, (int)doc["sd"]);
-                    }
-                } else {
-                    hud->roadSign = (sgVal == 1 || sgVal == 2) ? 0 : sgVal;
-                }
-            }
-            if (doc["sd"].is<int>() && (hasCmKey || hud->roadSign != 0)) {
-                hud->signDist = max(0, (int)doc["sd"]);
-            } else if (doc["sd"].is<int>() && !doc["cd"].is<int>() && hud->roadSign == 0) {
-                hud->signDist = max(0, (int)doc["sd"]);
-            }
             if (doc["h"].is<float>() || doc["h"].is<int>())   hud->headingDeg = doc["h"];
             if (doc["b"].is<float>() || doc["b"].is<int>())   hud->bearingDeg = doc["b"];
-            if (doc["st"].is<const char*>()) hud->street = doc["st"].as<String>();
-            if (doc["sv"].is<const char*>()) hud->streetVn = doc["sv"].as<String>();
-            if (doc["eta"].is<const char*>()) hud->eta = doc["eta"].as<String>();
-            if (doc["rm"].is<const char*>()) hud->remain = doc["rm"].as<String>();
-            if (doc["gps"].is<int>()) hud->gpsLive = ((int)doc["gps"] == 1);
-            if (doc["cl"].is<const char*>()) hud->clockText = doc["cl"].as<String>();
-            if (doc["ci"].is<int>()) hud->camIcon = constrain((int)doc["ci"], -1, 26);
-            if (doc["si"].is<int>()) hud->signIcon = constrain((int)doc["si"], -1, 26);
+            if (doc["st"].is<const char*>()) {
+                String st = doc["st"].as<String>();
+                hud->street = st;
+                if (st.length() > 0) hasNavContent = true;
+            }
+            if (doc["sv"].is<const char*>()) {
+                String sv = doc["sv"].as<String>();
+                hud->streetVn = sv;
+                if (sv.length() > 0) hasNavContent = true;
+            }
+            if (doc["eta"].is<const char*>()) {
+                String eta = doc["eta"].as<String>();
+                hud->eta = eta;
+                if (eta.length() > 0 && eta != "--:--") hasNavContent = true;
+            }
+            if (doc["rm"].is<const char*>()) {
+                String rm = doc["rm"].as<String>();
+                hud->remain = rm;
+                if (rm.length() > 0 && rm != "--") hasNavContent = true;
+            }
+            if (hasNavContent) {
+                hud->lastApkNavMs = millis();
+            }
+            if (doc["cl"].is<const char*>() && !hud->gofaConnected &&
+                (hud->clockText == "--:--" || hud->clockText == "00:00" || hud->clockText.length() == 0)) {
+                hud->clockText = doc["cl"].as<String>();
+            }
 
             bool cfgDirty = false;
             if (doc["th"].is<int>() && settings->theme != (uint8_t)constrain((int)doc["th"], 0, 3)) {

@@ -405,49 +405,10 @@ object HudRuntime {
       }
     }
 
-    scope.launch {
-      var previous = GofaSigns()
-      NavigationNotificationHub.gofaSigns.collect { s ->
-        if (s == previous) return@collect
-        val hadCam = previous.camIcon >= 0
-        val hadSign = previous.signIcon >= 0
-        previous = s
-        if (!_settings.value.autoReadNotifications) return@collect
-        lastExternalAlertMs = System.currentTimeMillis()
-        if (s.camIcon >= 0) customCamActive = false
-        if (s.signIcon >= 0) customSignActive = false
-        _hudState.update {
-          var next = it
-          if (s.camIcon >= 0 || hadCam) {
-            next = next.copy(
-              camIcon = s.camIcon,
-              cameraAlert = GofaIcons.signType(s.camIcon),
-              cameraDistanceMeters = s.camDist,
-            )
-          }
-          if (s.signIcon >= 0 || hadSign) {
-            next = next.copy(
-              signIcon = s.signIcon,
-              roadSign = GofaIcons.signType(s.signIcon),
-              signDistanceMeters = s.signDist,
-            )
-          }
-          next
-        }
-        pushHudNow(silent = true)
-      }
-    }
-
-    // Auto-read navigation notifications from Google Maps, VietMap Live, Gofa, WYN
+    // Auto-read Google Maps turn-by-turn navigation only (GOFA connects directly to ESP32 via BLE).
     scope.launch {
       NavigationNotificationHub.latestEvent.collect { update ->
-        if (update == null || !_settings.value.autoReadNotifications) return@collect
-        if (update.source == "GOFA") {
-          lastExternalAlertMs = System.currentTimeMillis()
-          if (update.cameraAlert != null) customCamActive = false
-          if (update.roadSign != null) customSignActive = false
-          if (update.speedLimit != null) customSpeedActive = false
-        }
+        if (update == null || update.source != "MAPS" || !_settings.value.autoReadNotifications) return@collect
         _hudState.update { current ->
           val nextDistVal = update.turnDistValue ?: current.distanceValue
           val nextDistUnit = update.turnDistUnit ?: current.distanceUnit
@@ -470,11 +431,6 @@ object HudRuntime {
             streetLabel = update.streetLabel?.takeIf { it.isNotBlank() } ?: current.streetLabel,
             etaText = update.etaText ?: current.etaText,
             remainingText = update.remainText ?: current.remainingText,
-            speedLimit = update.speedLimit ?: current.speedLimit,
-            roadSign = update.roadSign ?: current.roadSign,
-            signDistanceMeters = update.signDistMeters ?: current.signDistanceMeters,
-            cameraAlert = update.cameraAlert ?: current.cameraAlert,
-            cameraDistanceMeters = update.cameraDistMeters ?: current.cameraDistanceMeters,
           )
         }
         pushHudNow(silent = true)
@@ -1038,7 +994,7 @@ object HudRuntime {
     } else {
       java.text.Normalizer.normalize(rawStreet, java.text.Normalizer.Form.NFC).take(36)
     }
-    val json = h.toCompactJson(asciiStreet, vnStreet)
+    val json = h.toNavOnlyJson(asciiStreet, vnStreet)
     sendRawPayload(json, silent = silent)
   }
 

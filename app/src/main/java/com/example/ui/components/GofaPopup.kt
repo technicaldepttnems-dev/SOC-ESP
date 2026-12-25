@@ -104,7 +104,7 @@ private data class AlertSnapshot(
 )
 
 /**
- * Enlarged 3-second Gofa-style alert popup for speed limit changes, road signs, and cameras.
+ * Enlarged Gofa-style alert popup (3s for a single sign, 2s per sign when multiple signs arrive).
  * Shows a dimmed scrim, crisp vector Gofa sign, bold Vietnamese title, distance pill,
  * and live current speed. Tap anywhere on the popup to dismiss immediately.
  */
@@ -114,7 +114,18 @@ fun GofaAlertPopup(hud: HudState, iconSize: Dp, modifier: Modifier = Modifier) {
   var shown by remember { mutableStateOf<QueuedGofaAlert?>(null) }
 
   LaunchedEffect(Unit) {
-    val queue = Channel<QueuedGofaAlert>(8)
+    val queue = ArrayDeque<QueuedGofaAlert>()
+    val wake = Channel<Unit>(Channel.CONFLATED)
+    var burstMulti = false
+
+    fun enqueue(alert: QueuedGofaAlert) {
+      if (queue.size < 8) {
+        queue.addLast(alert)
+        if (shown != null || queue.size > 1) burstMulti = true
+        wake.trySend(Unit)
+      }
+    }
+
     launch {
       var prev: AlertSnapshot? = null
       snapshotFlow {
@@ -131,28 +142,42 @@ fun GofaAlertPopup(hud: HudState, iconSize: Dp, modifier: Modifier = Modifier) {
         prev?.let { old ->
           if (now.speedLimit != old.speedLimit && now.speedLimit > 0) {
             GofaIcons.speedIcon(now.speedLimit).takeIf { it >= 0 }?.let {
-              queue.trySend(QueuedGofaAlert(iconId = it, initialDistance = 0))
+              enqueue(QueuedGofaAlert(iconId = it, initialDistance = 0))
             }
           }
 
           val newCamId = if (now.camIcon >= 0) now.camIcon else gofaFallbackIconId(now.camAlert)
           val oldCamId = if (old.camIcon >= 0) old.camIcon else gofaFallbackIconId(old.camAlert)
           if (newCamId >= 0 && newCamId != oldCamId) {
-            queue.trySend(QueuedGofaAlert(iconId = newCamId, initialDistance = now.camDist))
+            enqueue(QueuedGofaAlert(iconId = newCamId, initialDistance = now.camDist))
           }
 
           val newSignId = if (now.signIcon >= 0) now.signIcon else gofaFallbackIconId(now.roadSign)
           val oldSignId = if (old.signIcon >= 0) old.signIcon else gofaFallbackIconId(old.roadSign)
           if (newSignId >= 0 && newSignId != oldSignId) {
-            queue.trySend(QueuedGofaAlert(iconId = newSignId, initialDistance = now.signDist))
+            enqueue(QueuedGofaAlert(iconId = newSignId, initialDistance = now.signDist))
           }
         }
         prev = now
       }
     }
-    for (alert in queue) {
+
+    while (true) {
+      if (queue.isEmpty()) {
+        burstMulti = false
+        wake.receive()
+        continue
+      }
+      if (queue.size > 1) burstMulti = true
+      val alert = queue.removeFirst()
       shown = alert
-      delay(3_000L)
+      val startedAt = System.currentTimeMillis()
+      while (shown === alert) {
+        val showMs = if (burstMulti || queue.isNotEmpty()) 2_000L else 3_000L
+        val elapsed = System.currentTimeMillis() - startedAt
+        if (elapsed >= showMs) break
+        delay((showMs - elapsed).coerceAtMost(150L))
+      }
       if (shown === alert) shown = null
     }
   }
