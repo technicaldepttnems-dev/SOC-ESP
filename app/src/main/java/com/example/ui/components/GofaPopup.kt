@@ -152,7 +152,7 @@ fun GofaAlertPopup(hud: HudState, iconSize: Dp, modifier: Modifier = Modifier) {
     }
     for (alert in queue) {
       shown = alert
-      delay(3_200L)
+      delay(3_000L)
       if (shown === alert) shown = null
     }
   }
@@ -192,7 +192,7 @@ fun GofaAlertPopupOverlay(
 ) {
   LaunchedEffect(event?.seq) {
     if (event != null) {
-      delay(3_200L)
+      delay(3_000L)
       onDismiss()
     }
   }

@@ -186,11 +186,11 @@ public:
         if (currentScreen == SCR_HUD) {
             if (cfg.uiStyle == 1) {
                 int topY = (w > h) ? 30 : 34;
-                // Top-right green Layers button -> switch cleanly back to Classic HUD (0 deg!)
+                // Top-right green Layers button -> switch cleanly to Classic HUD (90 deg)
                 if (inRect(tx, ty, w - 50, topY, 48, 42)) {
                     cfg.uiStyle = 0;
-                    cfg.rotation = 0;
-                    if (onRotate) onRotate(0);
+                    cfg.rotation = 1;
+                    if (onRotate) onRotate(1);
                     return true;
                 }
                 // Second right gray Speaker button -> toggle mute
@@ -205,8 +205,15 @@ public:
                 }
                 return false;
             }
+            // Classic HUD: green Layers button switches back to REPINAV (90 deg)
+            if (inRect(tx, ty, w - 82, 0, 44, 40)) {
+                cfg.uiStyle = 1;
+                cfg.rotation = 1;
+                if (onRotate) onRotate(1);
+                return true;
+            }
             // Classic HUD: Top-right gear opens settings
-            if (tx > w - 56 && ty < 48) {
+            if (tx >= w - 38 && ty < 42) {
                 currentScreen = SCR_SETTINGS;
                 return false;
             }
@@ -233,7 +240,7 @@ public:
             }
             if (inRect(tx, ty, 10, row2Y, cw, ch)) {
                 cfg.uiStyle = (cfg.uiStyle == 1) ? 0 : 1;
-                if (cfg.uiStyle == 0) cfg.rotation = 0;
+                cfg.rotation = 1;
                 currentScreen = SCR_HUD;
                 if (onRotate) onRotate(cfg.rotation);
                 return true;
@@ -289,12 +296,14 @@ public:
             int uw = (w - 26) / 2;
             if (inRect(tx, ty, 10, 206, uw, 28)) {
                 cfg.uiStyle = 0;
-                cfg.rotation = 0;
-                if (onRotate) onRotate(0);
+                cfg.rotation = 1;
+                if (onRotate) onRotate(1);
                 return true;
             }
             if (inRect(tx, ty, 16 + uw, 206, uw, 28)) {
                 cfg.uiStyle = 1;
+                cfg.rotation = 1;
+                if (onRotate) onRotate(1);
                 return true;
             }
         }

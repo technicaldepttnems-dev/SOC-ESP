@@ -33,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.BrightnessMedium
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Wifi
@@ -201,6 +202,7 @@ fun CydDisplayPreview(
                 bleConnected = bleConnected,
                 wifiConnected = wifiConnected,
                 landscape = landscape,
+                onToggleLayout = onToggleLayout,
                 onOpenSettings = { onSelectPage(CydTouchPage.SETTINGS) },
               )
               else -> CydTouchSettingsOverlay(
@@ -250,6 +252,7 @@ private fun CydHudContent(
   bleConnected: Boolean,
   wifiConnected: Boolean,
   landscape: Boolean,
+  onToggleLayout: () -> Unit,
   onOpenSettings: () -> Unit,
 ) {
   val th = hud.themePreset
@@ -278,24 +281,47 @@ private fun CydHudContent(
         fontSize = 11.sp,
         color = th.textMain,
       )
-      Box(
-        modifier = Modifier
-          .testTag("cyd_preview_settings_btn")
-          .minimumInteractiveComponentSize()
-          .size(width = 34.dp, height = 22.dp)
-          .clip(RoundedCornerShape(6.dp))
-          .background(th.surfaceAlt)
-          .border(0.8.dp, th.border, RoundedCornerShape(6.dp))
-          .clickable(onClick = onOpenSettings)
-          .semantics { contentDescription = "Mở cài đặt cảm ứng ESP32" },
-        contentAlignment = Alignment.Center,
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
       ) {
-        Icon(
-          imageVector = Icons.Rounded.Settings,
-          contentDescription = stringResource(R.string.cd_open_touch_settings),
-          tint = th.primary,
-          modifier = Modifier.size(14.dp),
-        )
+        Box(
+          modifier = Modifier
+            .testTag("cyd_preview_layers_btn")
+            .minimumInteractiveComponentSize()
+            .size(width = 30.dp, height = 22.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(Color(0xFF0F8A4D))
+            .clickable(onClick = onToggleLayout)
+            .semantics { contentDescription = "Chuyển sang giao diện REPINAV" },
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Layers,
+            contentDescription = "Chuyển sang giao diện REPINAV",
+            tint = Color.White,
+            modifier = Modifier.size(14.dp),
+          )
+        }
+        Box(
+          modifier = Modifier
+            .testTag("cyd_preview_settings_btn")
+            .minimumInteractiveComponentSize()
+            .size(width = 32.dp, height = 22.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(th.surfaceAlt)
+            .border(0.8.dp, th.border, RoundedCornerShape(6.dp))
+            .clickable(onClick = onOpenSettings)
+            .semantics { contentDescription = "Mở cài đặt cảm ứng ESP32" },
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Settings,
+            contentDescription = stringResource(R.string.cd_open_touch_settings),
+            tint = th.primary,
+            modifier = Modifier.size(14.dp),
+          )
+        }
       }
     }
     Box(

@@ -56,6 +56,7 @@ public:
     volatile bool logConnectPending = false;
     volatile bool logDisconnectPending = false;
     char lastConnAddr[20] = "";
+    int32_t gofaConnId = -1;
 
     static constexpr int DIAG_Q_SIZE = 16;
     struct BleDiagEvent {
@@ -206,6 +207,10 @@ public:
                     Serial.printf("[t=%lu][GATTS] DISCONNECT id=%u reason=0x%02X (%s) peer=%02X:%02X:%02X:%02X:%02X:%02X\n",
                                   (unsigned long)ev.tsMs, ev.connId, ev.evVal, discReasonText(ev.evVal),
                                   ev.bda[0], ev.bda[1], ev.bda[2], ev.bda[3], ev.bda[4], ev.bda[5]);
+                    if (gofaConnId == (int32_t)ev.connId || activeClients == 0) {
+                        gofaConnId = -1;
+                        if (hud) hud->gofaConnected = false;
+                    }
                     break;
                 case 3:
                     Serial.printf("[t=%lu][GATTS] MTU id=%u mtu=%u\n",
@@ -214,11 +219,19 @@ public:
                 case 4:
                     Serial.printf("[t=%lu][GATTS] READ id=%u hdl=%u rsp=%u\n",
                                   (unsigned long)ev.tsMs, ev.connId, ev.hdl, ev.evFlags & 1);
+                    if (gofaBle.isGofaHandle(ev.hdl)) {
+                        gofaConnId = (int32_t)ev.connId;
+                        if (hud) hud->gofaConnected = true;
+                    }
                     break;
                 case 5:
                     Serial.printf("[t=%lu][GATTS] WRITE id=%u hdl=%u len=%u rsp=%u prep=%u b=%02X%02X\n",
                                   (unsigned long)ev.tsMs, ev.connId, ev.hdl, ev.evVal,
                                   ev.evFlags & 1, (ev.evFlags >> 1) & 1, ev.b0, ev.b1);
+                    if (gofaBle.isGofaHandle(ev.hdl)) {
+                        gofaConnId = (int32_t)ev.connId;
+                        if (hud) hud->gofaConnected = true;
+                    }
                     break;
                 case 6:
                     Serial.printf("[t=%lu][GAP] CONN_PARAMS st=%u int=%u lat=%u tout=%u\n",

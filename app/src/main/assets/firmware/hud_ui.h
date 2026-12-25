@@ -76,6 +76,7 @@ struct HudData {
     String   eta = "--:--";
     String   remain = "--";
     bool     gpsLive = false;
+    bool     gofaConnected = false;
     String   clockText = "--:--";
     int8_t   camIcon = -1;        // anh bien Gofa (-1 = khong co)
     int8_t   signIcon = -1;
@@ -150,9 +151,17 @@ public:
 
         spr.setTextDatum(MC_DATUM);
         spr.setTextColor(th.textMain);
-        spr.drawString(clockTxt, w / 2 + 8, 13, 2);
+        spr.drawString(clockTxt, (w < 280) ? (w / 2 + 2) : (w / 2), 13, 2);
 
-        // Touch Settings Gear badge (top-right hit area: x > w-48, y < 38)
+        // Layers switch badge (Classic HUD <-> REPINAV, hit area: w-82..w-38, y<40)
+        int lx = w - 55;
+        fillBorderedRoundRect(spr, w - 70, 4, 30, 18, 5, 0x0C49, 0x168A, th.surface);
+        spr.fillTriangle(lx, 7, lx - 6, 11, lx + 6, 11, 0xFFFF);
+        spr.fillTriangle(lx, 15, lx - 6, 11, lx + 6, 11, 0xFFFF);
+        spr.drawLine(lx - 5, 16, lx, 19, 0xFFFF);
+        spr.drawLine(lx, 19, lx + 5, 16, 0xFFFF);
+
+        // Touch Settings Gear badge (top-right hit area: x >= w-38, y < 38)
         int gx = w - 21;
         fillBorderedRoundRect(spr, w - 36, 4, 30, 18, 5, th.surfaceAlt, th.border, th.surface);
         spr.drawSmoothCircle(gx, 13, 4, th.primary, th.surfaceAlt);

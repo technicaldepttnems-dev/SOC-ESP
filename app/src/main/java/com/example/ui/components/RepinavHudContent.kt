@@ -144,19 +144,40 @@ fun RepinavHudContent(
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.SpaceBetween,
     ) {
-      // Top Header: clock only (REPINAV wordmark removed)
+      // Top Header: green/red connection dot (above speed limit) + centered clock
       Box(
         modifier = Modifier
           .fillMaxWidth()
           .padding(top = if (fullScreen) 2.dp else 0.dp),
-        contentAlignment = Alignment.Center,
       ) {
+        val dotSize = if (fullScreen) 14.dp else 9.dp
+        val dotHalo = if (fullScreen) 3.dp else 2.dp
+        Box(
+          modifier = Modifier
+            .align(Alignment.CenterStart)
+            .padding(start = (circleSize - (dotSize + dotHalo * 2)) / 2)
+            .size(dotSize + dotHalo * 2)
+            .clip(CircleShape)
+            .background(Color(0xFFE8EDF2))
+            .semantics {
+              contentDescription = if (bleConnected) "Đã kết nối" else "Chưa kết nối"
+            },
+          contentAlignment = Alignment.Center,
+        ) {
+          Box(
+            modifier = Modifier
+              .size(dotSize)
+              .clip(CircleShape)
+              .background(if (bleConnected) Color(0xFF22C55E) else Color(0xFFEF4444)),
+          )
+        }
         Text(
           text = hud.clockText,
           fontFamily = BeVietnamProFont,
           fontWeight = FontWeight.Medium,
           fontSize = if (fullScreen) 16.sp else 11.sp,
           color = RepinavTextDark,
+          modifier = Modifier.align(Alignment.Center),
         )
       }
 

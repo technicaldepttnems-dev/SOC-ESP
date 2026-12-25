@@ -57,6 +57,15 @@ public:
     volatile uint8_t disReadMask = 0;
     volatile uint8_t disReadPending = 0;
     volatile uint32_t disReadTotal = 0;
+    uint16_t trackedHandles[10] = {0};
+
+    bool isGofaHandle(uint16_t h) const {
+        if (h == 0) return false;
+        for (int i = 0; i < 10; i++) {
+            if (trackedHandles[i] == h) return true;
+        }
+        return false;
+    }
 
     // Last decoded GOFA sign IDs (so speed limit & signs stay consistent)
     uint32_t lastPos1 = 0;
@@ -222,9 +231,13 @@ public:
         errChar->setValue(&errVal, 1);
         errChar->setCallbacks(new ReadCb(this, 0x08));
         dis->start();
+        trackedHandles[0] = fwChar->getHandle();
+        trackedHandles[1] = hwChar->getHandle();
+        trackedHandles[2] = mdlChar->getHandle();
+        trackedHandles[3] = errChar->getHandle();
         Serial.printf("[GOFA-HUD] DIS hdl   : 2A26=%u 2A27=%u 2A24=%u 2A3F=%u\n",
-                      fwChar->getHandle(), hwChar->getHandle(),
-                      mdlChar->getHandle(), errChar->getHandle());
+                      trackedHandles[0], trackedHandles[1],
+                      trackedHandles[2], trackedHandles[3]);
 
         // 2) GOFA Data Service (0x2A60) — WRITE with ATT response per GOFA docs
         BLEService* gofa = server->createService(BLEUUID(GOFA_SERVICE_UUID), (uint32_t)20);
@@ -245,6 +258,7 @@ public:
             );
             c->setCallbacks(new WriteCb(this, u));
             gofaHandles[i] = c->getHandle();
+            trackedHandles[4 + i] = gofaHandles[i];
         }
         gofa->start();
         Serial.printf("[GOFA-HUD] DATA hdl  : 3030=%u 3031=%u 3032=%u 3033=%u 3038=%u 3039=%u\n",

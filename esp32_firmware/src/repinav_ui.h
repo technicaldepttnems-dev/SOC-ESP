@@ -51,6 +51,7 @@ public:
     uint8_t  dashPhase       = 0;
     int      lastCamIcon     = -1;
     int      lastSignIcon    = -1;
+    uint8_t  lastGofaConn    = 255;
     unsigned long lastDashMs = 0;
 
     void invalidate() {
@@ -69,6 +70,7 @@ public:
         lastCornerMan = 255;
         lastBorderColor = 0;
         lastAlertLevel = 0;
+        lastGofaConn = 255;
     }
 
     static uint16_t blend565(uint16_t c0, uint16_t c1, uint8_t t) {
@@ -502,6 +504,7 @@ public:
             lastAlertLevel = alertLevel;
             lastMuted = voiceMuted;
             lastActiveNav = !activeNav;
+            lastGofaConn = 255;
             needsFullRedraw = false;
         } else if (alertLevel != lastAlertLevel) {
             drawCenterRoadZone(tft, w, landscape, alertLevel);
@@ -509,6 +512,17 @@ public:
             lastCamAlert = 255;
             lastRoadSign = 255;
             lastAlertLevel = alertLevel;
+        }
+
+        // Top-left GOFA connection indicator dot (Green = connected, Red = disconnected)
+        uint8_t curGofaConn = data.gofaConnected ? 1 : 0;
+        if (curGofaConn != lastGofaConn) {
+            int dotX = landscape ? 48 : 46;
+            int dotY = 16;
+            uint16_t dotCol = curGofaConn ? 0x262B : 0xEA28; // #22C55E green / #EF4444 red
+            tft.fillSmoothCircle(dotX, dotY, 9, COL_HALO, COL_WHITE);
+            tft.fillSmoothCircle(dotX, dotY, 7, dotCol, COL_HALO);
+            lastGofaConn = curGofaConn;
         }
 
         // Centered clock only (REPINAV wordmark removed)

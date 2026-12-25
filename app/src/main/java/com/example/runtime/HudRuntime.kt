@@ -906,8 +906,8 @@ object HudRuntime {
   }
 
   fun setHudLayoutMode(mode: HudLayoutMode) {
-    // REPINAV defaults to 90° (320x240 landscape); Classic HUD defaults to 0° (240x320 portrait)
-    val targetRot = if (mode == HudLayoutMode.REPINAV) 1 else 0
+    // Both REPINAV & Classic HUD use 90° (320x240 landscape) by default
+    val targetRot = 1
     _hudState.update { it.copy(layoutMode = mode, rotation = targetRot) }
     scope.launch {
       prefsRepo.updateHudLayout(mode.code, _hudState.value.voiceMuted)
@@ -923,7 +923,7 @@ object HudRuntime {
     _toastMessage.value = if (mode == HudLayoutMode.REPINAV) {
       "Đã chuyển sang giao diện REPINAV (90°)"
     } else {
-      "Đã quay lại Classic HUD (0°)"
+      "Đã chuyển sang Classic HUD (90°)"
     }
   }
 

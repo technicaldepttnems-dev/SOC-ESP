@@ -85,7 +85,7 @@ public:
         if (d.camIcon != lastCam) { push(d.camIcon); lastCam = d.camIcon; }
         if (d.signIcon != lastSign) { push(d.signIcon); lastSign = d.signIcon; }
 
-        if (current >= 0 && millis() - startMs >= 3200UL) {
+        if (current >= 0 && millis() - startMs >= 3000UL) {
             current = -1;
             if (count == 0) { finished = true; return false; }
         }
