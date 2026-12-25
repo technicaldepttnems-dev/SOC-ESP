@@ -186,6 +186,7 @@ fun HudScreen(
   var streetInput by remember(hud.streetLabel) { mutableStateOf(hud.streetLabel) }
   var distInput by remember { mutableStateOf(if (hud.distanceValue > 0) hud.distanceValue.toString() else "450") }
   var showRepinavFullScreen by remember { mutableStateOf(false) }
+  var dumpTitle by remember { mutableStateOf("Dữ liệu com.gofa.mobile") }
   var gofaDumpText by remember { mutableStateOf<String?>(null) }
   var gofaDumpCopied by remember { mutableStateOf(false) }
 
@@ -974,18 +975,42 @@ fun HudScreen(
                   else "Bật đọc bong bóng Gofa / VietMap (Trợ năng)"
                 )
               }
-              OutlinedButton(
-                onClick = {
-                  gofaDumpCopied = false
-                  gofaDumpText = NavigationNotificationHub.captureGofaFullDump(context)
-                },
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .testTag("dump_gofa_btn"),
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                Icon(Icons.Rounded.DataObject, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Đọc hết dữ liệu com.gofa.mobile")
+                OutlinedButton(
+                  onClick = {
+                    dumpTitle = "Dữ liệu com.gofa.mobile"
+                    gofaDumpCopied = false
+                    gofaDumpText = NavigationNotificationHub.captureGofaFullDump(context)
+                  },
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                  modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("dump_gofa_btn"),
+                ) {
+                  Icon(Icons.Rounded.DataObject, contentDescription = "Đọc hết dữ liệu Gofa", modifier = Modifier.size(16.dp))
+                  Spacer(Modifier.width(6.dp))
+                  Text("Đọc Gofa", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                  onClick = {
+                    dumpTitle = "Dữ liệu VietMap Live"
+                    gofaDumpCopied = false
+                    gofaDumpText = NavigationNotificationHub.captureVietMapFullDump(context)
+                  },
+                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                  modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("dump_vietmap_btn"),
+                ) {
+                  Icon(Icons.Rounded.DataObject, contentDescription = "Đọc hết dữ liệu VietMap Live", modifier = Modifier.size(16.dp))
+                  Spacer(Modifier.width(6.dp))
+                  Text("Đọc VietMap", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                }
               }
             }
           }
@@ -1257,7 +1282,7 @@ fun HudScreen(
       onDismissRequest = { gofaDumpText = null },
       title = {
         Text(
-          text = "Dữ liệu com.gofa.mobile",
+          text = dumpTitle,
           style = MaterialTheme.typography.titleMedium,
           fontWeight = FontWeight.Bold,
         )

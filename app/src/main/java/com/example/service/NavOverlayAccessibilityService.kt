@@ -62,7 +62,15 @@ class NavOverlayAccessibilityService : AccessibilityService() {
     @Volatile
     private var lastDecodedManeuver: ManeuverType? = null
 
-    fun dumpGofaNow(): String {
+    fun dumpGofaNow(): String = dumpNow(
+      label = "com.gofa.mobile",
+      matcher = { pkg -> pkg == "com.gofa.mobile" || NavNotificationParser.isGofaPackage(pkg) },
+    )
+
+    fun dumpNow(
+      label: String,
+      matcher: (String) -> Boolean,
+    ): String {
       val svc = activeInstance ?: return "(Dịch vụ Trợ năng chưa kết nối — hãy bật Trợ năng cho CYD MapHUD trước)"
       svc.scanInteractiveWindows(force = true, forceScreenshot = true)
       val wins = runCatching { svc.windows }.getOrNull().orEmpty()
@@ -90,7 +98,7 @@ class NavOverlayAccessibilityService : AccessibilityService() {
         val b = Rect()
         runCatching { win.getBoundsInScreen(b) }
         sb.appendLine("Win #$idx [$wType] pkg=${pkg.ifBlank { "?" }} title=${win.title ?: ""} bounds=[${b.left},${b.top}-${b.right},${b.bottom}]")
-        if (root != null && (pkg == "com.gofa.mobile" || NavNotificationParser.isGofaPackage(pkg))) {
+        if (root != null && matcher(pkg)) {
           foundTarget = true
           nodeBudget = svc.dumpTree(root, sb, depth = 1, remaining = nodeBudget)
         }
@@ -100,14 +108,14 @@ class NavOverlayAccessibilityService : AccessibilityService() {
         val activeRoot = runCatching { svc.rootInActiveWindow }.getOrNull()
         val activePkg = activeRoot?.packageName?.toString().orEmpty()
         sb.appendLine("ActiveRoot pkg=${activePkg.ifBlank { "?" }}")
-        if (activeRoot != null && (activePkg == "com.gofa.mobile" || NavNotificationParser.isGofaPackage(activePkg))) {
+        if (activeRoot != null && matcher(activePkg)) {
           foundTarget = true
           svc.dumpTree(activeRoot, sb, depth = 1, remaining = nodeBudget)
         }
       }
 
       if (!foundTarget) {
-        sb.appendLine("-> Chưa thấy cửa sổ/bong bóng nào của com.gofa.mobile đang hiển thị trên màn hình.")
+        sb.appendLine("-> Chưa thấy cửa sổ/bong bóng nào của $label đang hiển thị trên màn hình.")
       }
       return sb.toString().trim()
     }

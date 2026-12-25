@@ -18,6 +18,7 @@
 #include <Update.h>
 #include <esp_gap_ble_api.h>
 #include "hud_ui.h"
+#include "gofa_hud_ble.h"
 
 #define BLE_DEVICE_NAME     "ESP32-CYD-HUD"
 #define SERVICE_UUID        "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
@@ -42,11 +43,15 @@ public:
     static constexpr size_t OTA_RING_SIZE = 8192;
 
     bool   bleConnected = false;
+    volatile uint8_t activeClients = 0;
     String lastBlePeer = "None";
     volatile bool needRestartAdv = false;
     unsigned long advRestartAtMs = 0;
     volatile bool needNotifyAck = false;
     unsigned long lastHeartbeatMs = 0;
+    GofaHudBle gofaBle;
+    static CommsManager*& instanceRef() { static CommsManager* p = nullptr; return p; }
+    String serialBuf = "";
 
     // Wireless BLE OTA state (flushed in loop tick, never inside BLE CB)
     volatile bool otaInProgress = false;
@@ -108,6 +113,7 @@ public:
 
     void begin(DeviceSettings* cfg, HudData* hudRef,
                void (*cfgCb)(), void (*scrCb)(const String&)) {
+        instanceRef() = this;
         settings = cfg;
         hud = hudRef;
         onSettingsChanged = cfgCb;
@@ -124,23 +130,31 @@ public:
     public:
         explicit ServerCallbacks(CommsManager* m) : mgr(m) {}
         void onConnect(BLEServer* pServer, esp_ble_gatts_cb_param_t* param) override {
+            mgr->activeClients = mgr->activeClients + 1;
             mgr->bleConnected = true;
-            mgr->needRestartAdv = false;
-            mgr->lastBlePeer = "Smartphone";
+            mgr->lastBlePeer = (mgr->activeClients > 1) ? "CYD + GOFA" : "Smartphone";
             mgr->rxAccum = "";
             // Request balanced connection params with generous 6s supervision timeout
             // (prevents random scooter-mount / pocket RF dropouts)
             pServer->updateConnParams(param->connect.remote_bda, 0x10, 0x28, 0, 600);
             mgr->needNotifyAck = true;
+            // Keep advertising so BOTH CYD MapHUD and GOFA app can connect simultaneously
+            if (mgr->activeClients < 2 && !mgr->otaInProgress && mgr->settings && mgr->settings->bleEnabled) {
+                mgr->needRestartAdv = true;
+                mgr->advRestartAtMs = millis() + 250UL;
+            } else {
+                mgr->needRestartAdv = false;
+            }
         }
         void onDisconnect(BLEServer* pServer) override {
-            mgr->bleConnected = false;
-            mgr->lastBlePeer = "None";
+            if (mgr->activeClients > 0) mgr->activeClients = mgr->activeClients - 1;
+            mgr->bleConnected = (mgr->activeClients > 0);
+            mgr->lastBlePeer = mgr->bleConnected ? "Smartphone" : "None";
             mgr->rxAccum = "";
-            if (mgr->otaInProgress && !mgr->otaFinishedOk) {
+            if (mgr->otaInProgress && !mgr->otaFinishedOk && !mgr->bleConnected) {
                 mgr->otaOverflow = true; // Signal tick() to abort OTA safely
             }
-            if (mgr->settings && mgr->settings->bleEnabled) {
+            if (mgr->settings && mgr->settings->bleEnabled && mgr->activeClients < 2) {
                 // Defer advertising restart to loop tick() (never delay inside callback!)
                 mgr->needRestartAdv = true;
                 mgr->advRestartAtMs = millis() + 200UL;
@@ -241,12 +255,33 @@ public:
         otaChar->setCallbacks(new OtaDataCallbacks(this));
         service->start();
 
+        // Register GOFA HUD Platform services (0x180A Device Info + 0x2A60 Data)
+        String gofaAdvUuid = gofaBle.setupServices(bleServer, hud, &CommsManager::forwardGofaRaw);
+
         BLEAdvertising* adv = BLEDevice::getAdvertising();
-        adv->addServiceUUID(SERVICE_UUID);
+        // Per GOFA docs: identifying 128-bit UUID (<PREFIX>-<MAC12>) MUST be first!
+        // CYD MapHUD matches device name "ESP32-CYD-HUD" without scan filter.
+        adv->addServiceUUID(BLEUUID(gofaAdvUuid.c_str()));
         adv->setScanResponse(true);
         adv->setMinPreferred(0x06);
         adv->setMaxPreferred(0x12);
         adv->start();
+    }
+
+    static void forwardGofaRaw(uint16_t charUuid, uint8_t len, const char* hexStr) {
+        CommsManager* inst = instanceRef();
+        if (!inst || !inst->bleConnected || !inst->txChar || inst->otaInProgress) return;
+        JsonDocument doc;
+        doc["t"] = "gofa_raw";
+        char cu[8];
+        snprintf(cu, sizeof(cu), "%04X", charUuid);
+        doc["c"] = cu;
+        doc["n"] = len;
+        doc["h"] = hexStr;
+        String out;
+        serializeJson(doc, out);
+        inst->txChar->setValue(out.c_str());
+        inst->txChar->notify();
     }
 
     void setBleEnabled(bool en) {
@@ -497,6 +532,16 @@ public:
             }
         } else if (strcmp(type, "ota_abort") == 0) {
             abortOta("Cancelled");
+        } else if (strcmp(type, "gofa_cfg") == 0) {
+            if (doc["px"].is<const char*>()) {
+                String px = doc["px"].as<String>();
+                if (gofaBle.savePrefix(px)) {
+                    Serial.printf("[GOFA-HUD] Saved prefix=%s (reboot to re-advertise)\n", gofaBle.uuidPrefix.c_str());
+                    needNotifyAck = true;
+                } else {
+                    Serial.printf("[GOFA-HUD] Invalid prefix: %s\n", px.c_str());
+                }
+            }
         } else if (strcmp(type, "scr") == 0 && onScreenRequest) {
             onScreenRequest(doc["p"] | "hud");
         } else if (strcmp(type, "ping") == 0) {
@@ -504,7 +549,35 @@ public:
         }
     }
 
+    void pollSerial() {
+        while (Serial.available() > 0) {
+            char c = (char)Serial.read();
+            if (c == '\r') continue;
+            if (c == '\n') {
+                serialBuf.trim();
+                if (serialBuf.startsWith("gofa_prefix ")) {
+                    String px = serialBuf.substring(12);
+                    if (gofaBle.savePrefix(px)) {
+                        Serial.printf("[GOFA-HUD] Prefix updated to %s — rebooting...\n", gofaBle.uuidPrefix.c_str());
+                        delay(200);
+                        ESP.restart();
+                    } else {
+                        Serial.println("[GOFA-HUD] Invalid prefix! Use 23 chars: XXXXXXXX-XXXX-XXXX-XXXX");
+                    }
+                } else if (serialBuf == "gofa_info") {
+                    gofaBle.printInfo();
+                }
+                serialBuf = "";
+            } else if (serialBuf.length() < 80) {
+                serialBuf += c;
+            }
+        }
+    }
+
     void tick() {
+        pollSerial();
+        gofaBle.tick();
+
         String msg;
         int processed = 0;
         while (processed < 4 && dequeueBleJson(msg)) {
@@ -524,7 +597,7 @@ public:
 
         if (needRestartAdv && millis() >= advRestartAtMs) {
             needRestartAdv = false;
-            if (settings && settings->bleEnabled && !bleConnected) {
+            if (settings && settings->bleEnabled && activeClients < 2 && !otaInProgress) {
                 BLEDevice::startAdvertising();
             }
         }

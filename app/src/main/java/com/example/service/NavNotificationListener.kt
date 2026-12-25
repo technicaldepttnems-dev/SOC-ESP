@@ -59,18 +59,39 @@ object NavigationNotificationHub {
   private val _lastFullDump = MutableStateFlow<String?>(null)
   val lastFullDump: StateFlow<String?> = _lastFullDump.asStateFlow()
 
-  fun captureGofaFullDump(context: Context): String {
+  fun captureGofaFullDump(context: Context): String =
+    captureAppFullDump(
+      context = context,
+      label = "com.gofa.mobile",
+      matcher = { pkg -> pkg == "com.gofa.mobile" || NavNotificationParser.isGofaPackage(pkg) },
+      emptyNotifHint = "Gofa/VietMap/WYN",
+    )
+
+  fun captureVietMapFullDump(context: Context): String =
+    captureAppFullDump(
+      context = context,
+      label = "VietMap Live (vn.vietmap.live)",
+      matcher = { pkg -> pkg.contains("vietmap", ignoreCase = true) },
+      emptyNotifHint = "VietMap Live",
+    )
+
+  private fun captureAppFullDump(
+    context: Context,
+    label: String,
+    matcher: (String) -> Boolean,
+    emptyNotifHint: String,
+  ): String {
     val sb = StringBuilder()
-    sb.appendLine("=== CYD MapHUD • DUMP com.gofa.mobile ===")
+    sb.appendLine("=== CYD MapHUD • DUMP $label ===")
     sb.appendLine("Time: ${NavNotificationParser.nowText()}")
     sb.appendLine("NotifListener: granted=${isPermissionGranted(context)}, connected=${_status.value.serviceConnected}")
     sb.appendLine("Accessibility: granted=${isAccessibilityGranted(context)}, connected=${_status.value.accessibilityConnected}")
     sb.appendLine()
     sb.appendLine("--- [1] ACTIVE NOTIFICATIONS ---")
-    sb.appendLine(NavNotificationListener.dumpGofaNotifications())
+    sb.appendLine(NavNotificationListener.dumpNotifications(matcher, emptyNotifHint))
     sb.appendLine()
     sb.appendLine("--- [2] ACCESSIBILITY WINDOWS / OVERLAY ---")
-    sb.appendLine(NavOverlayAccessibilityService.dumpGofaNow())
+    sb.appendLine(NavOverlayAccessibilityService.dumpNow(label, matcher))
     val report = sb.toString().trim()
     _lastFullDump.value = report
     return report
@@ -364,16 +385,21 @@ class NavNotificationListener : NotificationListenerService() {
     @Volatile
     private var activeInstance: NavNotificationListener? = null
 
-    fun dumpGofaNotifications(): String {
+    fun dumpGofaNotifications(): String = dumpNotifications(
+      matcher = { pkg -> pkg == "com.gofa.mobile" || NavNotificationParser.isGofaPackage(pkg) },
+      emptyHint = "Gofa/VietMap/WYN",
+    )
+
+    fun dumpNotifications(
+      matcher: (String) -> Boolean,
+      emptyHint: String,
+    ): String {
       val svc = activeInstance ?: return "(NotificationListener chưa kết nối)"
       val list = runCatching { svc.activeNotifications }.getOrNull()
         ?: return "(Không đọc được danh sách activeNotifications)"
-      val matched = list.filter { sbn ->
-        val pkg = sbn.packageName.orEmpty()
-        pkg == "com.gofa.mobile" || NavNotificationParser.isGofaPackage(pkg)
-      }
+      val matched = list.filter { sbn -> matcher(sbn.packageName.orEmpty()) }
       if (matched.isEmpty()) {
-        return "(Không có thông báo đang hiển thị từ Gofa/VietMap/WYN; tổng ${list.size} thông báo)"
+        return "(Không có thông báo đang hiển thị từ $emptyHint; tổng ${list.size} thông báo)"
       }
       return buildString {
         matched.forEachIndexed { idx, sbn ->

@@ -16,6 +16,7 @@ class FirmwareAssetsRepository(private val context: Context) {
       Triple("gofa_icons.h", "Ảnh 27 biển Gofa", "4-bit PROGMEM"),
       Triple("gofa_draw.h", "Vẽ biển & popup 3 giây", "Phóng to cảnh báo giữa màn hình"),
       Triple("comms_manager.h", "Bluetooth BLE + Wi-Fi AP/STA", "GATT Server Nordic UART + WebServer cổng 80"),
+      Triple("gofa_hud_ble.h", "GOFA HUD Platform BLE (0x2A60)", "Nhận tốc độ/biển báo/chỉ đường + log hex protobuf"),
       Triple("touch_settings_ui.h", "Cài đặt cảm ứng & Bàn phím Wi-Fi", "Ghép nối BLE, quét Wi-Fi, đổi theme/UI & xoay"),
       Triple("platformio.ini", "Cấu hình PlatformIO & huge_app", "Tự động gọi script gộp file .bin tại 0x0"),
       Triple("post_build_merge.py", "Script gộp BIN nạp 0x0", "Gộp bootloader + partitions + boot_app0 + app"),
