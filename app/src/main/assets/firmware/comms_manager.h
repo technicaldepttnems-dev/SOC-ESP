@@ -17,6 +17,7 @@
 #include <BLE2902.h>
 #include <Update.h>
 #include <esp_gap_ble_api.h>
+#include <esp_gatts_api.h>
 #include "hud_ui.h"
 #include "gofa_hud_ble.h"
 
@@ -55,6 +56,188 @@ public:
     volatile bool logConnectPending = false;
     volatile bool logDisconnectPending = false;
     char lastConnAddr[20] = "";
+
+    static constexpr int DIAG_Q_SIZE = 16;
+    struct BleDiagEvent {
+        uint8_t  evType;   // 1=CONN 2=DISC 3=MTU 4=READ 5=WRITE 6=CONN_P 7=SEC_REQ 8=AUTH
+        uint8_t  evFlags;  // need_rsp | (is_prep<<1) | (status/success<<2)
+        uint16_t connId;
+        uint16_t hdl;
+        uint16_t evVal;    // reason / mtu / len / conn_int
+        uint16_t aux1;     // latency
+        uint16_t aux2;     // timeout
+        uint8_t  b0;
+        uint8_t  b1;
+        uint32_t tsMs;
+        uint8_t  bda[6];
+    };
+    portMUX_TYPE diagMux = portMUX_INITIALIZER_UNLOCKED;
+    BleDiagEvent diagQueue[DIAG_Q_SIZE];
+    volatile int diagHead = 0;
+    volatile int diagTail = 0;
+
+    void pushDiag(const BleDiagEvent& ev) {
+        portENTER_CRITICAL(&diagMux);
+        int next = (diagHead + 1) % DIAG_Q_SIZE;
+        if (next == diagTail) {
+            diagTail = (diagTail + 1) % DIAG_Q_SIZE;
+        }
+        diagQueue[diagHead] = ev;
+        diagHead = next;
+        portEXIT_CRITICAL(&diagMux);
+    }
+
+    static const char* discReasonText(uint16_t r) {
+        switch (r) {
+            case 0x08: return "TIMEOUT";
+            case 0x13: return "REMOTE_USER_TERM";
+            case 0x14: return "REMOTE_LOW_RES";
+            case 0x15: return "REMOTE_POWER_OFF";
+            case 0x16: return "LOCAL_HOST_TERM";
+            case 0x22: return "LMP_TIMEOUT";
+            case 0x3D: return "MIC_FAIL";
+            case 0x3E: return "CONN_FAIL_EST";
+            default:   return "OTHER";
+        }
+    }
+
+    static void onCustomGattsEvent(esp_gatts_cb_event_t event, esp_gatt_if_t gatts_if, esp_ble_gatts_cb_param_t* param) {
+        (void)gatts_if;
+        CommsManager* inst = instanceRef();
+        if (!inst || !param) return;
+        BleDiagEvent ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.tsMs = millis();
+        switch (event) {
+            case ESP_GATTS_CONNECT_EVT:
+                ev.evType = 1;
+                ev.connId = param->connect.conn_id;
+                memcpy(ev.bda, param->connect.remote_bda, 6);
+                inst->pushDiag(ev);
+                break;
+            case ESP_GATTS_DISCONNECT_EVT:
+                ev.evType = 2;
+                ev.connId = param->disconnect.conn_id;
+                ev.evVal = (uint16_t)param->disconnect.reason;
+                memcpy(ev.bda, param->disconnect.remote_bda, 6);
+                inst->pushDiag(ev);
+                break;
+            case ESP_GATTS_MTU_EVT:
+                ev.evType = 3;
+                ev.connId = param->mtu.conn_id;
+                ev.evVal = param->mtu.mtu;
+                inst->pushDiag(ev);
+                break;
+            case ESP_GATTS_READ_EVT:
+                ev.evType = 4;
+                ev.connId = param->read.conn_id;
+                ev.hdl = param->read.handle;
+                ev.evFlags = param->read.need_rsp ? 1 : 0;
+                inst->pushDiag(ev);
+                break;
+            case ESP_GATTS_WRITE_EVT:
+                ev.evType = 5;
+                ev.connId = param->write.conn_id;
+                ev.hdl = param->write.handle;
+                ev.evVal = param->write.len;
+                ev.evFlags = (param->write.need_rsp ? 1 : 0) | (param->write.is_prep ? 2 : 0);
+                if (param->write.len >= 1) ev.b0 = param->write.value[0];
+                if (param->write.len >= 2) ev.b1 = param->write.value[1];
+                inst->pushDiag(ev);
+                break;
+            default:
+                break;
+        }
+    }
+
+    static void onCustomGapEvent(esp_gap_ble_cb_event_t event, esp_ble_gap_cb_param_t* param) {
+        CommsManager* inst = instanceRef();
+        if (!inst || !param) return;
+        BleDiagEvent ev;
+        memset(&ev, 0, sizeof(ev));
+        ev.tsMs = millis();
+        switch (event) {
+            case ESP_GAP_BLE_UPDATE_CONN_PARAMS_EVT:
+                ev.evType = 6;
+                ev.evFlags = (uint8_t)param->update_conn_params.status;
+                ev.evVal = param->update_conn_params.conn_int;
+                ev.aux1 = param->update_conn_params.latency;
+                ev.aux2 = param->update_conn_params.timeout;
+                inst->pushDiag(ev);
+                break;
+            case ESP_GAP_BLE_SEC_REQ_EVT:
+                ev.evType = 7;
+                memcpy(ev.bda, param->ble_security.ble_req.bd_addr, 6);
+                inst->pushDiag(ev);
+                break;
+            case ESP_GAP_BLE_AUTH_CMPL_EVT:
+                ev.evType = 8;
+                ev.evFlags = param->ble_security.auth_cmpl.success ? 1 : 0;
+                ev.evVal = (uint16_t)param->ble_security.auth_cmpl.fail_reason;
+                inst->pushDiag(ev);
+                break;
+            default:
+                break;
+        }
+    }
+
+    void drainDiagEvents() {
+        int count = 0;
+        while (count < 8) {
+            BleDiagEvent ev;
+            bool ok = false;
+            portENTER_CRITICAL(&diagMux);
+            if (diagTail != diagHead) {
+                ev = diagQueue[diagTail];
+                diagTail = (diagTail + 1) % DIAG_Q_SIZE;
+                ok = true;
+            }
+            portEXIT_CRITICAL(&diagMux);
+            if (!ok) break;
+            count++;
+
+            switch (ev.evType) {
+                case 1:
+                    Serial.printf("[t=%lu][GATTS] CONNECT id=%u peer=%02X:%02X:%02X:%02X:%02X:%02X\n",
+                                  (unsigned long)ev.tsMs, ev.connId,
+                                  ev.bda[0], ev.bda[1], ev.bda[2], ev.bda[3], ev.bda[4], ev.bda[5]);
+                    break;
+                case 2:
+                    Serial.printf("[t=%lu][GATTS] DISCONNECT id=%u reason=0x%02X (%s) peer=%02X:%02X:%02X:%02X:%02X:%02X\n",
+                                  (unsigned long)ev.tsMs, ev.connId, ev.evVal, discReasonText(ev.evVal),
+                                  ev.bda[0], ev.bda[1], ev.bda[2], ev.bda[3], ev.bda[4], ev.bda[5]);
+                    break;
+                case 3:
+                    Serial.printf("[t=%lu][GATTS] MTU id=%u mtu=%u\n",
+                                  (unsigned long)ev.tsMs, ev.connId, ev.evVal);
+                    break;
+                case 4:
+                    Serial.printf("[t=%lu][GATTS] READ id=%u hdl=%u rsp=%u\n",
+                                  (unsigned long)ev.tsMs, ev.connId, ev.hdl, ev.evFlags & 1);
+                    break;
+                case 5:
+                    Serial.printf("[t=%lu][GATTS] WRITE id=%u hdl=%u len=%u rsp=%u prep=%u b=%02X%02X\n",
+                                  (unsigned long)ev.tsMs, ev.connId, ev.hdl, ev.evVal,
+                                  ev.evFlags & 1, (ev.evFlags >> 1) & 1, ev.b0, ev.b1);
+                    break;
+                case 6:
+                    Serial.printf("[t=%lu][GAP] CONN_PARAMS st=%u int=%u lat=%u tout=%u\n",
+                                  (unsigned long)ev.tsMs, ev.evFlags, ev.evVal, ev.aux1, ev.aux2);
+                    break;
+                case 7:
+                    Serial.printf("[t=%lu][GAP] SEC_REQ peer=%02X:%02X:%02X:%02X:%02X:%02X\n",
+                                  (unsigned long)ev.tsMs,
+                                  ev.bda[0], ev.bda[1], ev.bda[2], ev.bda[3], ev.bda[4], ev.bda[5]);
+                    break;
+                case 8:
+                    Serial.printf("[t=%lu][GAP] AUTH_CMPL ok=%u reason=0x%02X\n",
+                                  (unsigned long)ev.tsMs, ev.evFlags, ev.evVal);
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
 
     // Wireless BLE OTA state (flushed in loop tick, never inside BLE CB)
     volatile bool otaInProgress = false;
@@ -142,14 +325,11 @@ public:
                      param->connect.remote_bda[2], param->connect.remote_bda[3],
                      param->connect.remote_bda[4], param->connect.remote_bda[5]);
             mgr->logConnectPending = true;
-            // Request balanced connection params with generous 6s supervision timeout
-            // (prevents random scooter-mount / pocket RF dropouts)
-            pServer->updateConnParams(param->connect.remote_bda, 0x10, 0x28, 0, 600);
-            mgr->needNotifyAck = true;
-            // Keep advertising so BOTH CYD MapHUD and GOFA app can connect simultaneously
+            // Do NOT send unsolicited notifyStatus() or updateConnParams() right on connect;
+            // let GOFA complete service discovery, MTU exchange, and 0x180A reads cleanly first.
             if (mgr->activeClients < 2 && !mgr->otaInProgress && mgr->settings && mgr->settings->bleEnabled) {
                 mgr->needRestartAdv = true;
-                mgr->advRestartAtMs = millis() + 250UL;
+                mgr->advRestartAtMs = millis() + 1500UL;
             } else {
                 mgr->needRestartAdv = false;
             }
@@ -166,7 +346,7 @@ public:
             if (mgr->settings && mgr->settings->bleEnabled && mgr->activeClients < 2) {
                 // Defer advertising restart to loop tick() (never delay inside callback!)
                 mgr->needRestartAdv = true;
-                mgr->advRestartAtMs = millis() + 200UL;
+                mgr->advRestartAtMs = millis() + 500UL;
             }
         }
     };
@@ -235,6 +415,9 @@ public:
             BLEDevice::startAdvertising();
             return;
         }
+        // Register raw GAP/GATTS diagnostics BEFORE BLEDevice::init()
+        BLEDevice::setCustomGapHandler(&CommsManager::onCustomGapEvent);
+        BLEDevice::setCustomGattsHandler(&CommsManager::onCustomGattsEvent);
         BLEDevice::init(BLE_DEVICE_NAME);
         BLEDevice::setMTU(247);
         // Max BLE TX power for reliable scooter-cockpit reception
@@ -263,6 +446,8 @@ public:
         );
         otaChar->setCallbacks(new OtaDataCallbacks(this));
         service->start();
+        Serial.printf("[BLE] UART hdl      : TX=%u RX=%u OTA=%u\n",
+                      txChar->getHandle(), rxChar->getHandle(), otaChar->getHandle());
 
         // Register GOFA HUD Platform services (0x180A Device Info + 0x2A60 Data)
         String gofaAdvUuid = gofaBle.setupServices(bleServer, hud, &CommsManager::forwardGofaRaw);
@@ -586,6 +771,7 @@ public:
 
     void tick() {
         pollSerial();
+        drainDiagEvents();
         if (logConnectPending) {
             logConnectPending = false;
             Serial.printf("[BLE] CONNECT peer=%s active=%u\n", lastConnAddr, activeClients);

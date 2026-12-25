@@ -221,8 +221,11 @@ public:
         errChar->setValue(&errVal, 1);
         errChar->setCallbacks(new ReadCb(this, 0x08));
         dis->start();
+        Serial.printf("[GOFA-HUD] DIS hdl   : 2A26=%u 2A27=%u 2A24=%u 2A3F=%u\n",
+                      fwChar->getHandle(), hwChar->getHandle(),
+                      mdlChar->getHandle(), errChar->getHandle());
 
-        // 2) GOFA Data Service (0x2A60) — accept WRITE and WRITE_NR
+        // 2) GOFA Data Service (0x2A60) — WRITE with ATT response per GOFA docs
         BLEService* gofa = server->createService(BLEUUID(GOFA_SERVICE_UUID), (uint32_t)20);
         const uint16_t writeChars[] = {
             GOFA_CHAR_SIGNS_UUID,
@@ -232,14 +235,20 @@ public:
             GOFA_CHAR_NAV_UUID,
             GOFA_CHAR_TIME_UUID
         };
-        for (uint16_t u : writeChars) {
+        uint16_t gofaHandles[6] = {0};
+        for (size_t i = 0; i < 6; i++) {
+            uint16_t u = writeChars[i];
             BLECharacteristic* c = gofa->createCharacteristic(
                 BLEUUID(u),
-                BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR
+                BLECharacteristic::PROPERTY_WRITE
             );
             c->setCallbacks(new WriteCb(this, u));
+            gofaHandles[i] = c->getHandle();
         }
         gofa->start();
+        Serial.printf("[GOFA-HUD] DATA hdl  : 3030=%u 3031=%u 3032=%u 3033=%u 3038=%u 3039=%u\n",
+                      gofaHandles[0], gofaHandles[1], gofaHandles[2],
+                      gofaHandles[3], gofaHandles[4], gofaHandles[5]);
 
         printInfo();
         return advUuid128;
