@@ -52,6 +52,11 @@ public:
     String advUuid128 = "";
     String lastRxSummary = "";
     uint32_t rxCount = 0;
+    volatile uint32_t writeCbCount = 0;
+    volatile uint16_t lastWriteUuid = 0;
+    volatile uint8_t disReadMask = 0;
+    volatile uint8_t disReadPending = 0;
+    volatile uint32_t disReadTotal = 0;
 
     // Last decoded GOFA sign IDs (so speed limit & signs stay consistent)
     uint32_t lastPos1 = 0;
@@ -138,12 +143,26 @@ public:
         return ok;
     }
 
+    class ReadCb : public BLECharacteristicCallbacks {
+        GofaHudBle* owner;
+        uint8_t bit;
+    public:
+        ReadCb(GofaHudBle* o, uint8_t b) : owner(o), bit(b) {}
+        void onRead(BLECharacteristic* pChar) override {
+            owner->disReadMask = owner->disReadMask | bit;
+            owner->disReadPending = owner->disReadPending | bit;
+            owner->disReadTotal = owner->disReadTotal + 1;
+        }
+    };
+
     class WriteCb : public BLECharacteristicCallbacks {
         GofaHudBle* owner;
         uint16_t uuid16;
     public:
         WriteCb(GofaHudBle* o, uint16_t u) : owner(o), uuid16(u) {}
         void onWrite(BLECharacteristic* pChar) override {
+            owner->writeCbCount = owner->writeCbCount + 1;
+            owner->lastWriteUuid = uuid16;
             std::string raw = pChar->getValue();
             if (!raw.empty()) {
                 owner->enqueue(
@@ -181,26 +200,30 @@ public:
             BLEUUID(GOFA_DIS_FW_UUID), BLECharacteristic::PROPERTY_READ
         );
         fwChar->setValue(GOFA_FW_VER_STR);
+        fwChar->setCallbacks(new ReadCb(this, 0x01));
 
         BLECharacteristic* hwChar = dis->createCharacteristic(
             BLEUUID(GOFA_DIS_HW_UUID), BLECharacteristic::PROPERTY_READ
         );
         hwChar->setValue(GOFA_HW_VER_STR);
+        hwChar->setCallbacks(new ReadCb(this, 0x02));
 
         BLECharacteristic* mdlChar = dis->createCharacteristic(
             BLEUUID(GOFA_DIS_MODEL_UUID), BLECharacteristic::PROPERTY_READ
         );
         mdlChar->setValue(GOFA_MODEL_STR);
+        mdlChar->setCallbacks(new ReadCb(this, 0x04));
 
         BLECharacteristic* errChar = dis->createCharacteristic(
             BLEUUID(GOFA_DIS_ERR_UUID), BLECharacteristic::PROPERTY_READ
         );
         uint8_t errVal = 0x00;
         errChar->setValue(&errVal, 1);
+        errChar->setCallbacks(new ReadCb(this, 0x08));
         dis->start();
 
-        // 2) GOFA Data Service (0x2A60) — WRITE with ATT response
-        BLEService* gofa = server->createService(BLEUUID(GOFA_SERVICE_UUID));
+        // 2) GOFA Data Service (0x2A60) — accept WRITE and WRITE_NR
+        BLEService* gofa = server->createService(BLEUUID(GOFA_SERVICE_UUID), 20);
         const uint16_t writeChars[] = {
             GOFA_CHAR_SIGNS_UUID,
             GOFA_CHAR_SPEED_UUID,
@@ -211,7 +234,8 @@ public:
         };
         for (uint16_t u : writeChars) {
             BLECharacteristic* c = gofa->createCharacteristic(
-                BLEUUID(u), BLECharacteristic::PROPERTY_WRITE
+                BLEUUID(u),
+                BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR
             );
             c->setCallbacks(new WriteCb(this, u));
         }
@@ -226,7 +250,10 @@ public:
         Serial.printf("[GOFA-HUD] BLE MAC   : %s\n", BLEDevice::getAddress().toString().c_str());
         Serial.printf("[GOFA-HUD] Prefix    : %s\n", uuidPrefix.c_str());
         Serial.printf("[GOFA-HUD] Adv UUID  : %s\n", advUuid128.c_str());
-        Serial.printf("[GOFA-HUD] RX packets: %lu\n", (unsigned long)rxCount);
+        Serial.printf("[GOFA-HUD] DIS reads : %lu (mask=0x%02X)\n",
+                      (unsigned long)disReadTotal, disReadMask);
+        Serial.printf("[GOFA-HUD] Write CBs : %lu (last=0x%04X), RX=%lu\n",
+                      (unsigned long)writeCbCount, lastWriteUuid, (unsigned long)rxCount);
     }
 
     // ---- Protobuf wire-format helpers ----
@@ -537,6 +564,14 @@ public:
     }
 
     void tick() {
+        uint8_t pending = disReadPending;
+        if (pending != 0) {
+            disReadPending = 0;
+            if (pending & 0x01) Serial.println("[GOFA-HUD] DIS READ 0x2A26 (FW=" GOFA_FW_VER_STR ")");
+            if (pending & 0x02) Serial.println("[GOFA-HUD] DIS READ 0x2A27 (HW=" GOFA_HW_VER_STR ")");
+            if (pending & 0x04) Serial.println("[GOFA-HUD] DIS READ 0x2A24 (Model=" GOFA_MODEL_STR ")");
+            if (pending & 0x08) Serial.println("[GOFA-HUD] DIS READ 0x2A3F (Err=0x00)");
+        }
         RawPacket pkt;
         int n = 0;
         while (n < 4 && dequeue(pkt)) {

@@ -52,6 +52,9 @@ public:
     GofaHudBle gofaBle;
     static CommsManager*& instanceRef() { static CommsManager* p = nullptr; return p; }
     String serialBuf = "";
+    volatile bool logConnectPending = false;
+    volatile bool logDisconnectPending = false;
+    char lastConnAddr[20] = "";
 
     // Wireless BLE OTA state (flushed in loop tick, never inside BLE CB)
     volatile bool otaInProgress = false;
@@ -134,6 +137,11 @@ public:
             mgr->bleConnected = true;
             mgr->lastBlePeer = (mgr->activeClients > 1) ? "CYD + GOFA" : "Smartphone";
             mgr->rxAccum = "";
+            snprintf(mgr->lastConnAddr, sizeof(mgr->lastConnAddr), "%02X:%02X:%02X:%02X:%02X:%02X",
+                     param->connect.remote_bda[0], param->connect.remote_bda[1],
+                     param->connect.remote_bda[2], param->connect.remote_bda[3],
+                     param->connect.remote_bda[4], param->connect.remote_bda[5]);
+            mgr->logConnectPending = true;
             // Request balanced connection params with generous 6s supervision timeout
             // (prevents random scooter-mount / pocket RF dropouts)
             pServer->updateConnParams(param->connect.remote_bda, 0x10, 0x28, 0, 600);
@@ -151,6 +159,7 @@ public:
             mgr->bleConnected = (mgr->activeClients > 0);
             mgr->lastBlePeer = mgr->bleConnected ? "Smartphone" : "None";
             mgr->rxAccum = "";
+            mgr->logDisconnectPending = true;
             if (mgr->otaInProgress && !mgr->otaFinishedOk && !mgr->bleConnected) {
                 mgr->otaOverflow = true; // Signal tick() to abort OTA safely
             }
@@ -565,6 +574,7 @@ public:
                         Serial.println("[GOFA-HUD] Invalid prefix! Use 23 chars: XXXXXXXX-XXXX-XXXX-XXXX");
                     }
                 } else if (serialBuf == "gofa_info") {
+                    Serial.printf("[BLE] activeClients=%u lastPeer=%s\n", activeClients, lastConnAddr);
                     gofaBle.printInfo();
                 }
                 serialBuf = "";
@@ -576,6 +586,14 @@ public:
 
     void tick() {
         pollSerial();
+        if (logConnectPending) {
+            logConnectPending = false;
+            Serial.printf("[BLE] CONNECT peer=%s active=%u\n", lastConnAddr, activeClients);
+        }
+        if (logDisconnectPending) {
+            logDisconnectPending = false;
+            Serial.printf("[BLE] DISCONNECT active=%u\n", activeClients);
+        }
         gofaBle.tick();
 
         String msg;
