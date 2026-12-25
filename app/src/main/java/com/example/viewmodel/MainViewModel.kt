@@ -10,6 +10,7 @@ import com.example.data.FirmwareAssetsRepository
 import com.example.data.StoredSettings
 import com.example.hardware.Esp32BleClient
 import com.example.hardware.GpsTelemetryEngine
+import com.example.model.ApOtaInfo
 import com.example.model.BleDeviceItem
 import com.example.model.CustomAlertPoint
 import com.example.model.CydHardwareVariant
@@ -69,6 +70,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val bleConnectionState: StateFlow<EspConnectionState> get() = HudRuntime.bleConnectionState
   val listenerStatus: StateFlow<ListenerStatus> get() = HudRuntime.listenerStatus
   val otaState: StateFlow<OtaState> get() = HudRuntime.otaState
+  val apOtaInfo: StateFlow<ApOtaInfo> get() = HudRuntime.apOtaInfo
   val voiceStatus: StateFlow<VoiceStatus> get() = HudRuntime.voiceStatus
   val overspeedSimActive: StateFlow<Boolean> get() = HudRuntime.overspeedSimActive
   val simulatedPopup: StateFlow<GofaPopupEvent?> get() = HudRuntime.simulatedPopup
@@ -76,6 +78,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun startBleOta(uri: Uri, context: Context) = HudRuntime.startBleOta(uri, context)
   fun cancelBleOta() = HudRuntime.cancelBleOta()
   fun resetOtaState() = HudRuntime.resetOtaState()
+  fun switchEspToApOta() = HudRuntime.switchEspToApOta()
+  fun dismissApOtaInfo() = HudRuntime.dismissApOtaInfo()
+  fun uploadFirmwareViaAp(uri: Uri, context: Context) = HudRuntime.uploadFirmwareViaAp(uri, context)
+  fun exitEspApMode(context: Context) = HudRuntime.exitEspApMode(context)
   fun bleHasOtaSupport(): Boolean = HudRuntime.bleClient.hasOtaCharacteristic()
 
   fun handleIncomingIntent(intent: Intent?) = HudRuntime.handleIncomingIntent(intent)

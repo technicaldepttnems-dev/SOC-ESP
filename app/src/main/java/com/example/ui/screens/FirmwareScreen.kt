@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Usb
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -94,6 +96,7 @@ fun FirmwareScreen(viewModel: MainViewModel) {
   val selectedIdx by viewModel.selectedFileIndex.collectAsStateWithLifecycle()
   val bleConn by viewModel.bleConnectionState.collectAsStateWithLifecycle()
   val otaState by viewModel.otaState.collectAsStateWithLifecycle()
+  val apOtaInfo by viewModel.apOtaInfo.collectAsStateWithLifecycle()
   val activeFile = files.getOrNull(selectedIdx)
   val pinout = remember(variant) { viewModel.pinoutRows() }
   val mergeCmd = remember { viewModel.mergeCommand() }
@@ -195,10 +198,10 @@ fun FirmwareScreen(viewModel: MainViewModel) {
         val looksLikeMerged0x0 = selectedOtaName.contains("_0x0", ignoreCase = true)
 
         CockpitCard(borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)) {
-          SectionHeader(title = "Cập nhật Firmware không dây (BLE OTA)", icon = Icons.Rounded.SystemUpdateAlt)
+          SectionHeader(title = "Cập nhật không dây (BLE OTA / Wi-Fi AP)", icon = Icons.Rounded.SystemUpdateAlt)
           Spacer(Modifier.height(6.dp))
           Text(
-            text = "Chỉ cần nạp file *_0x0.bin qua máy tính 1 lần duy nhất (để bật 2 phân vùng OTA). Các lần sau chỉ cần tải CYD_MapMirror_*_ota.bin về điện thoại và nạp trực tiếp qua Bluetooth!",
+            text = "Chỉ cần nạp *_0x0.bin qua máy tính 1 lần đầu (phân vùng OTA kép). Sau đó cập nhật bằng file CYD_MapMirror_*_ota.bin trực tiếp qua Bluetooth hoặc chuyển ESP32 sang Wi-Fi AP Mode để nạp nhanh!",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -301,21 +304,141 @@ fun FirmwareScreen(viewModel: MainViewModel) {
               ),
               modifier = Modifier
                 .weight(1f)
+                .heightIn(min = 48.dp)
                 .testTag("start_ble_ota_btn"),
             ) {
-              Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+              Icon(Icons.Rounded.Bluetooth, contentDescription = null, modifier = Modifier.size(18.dp))
               Spacer(Modifier.width(6.dp))
-              Text(if (isOtaBusy) "Đang nạp..." else "Cập nhật qua BLE")
+              Text(if (isOtaBusy) "Đang nạp..." else "Nạp BLE", maxLines = 1, softWrap = false)
             }
 
             if (isOtaBusy) {
               OutlinedButton(
                 onClick = { viewModel.cancelBleOta() },
-                modifier = Modifier.testTag("cancel_ble_ota_btn"),
+                modifier = Modifier
+                  .heightIn(min = 48.dp)
+                  .testTag("cancel_ble_ota_btn"),
               ) {
                 Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Hủy")
+              }
+            } else {
+              FilledTonalButton(
+                onClick = { viewModel.switchEspToApOta() },
+                enabled = isBleConnected,
+                modifier = Modifier
+                  .weight(1f)
+                  .heightIn(min = 48.dp)
+                  .testTag("switch_esp_ap_ota_btn"),
+              ) {
+                Icon(Icons.Rounded.Wifi, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Chuyển AP", maxLines = 1, softWrap = false)
+              }
+            }
+          }
+
+          if (apOtaInfo.active) {
+            Spacer(Modifier.height(10.dp))
+            Surface(
+              shape = RoundedCornerShape(14.dp),
+              color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+              border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+              modifier = Modifier
+                .fillMaxWidth()
+                .testTag("ap_ota_info_card"),
+            ) {
+              Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                  Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                      imageVector = Icons.Rounded.Wifi,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                      text = "Chế độ Wi-Fi AP OTA",
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = MaterialTheme.colorScheme.onSurface,
+                    )
+                  }
+                  IconButton(
+                    onClick = { viewModel.dismissApOtaInfo() },
+                    modifier = Modifier.testTag("dismiss_ap_ota_btn"),
+                  ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Đóng thẻ AP Mode")
+                  }
+                }
+                if (apOtaInfo.statusText.isNotBlank()) {
+                  Text(
+                    text = apOtaInfo.statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                ApCredentialRow(context = context, label = "Wi-Fi", value = apOtaInfo.ssid)
+                ApCredentialRow(context = context, label = "Mật khẩu", value = apOtaInfo.password)
+                ApCredentialRow(context = context, label = "Địa chỉ", value = apOtaInfo.url)
+                Text(
+                  text = "1. Kết nối Wi-Fi '${apOtaInfo.ssid}' trên điện thoại.\n2. Bấm 'Nạp qua AP' bên dưới (hoặc mở trình duyệt tới ${apOtaInfo.url}).",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Button(
+                    onClick = {
+                      selectedOtaUri?.let { viewModel.uploadFirmwareViaAp(it, context) }
+                    },
+                    enabled = selectedOtaUri != null && !isOtaBusy && !looksLikeMerged0x0,
+                    modifier = Modifier
+                      .weight(1f)
+                      .heightIn(min = 48.dp)
+                      .testTag("upload_ap_ota_btn"),
+                  ) {
+                    Icon(Icons.Rounded.SystemUpdateAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Nạp qua AP", maxLines = 1, softWrap = false)
+                  }
+                  OutlinedButton(
+                    onClick = {
+                      runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(apOtaInfo.url)))
+                      }
+                    },
+                    modifier = Modifier
+                      .weight(1f)
+                      .heightIn(min = 48.dp)
+                      .testTag("open_ap_ota_browser_btn"),
+                  ) {
+                    Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Mở Web", maxLines = 1, softWrap = false)
+                  }
+                }
+                OutlinedButton(
+                  onClick = { viewModel.exitEspApMode(context) },
+                  enabled = !isOtaBusy,
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("exit_ap_ota_btn"),
+                ) {
+                  Text("Thoát AP Mode (về BLE HUD)")
+                }
               }
             }
           }
@@ -673,6 +796,48 @@ private fun FlashStepRow(step: String, text: String) {
       color = MaterialTheme.colorScheme.onSurface,
       modifier = Modifier.weight(1f),
     )
+  }
+}
+
+@Composable
+private fun ApCredentialRow(context: Context, label: String, value: String) {
+  Surface(
+    shape = RoundedCornerShape(10.dp),
+    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+    modifier = Modifier.fillMaxWidth(),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+          text = value,
+          fontFamily = JetBrainsMonoFont,
+          fontSize = 12.sp,
+          fontWeight = FontWeight.Bold,
+          color = MaterialTheme.colorScheme.primary,
+        )
+        IconButton(
+          onClick = { copyToClipboard(context, label, value) },
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.ContentCopy,
+            contentDescription = "Sao chép $label",
+            modifier = Modifier.size(16.dp),
+          )
+        }
+      }
+    }
   }
 }
 

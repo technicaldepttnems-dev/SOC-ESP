@@ -145,12 +145,10 @@ fun HudScreen(
 
   val lifecycleOwner = LocalLifecycleOwner.current
   var hasNotifAccess by remember { mutableStateOf(NavigationNotificationHub.isPermissionGranted(context)) }
-  var hasOverlayAccess by remember { mutableStateOf(NavigationNotificationHub.isAccessibilityGranted(context)) }
   DisposableEffect(lifecycleOwner, context) {
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_RESUME) {
         hasNotifAccess = NavigationNotificationHub.isPermissionGranted(context)
-        hasOverlayAccess = NavigationNotificationHub.isAccessibilityGranted(context)
         if (hasNotifAccess && !NavigationNotificationHub.status.value.serviceConnected) {
           NavigationNotificationHub.tryRebind(context)
         }
@@ -916,102 +914,41 @@ fun HudScreen(
             }
           }
           Spacer(Modifier.height(10.dp))
-          val overlayLive = hasOverlayAccess || listenerStatus.accessibilityConnected
-          Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = if (overlayLive) {
-              MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
-            } else {
-              MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
-            },
-            border = BorderStroke(
-              1.dp,
-              (if (overlayLive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary).copy(alpha = 0.45f),
-            ),
+          Row(
             modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
-            Column(
-              modifier = Modifier.padding(10.dp),
-              verticalArrangement = Arrangement.spacedBy(8.dp),
+            OutlinedButton(
+              onClick = {
+                dumpTitle = "Dữ liệu com.gofa.mobile"
+                gofaDumpCopied = false
+                gofaDumpText = NavigationNotificationHub.captureGofaFullDump(context)
+              },
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("dump_gofa_btn"),
             ) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-              ) {
-                Text(
-                  text = "Đọc bong bóng nổi Gofa / VietMap / WYN",
-                  style = MaterialTheme.typography.labelLarge,
-                  fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.onSurface,
-                  modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp),
-                )
-                StatusPill(
-                  text = if (overlayLive) "Đã bật" else "Chưa bật",
-                  color = if (overlayLive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
-                  backgroundColor = if (overlayLive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
-                  contentDesc = "Trạng thái đọc bong bóng nổi Gofa VietMap WYN",
-                )
-              }
-              Text(
-                text = "Gofa (com.gofa.mobile) chỉ gửi chữ \"GOFA đang hoạt động\" vào thanh thông báo và hiện tốc độ tối đa / camera / biển báo trong bong bóng nổi. Hãy bật quyền Trợ năng cho CYD MapHUD để tự đọc trực tiếp từ bong bóng nổi (chỉ đọc trên máy, không tự bấm thao tác). Lưu ý: khi khóa màn hình, Android ẩn bong bóng nổi nên cần mở sáng màn hình để đọc cảnh báo mới từ bong bóng Gofa.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              FilledTonalButton(
-                onClick = {
-                  runCatching {
-                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                  }
-                },
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .testTag("open_accessibility_settings_btn"),
-              ) {
-                Text(
-                  if (overlayLive) "Quản lý đọc bong bóng nổi (Trợ năng)"
-                  else "Bật đọc bong bóng Gofa / VietMap (Trợ năng)"
-                )
-              }
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                OutlinedButton(
-                  onClick = {
-                    dumpTitle = "Dữ liệu com.gofa.mobile"
-                    gofaDumpCopied = false
-                    gofaDumpText = NavigationNotificationHub.captureGofaFullDump(context)
-                  },
-                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                  modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("dump_gofa_btn"),
-                ) {
-                  Icon(Icons.Rounded.DataObject, contentDescription = "Đọc hết dữ liệu Gofa", modifier = Modifier.size(16.dp))
-                  Spacer(Modifier.width(6.dp))
-                  Text("Đọc Gofa", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                }
-                OutlinedButton(
-                  onClick = {
-                    dumpTitle = "Dữ liệu VietMap Live"
-                    gofaDumpCopied = false
-                    gofaDumpText = NavigationNotificationHub.captureVietMapFullDump(context)
-                  },
-                  contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-                  modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("dump_vietmap_btn"),
-                ) {
-                  Icon(Icons.Rounded.DataObject, contentDescription = "Đọc hết dữ liệu VietMap Live", modifier = Modifier.size(16.dp))
-                  Spacer(Modifier.width(6.dp))
-                  Text("Đọc VietMap", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                }
-              }
+              Icon(Icons.Rounded.DataObject, contentDescription = "Đọc hết dữ liệu Gofa", modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Đọc Gofa", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+              onClick = {
+                dumpTitle = "Dữ liệu VietMap Live"
+                gofaDumpCopied = false
+                gofaDumpText = NavigationNotificationHub.captureVietMapFullDump(context)
+              },
+              contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+              modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .testTag("dump_vietmap_btn"),
+            ) {
+              Icon(Icons.Rounded.DataObject, contentDescription = "Đọc hết dữ liệu VietMap Live", modifier = Modifier.size(16.dp))
+              Spacer(Modifier.width(6.dp))
+              Text("Đọc VietMap", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
             }
           }
           Spacer(Modifier.height(10.dp))
@@ -1040,12 +977,6 @@ fun HudScreen(
               Text(
                 text = listenerStatus.lastRawDiagnostic?.let { "Thông báo gần nhất: $it" }
                   ?: "Thông báo gần nhất: chưa có",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-              Text(
-                text = listenerStatus.lastOverlayDiagnostic?.let { "Bong bóng gần nhất: $it" }
-                  ?: "Bong bóng gần nhất: chưa có (bật Trợ năng và mở bong bóng Gofa/VietMap để đọc)",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )

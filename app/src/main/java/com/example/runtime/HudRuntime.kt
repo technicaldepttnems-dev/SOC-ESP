@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.Manifest
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import androidx.core.content.ContextCompat
 import com.example.audio.VoiceAlertSpeaker
@@ -13,6 +16,7 @@ import com.example.data.PreferencesRepository
 import com.example.data.StoredSettings
 import com.example.hardware.Esp32BleClient
 import com.example.hardware.GpsTelemetryEngine
+import com.example.model.ApOtaInfo
 import com.example.model.BleDeviceItem
 import com.example.model.CustomAlertCategory
 import com.example.model.CustomAlertPoint
@@ -48,10 +52,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okio.BufferedSink
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 /**
@@ -100,6 +111,9 @@ object HudRuntime {
 
   private val _otaState = MutableStateFlow<OtaState>(OtaState.Idle)
   val otaState: StateFlow<OtaState> = _otaState.asStateFlow()
+
+  private val _apOtaInfo = MutableStateFlow(ApOtaInfo())
+  val apOtaInfo: StateFlow<ApOtaInfo> = _apOtaInfo.asStateFlow()
 
   private val _overspeedSimActive = MutableStateFlow(false)
   val overspeedSimActive: StateFlow<Boolean> = _overspeedSimActive.asStateFlow()
@@ -352,6 +366,20 @@ object HudRuntime {
                 }
               }
             }
+            return@collect
+          }
+          if (obj.optString("t") == "ap") {
+            val ssid = obj.optString("ssid", Esp32Protocol.AP_OTA_SSID)
+            val pw = obj.optString("pw", Esp32Protocol.AP_OTA_PASS)
+            val ip = obj.optString("ip", "192.168.4.1")
+            _apOtaInfo.value = ApOtaInfo(
+              active = true,
+              ssid = ssid,
+              password = pw,
+              url = "http://$ip",
+              statusText = "ESP32 đang khởi động lại sang Wi-Fi AP ($ssid)...",
+            )
+            _toastMessage.value = "ESP32 đang chuyển sang Wi-Fi AP: $ssid"
             return@collect
           }
           val th = obj.optInt("th", _hudState.value.themePreset.code)
@@ -1141,6 +1169,163 @@ object HudRuntime {
   fun resetOtaState() {
     if (!otaBusy) {
       _otaState.value = OtaState.Idle
+    }
+  }
+
+  fun switchEspToApOta() {
+    if (otaBusy) {
+      _toastMessage.value = "Đang cập nhật firmware, vui lòng chờ..."
+      return
+    }
+    scope.launch(Dispatchers.IO) {
+      val cmd = JSONObject().apply { put("t", "ap_ota") }.toString()
+      val ok = bleClient.sendJson(cmd)
+      if (ok) {
+        logPacket("BLE", "TX", cmd, true)
+        _apOtaInfo.value = ApOtaInfo(
+          active = true,
+          statusText = "Đã gửi lệnh! ESP32 đang chuyển sang Wi-Fi AP (màn hình tím)...",
+        )
+        _toastMessage.value = "ESP32 đang chuyển sang AP Mode: ${Esp32Protocol.AP_OTA_SSID}"
+      } else {
+        logPacket("BLE", "TX", cmd, false)
+        _toastMessage.value = "Chưa gửi được lệnh AP Mode — hãy kiểm tra kết nối BLE."
+      }
+    }
+  }
+
+  fun dismissApOtaInfo() {
+    _apOtaInfo.value = ApOtaInfo(active = false)
+  }
+
+  @Suppress("DEPRECATION")
+  private fun findWifiNetwork(context: Context): Network? {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
+    return cm.allNetworks.firstOrNull { net ->
+      cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+    }
+  }
+
+  private fun buildApHttpClient(context: Context): OkHttpClient {
+    val builder = OkHttpClient.Builder()
+      .connectTimeout(10, TimeUnit.SECONDS)
+      .writeTimeout(120, TimeUnit.SECONDS)
+      .readTimeout(60, TimeUnit.SECONDS)
+      .retryOnConnectionFailure(false)
+    findWifiNetwork(context)?.let { wifiNet ->
+      builder.socketFactory(wifiNet.socketFactory)
+    }
+    return builder.build()
+  }
+
+  fun uploadFirmwareViaAp(uri: Uri, context: Context) {
+    if (otaBusy) return
+    val baseUrl = _apOtaInfo.value.url.ifBlank { Esp32Protocol.AP_OTA_URL }
+    otaJob?.cancel()
+    otaJob = scope.launch(Dispatchers.IO) {
+      otaBusy = true
+      _otaState.value = OtaState.Preparing
+      try {
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+          ?: throw IllegalStateException("Không đọc được file .bin đã chọn.")
+
+        if (bytes.size < Esp32Protocol.MIN_OTA_BYTES) {
+          throw IllegalStateException("File quá nhỏ (${bytes.size / 1024} KB). Không đúng firmware ESP32.")
+        }
+        if (bytes.size > Esp32Protocol.MAX_OTA_BYTES) {
+          throw IllegalStateException("File quá lớn (${bytes.size / 1024} KB). Giới hạn OTA là 1875 KB.")
+        }
+        if ((bytes[0].toInt() and 0xFF) != 0xE9) {
+          throw IllegalStateException(
+            "Đây không phải file *_ota.bin (có thể bạn chọn nhầm *_0x0.bin). Hãy chọn file CYD_MapMirror_*_ota.bin!"
+          )
+        }
+
+        val totalKb = (bytes.size + 1023) / 1024
+        val client = buildApHttpClient(context)
+        val fileBody = object : RequestBody() {
+          override fun contentType() = "application/octet-stream".toMediaType()
+          override fun contentLength() = bytes.size.toLong()
+          override fun writeTo(sink: BufferedSink) {
+            var offset = 0
+            val chunk = 8192
+            var lastPct = -1
+            while (offset < bytes.size) {
+              val len = (bytes.size - offset).coerceAtMost(chunk)
+              sink.write(bytes, offset, len)
+              sink.flush()
+              offset += len
+              val pct = ((offset.toLong() * 100L) / bytes.size.toLong()).toInt().coerceIn(0, 99)
+              if (pct != lastPct || offset == bytes.size) {
+                lastPct = pct
+                _otaState.value = OtaState.Sending(
+                  progressPct = pct,
+                  sentKb = offset / 1024,
+                  totalKb = totalKb,
+                  statusText = "Đang nạp qua Wi-Fi AP ($pct%)...",
+                )
+              }
+            }
+          }
+        }
+
+        val multipart = MultipartBody.Builder()
+          .setType(MultipartBody.FORM)
+          .addFormDataPart("update", "firmware_ota.bin", fileBody)
+          .build()
+
+        val req = Request.Builder()
+          .url("$baseUrl/update")
+          .post(multipart)
+          .build()
+
+        _otaState.value = OtaState.Sending(0, 0, totalKb, "Đang kết nối tới $baseUrl...")
+        client.newCall(req).execute().use { resp ->
+          val respBody = resp.body?.string().orEmpty()
+          if (!resp.isSuccessful) {
+            val errMsg = runCatching { JSONObject(respBody).optString("error") }.getOrNull()
+              ?.takeIf { it.isNotBlank() }
+              ?: "ESP32 trả mã lỗi HTTP ${resp.code}"
+            throw IllegalStateException(errMsg)
+          }
+        }
+
+        _otaState.value = OtaState.Success("Nạp qua Wi-Fi AP thành công! ESP32 đang khởi động lại về BLE HUD...")
+        _apOtaInfo.value = _apOtaInfo.value.copy(
+          active = false,
+          statusText = "Đã hoàn tất — ESP32 đang khởi động lại về BLE.",
+        )
+        _toastMessage.value = "OTA Wi-Fi AP hoàn tất!"
+      } catch (e: kotlinx.coroutines.CancellationException) {
+        _otaState.value = OtaState.Error("Đã hủy nạp firmware qua Wi-Fi AP.")
+      } catch (e: Exception) {
+        val msg = e.message ?: "Không kết nối được ${Esp32Protocol.AP_OTA_URL}"
+        _otaState.value = OtaState.Error(
+          "Lỗi AP OTA: $msg. Hãy kết nối Wi-Fi '${Esp32Protocol.AP_OTA_SSID}' (mật khẩu '${Esp32Protocol.AP_OTA_PASS}') rồi thử lại."
+        )
+      } finally {
+        otaBusy = false
+      }
+    }
+  }
+
+  fun exitEspApMode(context: Context) {
+    val baseUrl = _apOtaInfo.value.url.ifBlank { Esp32Protocol.AP_OTA_URL }
+    scope.launch(Dispatchers.IO) {
+      val ok = runCatching {
+        val client = buildApHttpClient(context)
+        val req = Request.Builder()
+          .url("$baseUrl/exit")
+          .post(RequestBody.create(null, ByteArray(0)))
+          .build()
+        client.newCall(req).execute().use { it.isSuccessful }
+      }.getOrDefault(false)
+      if (ok) {
+        _apOtaInfo.value = ApOtaInfo(active = false)
+        _toastMessage.value = "ESP32 đang thoát AP Mode và quay lại BLE HUD!"
+      } else {
+        _toastMessage.value = "Chưa gọi được $baseUrl/exit — hãy kết nối Wi-Fi ${Esp32Protocol.AP_OTA_SSID} hoặc chạm màn hình ESP32 để thoát."
+      }
     }
   }
 

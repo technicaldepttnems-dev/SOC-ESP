@@ -71,8 +71,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.runtime.HudRuntime
-import com.example.service.AccessibilityAutoEnable
-import com.example.service.NavigationNotificationHub
 import com.example.service.RepinavBubble
 import com.example.ui.theme.JetBrainsMonoFont
 import kotlinx.coroutines.Dispatchers
@@ -89,13 +87,10 @@ private data class InstalledAppEntry(
 fun BubbleSettingsCard() {
   val context = LocalContext.current
   val hud by HudRuntime.hudState.collectAsStateWithLifecycle()
-  val listenerStatus by NavigationNotificationHub.status.collectAsStateWithLifecycle()
-  val a11yConnected = listenerStatus.accessibilityConnected
 
   var enabled by remember { mutableStateOf(RepinavBubble.isEnabled(context)) }
   var sizeDp by remember { mutableIntStateOf(RepinavBubble.getSizeDp(context)) }
   var excludedPkgs by remember { mutableStateOf(RepinavBubble.getExcludedPackages(context)) }
-  var autoA11y by remember { mutableStateOf(AccessibilityAutoEnable.isOn(context)) }
   var showAppsDialog by remember { mutableStateOf(false) }
 
   val hasOverlay = remember(showAppsDialog, enabled) { Settings.canDrawOverlays(context) }
@@ -262,13 +257,6 @@ fun BubbleSettingsCard() {
             style = MaterialTheme.typography.labelSmall,
             color = if (excludedPkgs.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
           )
-          if (!a11yConnected && excludedPkgs.isNotEmpty()) {
-            Text(
-              text = "Bật dịch vụ Trợ năng để tự động nhận diện ứng dụng đang mở",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.error,
-            )
-          }
         }
         Icon(
           imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
@@ -278,42 +266,7 @@ fun BubbleSettingsCard() {
       }
     }
 
-    Spacer(Modifier.height(10.dp))
-
-    // Existing AccessibilityAutoEnable switch
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(vertical = 4.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-      Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-        Text(
-          text = "Tự bật lại Trợ năng",
-          style = MaterialTheme.typography.bodyMedium,
-        )
-        Text(
-          text = if (AccessibilityAutoEnable.hasPermission(context)) {
-            "Đã cấp quyền tự bật lại khi bị tắt"
-          } else {
-            "Chưa cấp quyền bằng adb"
-          },
-          style = MaterialTheme.typography.labelSmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
-      Switch(
-        checked = autoA11y,
-        onCheckedChange = {
-          autoA11y = it
-          AccessibilityAutoEnable.setOn(context, it)
-        },
-        modifier = Modifier.testTag("auto_a11y_switch"),
-      )
-    }
-
-    Spacer(Modifier.height(4.dp))
+    Spacer(Modifier.height(6.dp))
 
     TextButton(
       onClick = {
@@ -358,7 +311,7 @@ fun BubbleSettingsCard() {
       ) {
         Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
-        Text("Tắt tối ưu pin (giữ Trợ năng không bị ngắt)")
+        Text("Tắt tối ưu pin (giữ app chạy nền ổn định)")
       }
     }
   }

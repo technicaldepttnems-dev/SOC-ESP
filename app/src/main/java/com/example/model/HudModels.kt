@@ -299,6 +299,14 @@ sealed interface OtaState {
   data class Error(val message: String) : OtaState
 }
 
+data class ApOtaInfo(
+  val active: Boolean = false,
+  val ssid: String = Esp32Protocol.AP_OTA_SSID,
+  val password: String = Esp32Protocol.AP_OTA_PASS,
+  val url: String = Esp32Protocol.AP_OTA_URL,
+  val statusText: String = "",
+)
+
 object Esp32Protocol {
   const val BLE_DEVICE_NAME = "ESP32-CYD-HUD"
   const val SERVICE_UUID = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
@@ -308,4 +316,7 @@ object Esp32Protocol {
   const val ESPTOOL_JS_URL = "https://espressif.github.io/esptool-js/"
   const val MAX_OTA_BYTES = 1_966_080 // 1.875 MB (min_spiffs.csv dual-OTA slot)
   const val MIN_OTA_BYTES = 50_000
+  const val AP_OTA_SSID = "CYD-HUD-OTA"
+  const val AP_OTA_PASS = "12345678"
+  const val AP_OTA_URL = "http://192.168.4.1"
 }

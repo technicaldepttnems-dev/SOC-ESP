@@ -15,6 +15,7 @@
 #include "repinav_ui.h"
 #include "comms_manager.h"
 #include "touch_settings_ui.h"
+#include "ap_ota.h"
 
 // ESP32-2432S028 Hardware Pinout
 #define XPT2046_IRQ   36
@@ -42,6 +43,8 @@ RepinavUiRenderer repinavRenderer;
 CommsManager comms;
 TouchSettingsUi touchUi;
 GofaPopup gofaPopup;
+ApOtaServer apOta;
+bool apOtaMode = false;
 
 unsigned long lastFrameMs = 0;
 unsigned long lastTouchMs = 0;
@@ -248,6 +251,21 @@ void setup() {
     ts.begin(touchSpi);
     ts.setRotation(settings.rotation);
 
+    // Check one-shot AP OTA flag (cleared immediately so power cycle restores BLE HUD)
+    prefs.begin("cyd_hud", false);
+    bool wantApOta = prefs.getBool("ota_ap", false);
+    if (wantApOta) {
+        prefs.putBool("ota_ap", false);
+    }
+    prefs.end();
+
+    if (wantApOta) {
+        apOtaMode = true;
+        setLed(true, false, true); // Magenta/Purple = Wi-Fi AP OTA Mode
+        apOta.begin(tft, ts, screenW, screenH);
+        return;
+    }
+
     // Initial ready state (100% English)
     hudData.street = "";
     hudData.distValue = 0;
@@ -272,11 +290,24 @@ void setup() {
     );
 
     lastFrameMs = millis();
-    Serial.printf("[CYD MapHUD v2.3 BLE-Only] Ready! Free heap=%u\n", ESP.getFreeHeap());
+    Serial.printf("[CYD MapHUD v2.4 BLE-Only] Ready! Free heap=%u\n", ESP.getFreeHeap());
 }
 
 void loop() {
+    if (apOtaMode) {
+        apOta.loop();
+        return;
+    }
+
     comms.tick();
+
+    if (comms.requestApOta && millis() >= comms.apOtaRebootAtMs) {
+        prefs.begin("cyd_hud", false);
+        prefs.putBool("ota_ap", true);
+        prefs.end();
+        delay(80);
+        ESP.restart();
+    }
 
     if (comms.otaInProgress || comms.otaFinishedOk) {
         drawOtaProgressScreen(comms.otaProgressPct, comms.otaFlashedSize,

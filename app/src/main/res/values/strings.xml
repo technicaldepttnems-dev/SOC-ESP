@@ -20,6 +20,4 @@
     <string name="notif_listener_label">CYD MapHUD (Maps, VietMap, Gofa, WYN)</string>
     <string name="bg_service_channel_name">Chạy nền ESP32 BLE</string>
     <string name="bg_service_stop">Dừng</string>
-    <string name="accessibility_overlay_label">CYD MapHUD (Đọc bong bóng Gofa / VietMap / WYN)</string>
-    <string name="accessibility_overlay_desc">Chỉ đọc tốc độ tối đa, camera phạt nguội và biển báo từ bong bóng nổi của Gofa, VietMap Live và WYN ngay trên máy để hiển thị lên ESP32 và đọc cảnh báo ra loa. Không tự bấm thao tác và không gửi dữ liệu ra ngoài.</string>
 </resources>

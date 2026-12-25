@@ -57,6 +57,9 @@ public:
     volatile bool logDisconnectPending = false;
     char lastConnAddr[20] = "";
     int32_t gofaConnId = -1;
+    uint16_t otaCharHandle = 0;
+    volatile bool requestApOta = false;
+    unsigned long apOtaRebootAtMs = 0;
 
     static constexpr int DIAG_Q_SIZE = 16;
     struct BleDiagEvent {
@@ -225,9 +228,11 @@ public:
                     }
                     break;
                 case 5:
-                    Serial.printf("[t=%lu][GATTS] WRITE id=%u hdl=%u len=%u rsp=%u prep=%u b=%02X%02X\n",
-                                  (unsigned long)ev.tsMs, ev.connId, ev.hdl, ev.evVal,
-                                  ev.evFlags & 1, (ev.evFlags >> 1) & 1, ev.b0, ev.b1);
+                    if (!(otaInProgress && otaCharHandle != 0 && ev.hdl == otaCharHandle)) {
+                        Serial.printf("[t=%lu][GATTS] WRITE id=%u hdl=%u len=%u rsp=%u prep=%u b=%02X%02X\n",
+                                      (unsigned long)ev.tsMs, ev.connId, ev.hdl, ev.evVal,
+                                      ev.evFlags & 1, (ev.evFlags >> 1) & 1, ev.b0, ev.b1);
+                    }
                     if (gofaBle.isGofaHandle(ev.hdl)) {
                         gofaConnId = (int32_t)ev.connId;
                         if (hud) hud->gofaConnected = true;
@@ -459,8 +464,9 @@ public:
         );
         otaChar->setCallbacks(new OtaDataCallbacks(this));
         service->start();
+        otaCharHandle = otaChar->getHandle();
         Serial.printf("[BLE] UART hdl      : TX=%u RX=%u OTA=%u\n",
-                      txChar->getHandle(), rxChar->getHandle(), otaChar->getHandle());
+                      txChar->getHandle(), rxChar->getHandle(), otaCharHandle);
 
         // Register GOFA HUD Platform services (0x180A Device Info + 0x2A60 Data)
         String gofaAdvUuid = gofaBle.setupServices(bleServer, hud, &CommsManager::forwardGofaRaw);
@@ -739,6 +745,14 @@ public:
             }
         } else if (strcmp(type, "ota_abort") == 0) {
             abortOta("Cancelled");
+        } else if (strcmp(type, "ap_ota") == 0) {
+            if (bleConnected && txChar) {
+                txChar->setValue("{\"t\":\"ap\",\"st\":\"rebooting\",\"ssid\":\"CYD-HUD-OTA\",\"pw\":\"12345678\",\"ip\":\"192.168.4.1\"}");
+                txChar->notify();
+            }
+            Serial.println("[AP-OTA] Switching to dedicated Wi-Fi AP OTA mode...");
+            requestApOta = true;
+            apOtaRebootAtMs = millis() + 350UL;
         } else if (strcmp(type, "gofa_cfg") == 0) {
             if (doc["px"].is<const char*>()) {
                 String px = doc["px"].as<String>();
@@ -774,6 +788,10 @@ public:
                 } else if (serialBuf == "gofa_info") {
                     Serial.printf("[BLE] activeClients=%u lastPeer=%s\n", activeClients, lastConnAddr);
                     gofaBle.printInfo();
+                } else if (serialBuf == "ap_ota") {
+                    Serial.println("[AP-OTA] Serial trigger — switching to Wi-Fi AP OTA mode...");
+                    requestApOta = true;
+                    apOtaRebootAtMs = millis() + 150UL;
                 }
                 serialBuf = "";
             } else if (serialBuf.length() < 80) {
