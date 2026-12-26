@@ -306,8 +306,12 @@ public:
     }
 
     static String copyUtf8(const uint8_t* buf, size_t len) {
+        size_t n = (len > 64) ? 64 : len;
+        // Avoid slicing in the middle of a multi-byte UTF-8 sequence
+        while (n > 0 && n < len && (buf[n] & 0xC0) == 0x80) {
+            n--;
+        }
         String s;
-        size_t n = (len > 48) ? 48 : len;
         s.reserve(n);
         for (size_t i = 0; i < n; i++) {
             s += (char)buf[i];
@@ -548,14 +552,24 @@ public:
                 break;
             }
             case GOFA_CHAR_NAV_UUID: {
-                // Keep Google Maps turn-by-turn from APK intact when active (<15s old)
-                bool apkNavFresh = (hud->lastApkNavMs > 0 && (millis() - hud->lastApkNavMs) < 15000UL);
+                // Keep Google Maps turn-by-turn from APK intact when active (<12s old)
+                bool apkNavFresh = (hud->lastApkNavMs > 0 && (millis() - hud->lastApkNavMs) < 12000UL);
                 if (apkNavFresh) {
+                    static unsigned long lastSkipLogMs = 0;
+                    if (millis() - lastSkipLogMs >= 5000UL) {
+                        lastSkipLogMs = millis();
+                        Serial.println("[GOFA-HUD] 0x3038 skipped (APK Maps nav active)");
+                    }
                     break;
+                }
+                if (hud->lastApkNavMs > 0) {
+                    hud->lastApkNavMs = 0;
+                    Serial.println("[GOFA-HUD] APK nav timed out -> GOFA 0x3038 resumed");
                 }
                 // Confirmed from live GOFA hex: f1=state (1=idle, 2=nav), f4=maneuver, f5=distance_m
                 uint32_t state = hasVar[1] ? fVar[1] : 0;
-                if (state == 2) {
+                bool isNavigating = (state == 2) || (!hasVar[1] && (hasVar[4] || hasVar[5]));
+                if (isNavigating) {
                     String road = (hasStr[3] && fStr[3].length() > 0) ? fStr[3] : (hasStr[2] ? fStr[2] : "");
                     hud->streetVn = road;
                     hud->street = road;
@@ -563,7 +577,7 @@ public:
                     if (hasVar[5]) {
                         uint32_t d = fVar[5];
                         if (d >= 1000) {
-                            hud->distValue = (int32_t)((d + 50) / 100);
+                            hud->distValue = (int32_t)((d + 500) / 1000);
                             hud->distUnit = "km";
                         } else {
                             hud->distValue = (int32_t)d;

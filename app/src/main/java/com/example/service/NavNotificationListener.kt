@@ -54,6 +54,13 @@ object NavigationNotificationHub {
   private val _latestEvent = MutableStateFlow<ParsedNavUpdate?>(null)
   val latestEvent: StateFlow<ParsedNavUpdate?> = _latestEvent.asStateFlow()
 
+  private val _mapsActive = MutableStateFlow(false)
+  val mapsActive: StateFlow<Boolean> = _mapsActive.asStateFlow()
+
+  fun setMapsActive(active: Boolean) {
+    _mapsActive.value = active
+  }
+
   private val _lastFullDump = MutableStateFlow<String?>(null)
   val lastFullDump: StateFlow<String?> = _lastFullDump.asStateFlow()
 
@@ -195,37 +202,84 @@ object NavNotificationParser {
 
   private fun parseManeuver(folded: String): ManeuverType? = when {
     folded.contains("quay dau") || folded.contains("u-turn") || folded.contains("u turn") -> ManeuverType.UTURN
-    folded.contains("vong xuyen") || folded.contains("roundabout") || folded.contains("bung binh") -> ManeuverType.ROUNDABOUT
-    folded.contains("re gat trai") || folded.contains("sharp left") -> ManeuverType.SHARP_LEFT
-    folded.contains("re gat phai") || folded.contains("sharp right") -> ManeuverType.SHARP_RIGHT
-    folded.contains("chech trai") || folded.contains("slight left") || folded.contains("keep left") -> ManeuverType.SLIGHT_LEFT
-    folded.contains("chech phai") || folded.contains("slight right") || folded.contains("keep right") -> ManeuverType.SLIGHT_RIGHT
-    folded.contains("re trai") || folded.contains("turn left") -> ManeuverType.LEFT
-    folded.contains("re phai") || folded.contains("turn right") -> ManeuverType.RIGHT
-    folded.contains("den noi") || folded.contains("arriving") || folded.contains("destination") -> ManeuverType.ARRIVE
-    folded.contains("di thang") || folded.contains("continue") || folded.contains("head ") -> ManeuverType.STRAIGHT
+    folded.contains("vong xuyen") || folded.contains("vong xoay") || folded.contains("roundabout") || folded.contains("bung binh") || folded.contains("loi ra thu") -> ManeuverType.ROUNDABOUT
+    folded.contains("re gat trai") || folded.contains("re ngoat trai") || folded.contains("re ngoat sang trai") || folded.contains("sharp left") -> ManeuverType.SHARP_LEFT
+    folded.contains("re gat phai") || folded.contains("re ngoat phai") || folded.contains("re ngoat sang phai") || folded.contains("sharp right") -> ManeuverType.SHARP_RIGHT
+    folded.contains("chech trai") || folded.contains("chech sang trai") || folded.contains("di ve ben trai") || folded.contains("giu ben trai") || folded.contains("slight left") || folded.contains("keep left") -> ManeuverType.SLIGHT_LEFT
+    folded.contains("chech phai") || folded.contains("chech sang phai") || folded.contains("di ve ben phai") || folded.contains("giu ben phai") || folded.contains("slight right") || folded.contains("keep right") -> ManeuverType.SLIGHT_RIGHT
+    folded.contains("re trai") || folded.contains("re sang trai") || folded.contains("turn left") -> ManeuverType.LEFT
+    folded.contains("re phai") || folded.contains("re sang phai") || folded.contains("turn right") -> ManeuverType.RIGHT
+    folded.contains("den noi") || folded.contains("da den") || folded.contains("arriving") || folded.contains("destination") -> ManeuverType.ARRIVE
+    folded.contains("di thang") || folded.contains("di tiep") || folded.contains("tiep tuc") || folded.contains("huong ve") || folded.contains("continue") || folded.contains("head ") -> ManeuverType.STRAIGHT
     else -> null
   }
 
-  fun parseGoogleMaps(pkg: String, title: String, text: String, subText: String): ParsedNavUpdate? {
+  fun normalizeSpaces(input: String): String =
+    input
+      .replace('\u00A0', ' ')
+      .replace('\u202F', ' ')
+      .replace('\u2009', ' ')
+      .replace('\u2007', ' ')
+      .replace("\u200B", "")
+      .replace("\uFEFF", "")
+      .replace(Regex("\\s+"), " ")
+      .trim()
+
+  private val STREET_SPLIT_REGEX = Regex(
+    "(?:\\bvào\\s+|\\blên\\s+|\\bsang\\s+|đi tiếp trên\\s+|tiếp tục trên\\s+|\\btrên\\s+|về hướng\\s+|về phía\\s+|\\bonto\\s+|\\btowards?\\s+|\\bvia\\s+|\\bon\\s+)(.+)$",
+    RegexOption.IGNORE_CASE,
+  )
+
+  private fun extractStreetName(title: String, text: String): String {
+    val candidates = listOf(text.trim(), title.trim()).filter { it.isNotEmpty() }
+    for (c in candidates) {
+      val m = STREET_SPLIT_REGEX.find(c)
+      if (m != null) {
+        val part = m.groupValues[1].trim()
+        if (part.isNotBlank()) return part.take(48)
+      }
+    }
+    // Fallback to text (unless it is only a distance like "250 m" or ETA metadata), else title
+    val pureDistRegex = Regex("^\\d+(?:[.,]\\d+)?\\s*(?:km|m|ft|mi)$", RegexOption.IGNORE_CASE)
+    return candidates.firstOrNull { !pureDistRegex.matches(it) && !it.contains("•") && !it.contains("·") }
+      ?.take(48)
+      ?: candidates.firstOrNull()?.take(48).orEmpty()
+  }
+
+  fun parseGoogleMaps(pkg: String, rawTitle: String, rawText: String, rawSubText: String): ParsedNavUpdate? {
+    val title = normalizeSpaces(rawTitle)
+    val text = normalizeSpaces(rawText)
+    val subText = normalizeSpaces(rawSubText)
     val combined = listOf(title, text, subText).filter { it.isNotBlank() }.joinToString(" | ")
     if (combined.isBlank()) return null
-    val folded = foldAscii(combined)
+    val primaryText = listOf(title, text).filter { it.isNotBlank() }.joinToString(" ")
+    val foldedPrimary = foldAscii(primaryText)
+    val foldedAll = foldAscii(combined)
 
-    val distMatcher = DIST_PATTERN.matcher(title.ifBlank { text })
+    // Search distance in title first, then text (Unicode NBSP/NNBSP already normalized to ASCII space)
     var distVal: Int? = null
     var distUnit: String? = null
-    if (distMatcher.find()) {
-      val numStr = distMatcher.group(1)?.replace(',', '.')
-      val num = numStr?.toFloatOrNull()
-      val unit = distMatcher.group(2)?.lowercase(Locale.ROOT) ?: "m"
-      if (num != null) {
-        distVal = if (unit == "km" || unit == "mi") num.toInt().coerceAtLeast(1) else num.toInt()
-        distUnit = unit
+    for (candidate in listOf(title, text)) {
+      if (candidate.isBlank()) continue
+      val dm = DIST_PATTERN.matcher(candidate)
+      if (dm.find()) {
+        val numStr = dm.group(1)?.replace(',', '.')
+        val num = numStr?.toFloatOrNull()
+        val unit = dm.group(2)?.lowercase(Locale.ROOT) ?: "m"
+        if (num != null) {
+          if (unit == "km" && num < 1.0f) {
+            distVal = (num * 1000f).toInt().coerceAtLeast(1)
+            distUnit = "m"
+          } else {
+            distVal = if (unit == "km" || unit == "mi") num.toInt().coerceAtLeast(1) else num.toInt()
+            distUnit = unit
+          }
+          break
+        }
       }
     }
 
-    val maneuver = parseManeuver(folded)
+    val maneuver = parseManeuver(foldedPrimary) ?: parseManeuver(foldedAll)
 
     val metaText = "$subText $text"
     val etaMatcher = ETA_PATTERN.matcher(metaText)
@@ -237,14 +291,7 @@ object NavNotificationParser {
       remain = remMatcher.group(0)
     }
 
-    val cleanStreet = text
-      .substringAfter("vào ")
-      .substringAfter("onto ")
-      .substringAfter("towards ")
-      .substringAfter("về hướng ")
-      .trim()
-      .ifBlank { text.ifBlank { title } }
-      .take(48)
+    val cleanStreet = extractStreetName(title, text)
 
     return ParsedNavUpdate(
       source = "MAPS",
@@ -394,21 +441,77 @@ class NavNotificationListener : NotificationListenerService() {
     }
   }
 
+  private fun isMapsNavNotification(sbn: StatusBarNotification, parsed: ParsedNavUpdate): Boolean {
+    val folded = NavNotificationParser.foldAscii(parsed.rawSummary)
+    val looksNonNav = folded.contains("ngoai tuyen") ||
+      folded.contains("offline") ||
+      folded.contains("danh gia") ||
+      folded.contains("dong gop") ||
+      folded.contains("dong thoi gian") ||
+      folded.contains("timeline") ||
+      folded.contains("dang tai ban do")
+    if (looksNonNav) return false
+    val isNavCat = sbn.notification?.category == Notification.CATEGORY_NAVIGATION
+    return isNavCat || sbn.isOngoing || parsed.maneuver != null || parsed.turnDistValue != null || parsed.etaText != null
+  }
+
+  private fun extractMapsNotificationFields(sbn: StatusBarNotification): Triple<String, String, String>? {
+    val notification = sbn.notification ?: return null
+    val extras = notification.extras ?: return null
+    val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+      ?: extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()
+      ?: ""
+    val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
+    val linesText = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+      ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+      ?.joinToString(" | ")
+      .orEmpty()
+    val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+      .ifBlank { bigText }
+      .ifBlank { linesText }
+      .ifBlank { notification.tickerText?.toString().orEmpty() }
+    val subText = listOfNotNull(
+      extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
+      extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString(),
+      extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString(),
+    ).map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(" | ")
+    if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0 && title.isBlank() && text.isBlank()) {
+      return null
+    }
+    return Triple(title, text, subText)
+  }
+
+  private fun hasAnyActiveMapsNav(): Boolean {
+    val list = runCatching { activeNotifications }.getOrNull() ?: return false
+    return list.any { sbn ->
+      val pkg = sbn.packageName.orEmpty()
+      if (!NavNotificationParser.isGoogleMapsPackage(pkg)) return@any false
+      val (t, x, s) = extractMapsNotificationFields(sbn) ?: return@any false
+      val parsed = NavNotificationParser.parseGoogleMaps(pkg, t, x, s) ?: return@any false
+      isMapsNavNotification(sbn, parsed)
+    }
+  }
+
   override fun onListenerConnected() {
     runCatching { com.example.runtime.HudRuntime.init(applicationContext) }
     super.onListenerConnected()
     activeInstance = this
     NavigationNotificationHub.setConnected(true)
-    // Read already-active navigation notifications immediately (useful if Gofa/Maps started first)
+    // Read already-active navigation notifications immediately (useful if Maps started first)
+    var foundMapsNav = false
     runCatching {
-      activeNotifications?.forEach { processNotification(it) }
+      activeNotifications?.forEach {
+        if (processNotification(it)) foundMapsNav = true
+      }
     }
+    NavigationNotificationHub.setMapsActive(foundMapsNav)
   }
 
   override fun onListenerDisconnected() {
     super.onListenerDisconnected()
     activeInstance = null
     NavigationNotificationHub.setConnected(false)
+    NavigationNotificationHub.setMapsActive(false)
   }
 
   override fun onDestroy() {
@@ -435,40 +538,26 @@ class NavNotificationListener : NotificationListenerService() {
 
   override fun onNotificationRemoved(sbn: StatusBarNotification?) {
     super.onNotificationRemoved(sbn)
+    val pkg = sbn?.packageName.orEmpty()
+    if (NavNotificationParser.isGoogleMapsPackage(pkg) && !hasAnyActiveMapsNav()) {
+      NavigationNotificationHub.setMapsActive(false)
+    }
     val key = sbn?.key ?: return
     if (alertKeys.remove(key) && alertKeys.isEmpty()) {
       alertGoneMs = android.os.SystemClock.elapsedRealtime()
     }
   }
 
-  private fun processNotification(sbn: StatusBarNotification?) {
-    sbn ?: return
-    val pkg = sbn.packageName ?: return
+  private fun processNotification(sbn: StatusBarNotification?): Boolean {
+    sbn ?: return false
+    val pkg = sbn.packageName ?: return false
     // APK only forwards Google Maps turn-by-turn directions; GOFA connects directly to ESP32 over BLE.
-    if (!NavNotificationParser.isGoogleMapsPackage(pkg)) return
+    if (!NavNotificationParser.isGoogleMapsPackage(pkg)) return false
 
-    val notification = sbn.notification ?: return
-    val extras = notification.extras ?: return
-
-    val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-      ?: extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()
-      ?: ""
-    val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
-    val linesText = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
-      ?.mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
-      ?.joinToString(" | ")
-      .orEmpty()
-    val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-      .ifBlank { bigText }
-      .ifBlank { linesText }
-      .ifBlank { notification.tickerText?.toString().orEmpty() }
-    val subText = listOfNotNull(
-      extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
-      extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString(),
-      extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString(),
-    ).map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString(" | ")
+    val (title, text, subText) = extractMapsNotificationFields(sbn) ?: return false
 
     val combinedRaw = listOf(title, text, subText)
+      .map { NavNotificationParser.normalizeSpaces(it) }
       .filter { it.isNotBlank() }
       .joinToString(" | ")
     NavigationNotificationHub.emitRawDiagnostic(
@@ -479,9 +568,10 @@ class NavNotificationListener : NotificationListenerService() {
       isAlertApp = false,
     )
 
-    val parsed = NavNotificationParser.parseGoogleMaps(pkg, title, text, subText)
-    if (parsed != null) {
-      NavigationNotificationHub.emitUpdate(parsed)
-    }
+    val parsed = NavNotificationParser.parseGoogleMaps(pkg, title, text, subText) ?: return false
+    if (!isMapsNavNotification(sbn, parsed)) return false
+    NavigationNotificationHub.setMapsActive(true)
+    NavigationNotificationHub.emitUpdate(parsed)
+    return true
   }
 }

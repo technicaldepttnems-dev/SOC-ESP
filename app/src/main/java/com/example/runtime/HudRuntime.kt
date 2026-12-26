@@ -161,6 +161,20 @@ object HudRuntime {
   private var customSpeedActive = false
   private var lastCustomAlertPushMs = 0L
 
+  // Explicit Google Maps / manual navigation ownership (prevents idle APK from blocking GOFA 0x3038)
+  @Volatile
+  private var lastMapsNotifMs = 0L
+  @Volatile
+  private var manualNavOverrideUntilMs = 0L
+  @Volatile
+  private var lastSentNavActive = false
+
+  private fun isMapsNavActiveNow(nowMs: Long = System.currentTimeMillis()): Boolean {
+    if (nowMs < manualNavOverrideUntilMs) return true
+    if (!NavigationNotificationHub.mapsActive.value) return false
+    return lastMapsNotifMs > 0L && (nowMs - lastMapsNotifMs) < 45_000L
+  }
+
   @Synchronized
   fun init(context: Context) {
     if (initialized) return
@@ -409,6 +423,7 @@ object HudRuntime {
     scope.launch {
       NavigationNotificationHub.latestEvent.collect { update ->
         if (update == null || update.source != "MAPS" || !_settings.value.autoReadNotifications) return@collect
+        lastMapsNotifMs = System.currentTimeMillis()
         _hudState.update { current ->
           val nextDistVal = update.turnDistValue ?: current.distanceValue
           val nextDistUnit = update.turnDistUnit ?: current.distanceUnit
@@ -437,6 +452,18 @@ object HudRuntime {
       }
     }
 
+    // Release ESP32 nav slot immediately when Google Maps navigation ends so GOFA 0x3038 takes over with zero lag.
+    scope.launch {
+      NavigationNotificationHub.mapsActive.collect { active ->
+        if (!active) {
+          lastMapsNotifMs = 0L
+          if (lastSentNavActive && System.currentTimeMillis() >= manualNavOverrideUntilMs) {
+            sendNavReleasedCommand()
+          }
+        }
+      }
+    }
+
     startPeriodicSync()
   }
 
@@ -448,7 +475,11 @@ object HudRuntime {
         _hudState.update { it.copy(clockText = timeFmt.format(Date())) }
         ensureEspConnected()
         if (!otaBusy && _settings.value.autoSync && isConnected()) {
-          pushHudNow(silent = true)
+          if (isMapsNavActiveNow()) {
+            pushHudNow(silent = true)
+          } else if (lastSentNavActive) {
+            sendNavReleasedCommand()
+          }
         }
         delay(interval)
       }
@@ -544,6 +575,7 @@ object HudRuntime {
 
   fun setDestination(target: DestinationTarget, saveRecent: Boolean = true) {
     _activeDestination.value = target
+    manualNavOverrideUntilMs = System.currentTimeMillis() + 20_000L
     _hudState.update {
       it.copy(
         streetLabel = target.label,
@@ -561,6 +593,7 @@ object HudRuntime {
   }
 
   fun setManualManeuver(maneuver: ManeuverType) {
+    manualNavOverrideUntilMs = System.currentTimeMillis() + 15_000L
     _hudState.update { it.copy(maneuver = maneuver) }
     pushHudNow(silent = true)
   }
@@ -841,6 +874,7 @@ object HudRuntime {
   }
 
   fun setManualTurnInfo(label: String, distanceValue: Int, progress: Float = 0.65f) {
+    manualNavOverrideUntilMs = System.currentTimeMillis() + 15_000L
     _hudState.update {
       it.copy(
         streetLabel = label.ifBlank { "Đang dẫn đường" },
@@ -985,7 +1019,31 @@ object HudRuntime {
     sendRawPayload(json, silent = true)
   }
 
+  private fun sendNavReleasedCommand() {
+    lastSentNavActive = false
+    val h = _hudState.value
+    val json = JSONObject().apply {
+      put("t", "hud")
+      put("nav", 0)
+      put("th", h.themePreset.code)
+      put("br", h.brightness)
+      put("rt", h.rotation)
+      put("ad", if (h.autoDimLdr) 1 else 0)
+      put("ui", h.layoutMode.code)
+      put("vm", if (h.voiceMuted) 1 else 0)
+    }.toString()
+    sendRawPayload(json, silent = true)
+  }
+
   fun pushHudNow(silent: Boolean = false) {
+    if (!isMapsNavActiveNow()) {
+      if (lastSentNavActive) {
+        sendNavReleasedCommand()
+      } else if (!silent) {
+        sendConfigCommand()
+      }
+      return
+    }
     val h = _hudState.value
     val asciiStreet = GoogleMapsShareParser.toAsciiHud(h.streetLabel)
     val rawStreet = h.streetLabel.trim()
@@ -994,7 +1052,8 @@ object HudRuntime {
     } else {
       java.text.Normalizer.normalize(rawStreet, java.text.Normalizer.Form.NFC).take(36)
     }
-    val json = h.toNavOnlyJson(asciiStreet, vnStreet)
+    lastSentNavActive = true
+    val json = h.toNavOnlyJson(asciiStreet, vnStreet, navActive = true)
     sendRawPayload(json, silent = silent)
   }
 

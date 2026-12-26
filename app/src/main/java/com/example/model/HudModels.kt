@@ -270,9 +270,10 @@ data class HudState(
   }
 
   /** Payload sent over BLE UART to ESP32: Google Maps turn-by-turn + display settings only (GOFA owns speed/signs). */
-  fun toNavOnlyJson(asciiStreet: String, streetUtf8: String = ""): String {
+  fun toNavOnlyJson(asciiStreet: String, streetUtf8: String = "", navActive: Boolean = true): String {
     return JSONObject().apply {
       put("t", "hud")
+      put("nav", if (navActive) 1 else 0)
       put("m", maneuver.code)
       put("d", distanceValue)
       put("du", distanceUnit)

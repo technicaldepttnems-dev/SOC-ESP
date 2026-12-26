@@ -626,44 +626,60 @@ public:
 
         if (strcmp(type, "hud") == 0 && hud) {
             // Speed, speed limit, cameras, road signs, GPS live & clock are owned strictly by GOFA BLE (0x2A60).
-            // APK BLE UART only supplies Google Maps turn-by-turn navigation & device settings.
-            bool hasNavContent = false;
-            if (doc["m"].is<int>()) {
-                int mv = constrain((int)doc["m"], 0, 9);
-                hud->maneuver = mv;
-                if (mv != 0) hasNavContent = true;
-            }
-            if (doc["d"].is<int>()) {
-                int dv = max(0, (int)doc["d"]);
-                hud->distValue = dv;
-                if (dv > 0) hasNavContent = true;
-            }
-            if (doc["du"].is<const char*>()) hud->distUnit = doc["du"].as<String>();
-            if (doc["dp"].is<float>() || doc["dp"].is<int>()) hud->distProgress = doc["dp"];
-            if (doc["h"].is<float>() || doc["h"].is<int>())   hud->headingDeg = doc["h"];
-            if (doc["b"].is<float>() || doc["b"].is<int>())   hud->bearingDeg = doc["b"];
-            if (doc["st"].is<const char*>()) {
-                String st = doc["st"].as<String>();
-                hud->street = st;
-                if (st.length() > 0) hasNavContent = true;
-            }
-            if (doc["sv"].is<const char*>()) {
-                String sv = doc["sv"].as<String>();
-                hud->streetVn = sv;
-                if (sv.length() > 0) hasNavContent = true;
-            }
-            if (doc["eta"].is<const char*>()) {
-                String eta = doc["eta"].as<String>();
-                hud->eta = eta;
-                if (eta.length() > 0 && eta != "--:--") hasNavContent = true;
-            }
-            if (doc["rm"].is<const char*>()) {
-                String rm = doc["rm"].as<String>();
-                hud->remain = rm;
-                if (rm.length() > 0 && rm != "--") hasNavContent = true;
-            }
-            if (hasNavContent) {
-                hud->lastApkNavMs = millis();
+            // APK BLE UART only supplies Google Maps turn-by-turn navigation (when nav=1) & device settings.
+            int navFlag = doc["nav"].is<int>() ? (int)doc["nav"] : -1;
+            if (navFlag == 0) {
+                bool hadApkNav = (hud->lastApkNavMs > 0);
+                hud->lastApkNavMs = 0;
+                if (hadApkNav) {
+                    hud->maneuver = 0;
+                    hud->distValue = 0;
+                    hud->distUnit = "m";
+                    hud->distProgress = 0.0f;
+                    hud->street = "";
+                    hud->streetVn = "";
+                    hud->eta = "--:--";
+                    hud->remain = "--";
+                    Serial.println("[NAV] APK nav=0 -> GOFA takeover");
+                }
+            } else {
+                bool acceptNav = (navFlag == 1);
+                if (navFlag == -1) {
+                    // Legacy APK without explicit nav key: ignore idle placeholder packets
+                    int mLegacy = doc["m"].is<int>() ? (int)doc["m"] : 0;
+                    int dLegacy = doc["d"].is<int>() ? (int)doc["d"] : 0;
+                    String stLegacy = doc["st"].is<const char*>() ? doc["st"].as<String>() : "";
+                    String svLegacy = doc["sv"].is<const char*>() ? doc["sv"].as<String>() : "";
+                    if (mLegacy != 0 || dLegacy > 0 || svLegacy.length() > 0 ||
+                        (stLegacy.length() > 0 && stLegacy != "Chua chon diem den")) {
+                        acceptNav = true;
+                    }
+                }
+                if (acceptNav) {
+                    bool wasApkNav = (hud->lastApkNavMs > 0);
+                    if (doc["m"].is<int>()) {
+                        hud->maneuver = constrain((int)doc["m"], 0, 9);
+                    }
+                    if (doc["d"].is<int>()) {
+                        hud->distValue = max(0, (int)doc["d"]);
+                    }
+                    if (doc["du"].is<const char*>()) hud->distUnit = doc["du"].as<String>();
+                    if (doc["dp"].is<float>() || doc["dp"].is<int>()) hud->distProgress = doc["dp"];
+                    if (doc["h"].is<float>() || doc["h"].is<int>())   hud->headingDeg = doc["h"];
+                    if (doc["b"].is<float>() || doc["b"].is<int>())   hud->bearingDeg = doc["b"];
+                    if (doc["st"].is<const char*>()) hud->street = doc["st"].as<String>();
+                    if (doc["sv"].is<const char*>()) hud->streetVn = doc["sv"].as<String>();
+                    if (doc["eta"].is<const char*>()) hud->eta = doc["eta"].as<String>();
+                    if (doc["rm"].is<const char*>()) hud->remain = doc["rm"].as<String>();
+                    hud->lastApkNavMs = millis();
+                    if (!wasApkNav) {
+                        Serial.printf("[NAV] APK nav=1 m=%u d=%ld%s st=%s\n",
+                                      (unsigned)hud->maneuver,
+                                      (long)hud->distValue,
+                                      hud->distUnit.c_str(),
+                                      hud->streetVn.length() > 0 ? hud->streetVn.c_str() : hud->street.c_str());
+                    }
+                }
             }
             if (doc["cl"].is<const char*>() && !hud->gofaConnected &&
                 (hud->clockText == "--:--" || hud->clockText == "00:00" || hud->clockText.length() == 0)) {
