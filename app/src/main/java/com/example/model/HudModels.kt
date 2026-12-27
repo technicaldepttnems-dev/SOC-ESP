@@ -213,6 +213,11 @@ enum class RoadSignType(val code: Int, val labelVi: String, val shortLabel: Stri
   }
 }
 
+data class GofaSimBadge(
+  val iconId: Int,
+  val distanceMeters: Int = 0,
+)
+
 data class HudState(
   val maneuver: ManeuverType = ManeuverType.STRAIGHT,
   val distanceValue: Int = 0,
@@ -227,6 +232,9 @@ data class HudState(
   val cameraDistanceMeters: Int = 0,
   val camIcon: Int = -1,
   val signIcon: Int = -1,
+  val rightSigns: List<GofaSimBadge> = emptyList(),
+  val leftCameras: List<GofaSimBadge> = emptyList(),
+  val gofaSimActive: Boolean = false,
   val headingDeg: Float = 0f,
   val bearingDeg: Float = -1f,
   val streetLabel: String = "Chưa chọn điểm đến",

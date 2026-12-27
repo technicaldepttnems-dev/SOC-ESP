@@ -73,6 +73,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val apOtaInfo: StateFlow<ApOtaInfo> get() = HudRuntime.apOtaInfo
   val voiceStatus: StateFlow<VoiceStatus> get() = HudRuntime.voiceStatus
   val overspeedSimActive: StateFlow<Boolean> get() = HudRuntime.overspeedSimActive
+  val gofaAutoCycleActive: StateFlow<Boolean> get() = HudRuntime.gofaAutoCycleActive
   val simulatedPopup: StateFlow<GofaPopupEvent?> get() = HudRuntime.simulatedPopup
 
   fun startBleOta(uri: Uri, context: Context) = HudRuntime.startBleOta(uri, context)
@@ -113,6 +114,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun testVoiceAlert() = HudRuntime.testVoiceAlert()
   fun simulateSpeedLimitPopup() = HudRuntime.simulateSpeedLimitPopup()
   fun simulateCameraPopup() = HudRuntime.simulateCameraPopup()
+  fun setSimSpeed(speedKmh: Int) = HudRuntime.setSimSpeed(speedKmh)
+  fun setSimSpeedLimit(limit: Int) = HudRuntime.setSimSpeedLimit(limit)
+  fun toggleSimRightSign(iconId: Int, defaultDist: Int = 250) = HudRuntime.toggleSimRightSign(iconId, defaultDist)
+  fun toggleSimLeftCamera(iconId: Int, defaultDist: Int = 250) = HudRuntime.toggleSimLeftCamera(iconId, defaultDist)
+  fun applySimPreset(preset: Int) = HudRuntime.applySimPreset(preset)
+  fun toggleGofaAutoCycle() = HudRuntime.toggleGofaAutoCycle()
+  fun stopGofaSimulation() = HudRuntime.stopGofaSimulation()
   fun dismissSimulatedPopup() = HudRuntime.dismissSimulatedPopup()
   fun toggleOverspeedSimulation() = HudRuntime.toggleOverspeedSimulation()
   fun setTouchPreviewPage(page: CydTouchPage) = HudRuntime.setTouchPreviewPage(page)

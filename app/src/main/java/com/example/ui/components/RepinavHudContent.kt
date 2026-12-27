@@ -13,10 +13,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,13 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.AddLocationAlt
-import androidx.compose.material.icons.rounded.Layers
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -61,6 +54,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.model.GofaIcons
+import com.example.model.GofaSimBadge
 import com.example.model.HudState
 import com.example.model.RepinavBgMode
 import com.example.model.RoadSignType
@@ -126,9 +121,18 @@ private fun repinavPalette(mode: RepinavBgMode): RepinavPalette = when (mode) {
   )
 }
 
+private fun repinavPillColor(iconId: Int): Color = when {
+  iconId in 23..26 -> Color(0xFFEA580C) // Camera / traffic-light
+  iconId == 11 -> Color(0xFF2563EB)     // urban_start
+  iconId == 10 || iconId == 12 -> Color(0xFF475569) // end of restriction / urban_end
+  else -> Color(0xFFD62828)             // speed limit & bans
+}
+
 /**
- * Pixel-faithful REPINAV scooter HUD UI matching both the user reference
- * screenshot and the 16-bit RGB565 ESP32-2432S028 firmware renderer.
+ * Pixel-matched 3-column REPINAV scooter HUD matching ESP32-2432S028 ST7789 firmware:
+ * - Left: GOFA dot + enlarged speed limit circle + adaptive 1-2 Camera/Traffic-light zone + green turn arrow
+ * - Center: Clock + speed + animated highway + scooter + turn distance / street name
+ * - Right (reclaimed layers/speaker/gear space): adaptive 1-3 GOFA signs (1 big, 2 medium, 3 compact)
  */
 @Composable
 fun RepinavHudContent(
@@ -173,340 +177,188 @@ fun RepinavHudContent(
   }
 
   val pal = repinavPalette(hud.repinavBg)
-  val scale = if (fullScreen) 1.45f else 1f
-  val circleSize = if (landscape) 58.dp else (74.dp * scale)
-  val sideBtnSize = if (landscape) 30.dp else (34.dp * scale)
-  val bottomBtnSize = if (landscape) 30.dp else (34.dp * scale)
+  val scale = if (fullScreen) 1.42f else 1f
+  val limitCircleSize = if (landscape) 68.dp else (82.dp * scale)
+  val bottomBtnSize = if (landscape) 28.dp else (34.dp * scale)
   val speedFont = if (landscape) 36.sp else (42.sp * scale)
+  val sideColWidth = if (landscape) 74.dp else (88.dp * scale)
+  val rightColWidth = if (landscape) 66.dp else (78.dp * scale)
+
+  // Effective adaptive badge lists (prefer multi-badge arrays, fall back to legacy single slots)
+  val effectiveCams: List<GofaSimBadge> = when {
+    hud.leftCameras.isNotEmpty() -> hud.leftCameras.take(2)
+    hud.camIcon >= 0 -> listOf(GofaSimBadge(hud.camIcon, hud.cameraDistanceMeters))
+    hud.cameraAlert.isCameraAlert() -> {
+      val id = gofaFallbackIconId(hud.cameraAlert)
+      if (id >= 0) listOf(GofaSimBadge(id, hud.cameraDistanceMeters)) else emptyList()
+    }
+    else -> emptyList()
+  }
+
+  val effectiveRightSigns: List<GofaSimBadge> = when {
+    hud.rightSigns.isNotEmpty() -> hud.rightSigns.take(3)
+    hud.signIcon >= 0 -> listOf(GofaSimBadge(hud.signIcon, hud.signDistanceMeters))
+    hud.roadSign != RoadSignType.NONE && !hud.roadSign.isCameraAlert() -> {
+      val id = gofaFallbackIconId(hud.roadSign)
+      if (id >= 0) listOf(GofaSimBadge(id, hud.signDistanceMeters)) else emptyList()
+    }
+    else -> emptyList()
+  }
 
   Box(
     modifier = modifier
       .fillMaxSize()
       .background(pal.bg),
   ) {
-    BoxWithConstraints(
+    Row(
       modifier = Modifier
         .fillMaxSize()
-        .padding(horizontal = if (fullScreen) 18.dp else 10.dp, vertical = if (fullScreen) 16.dp else 8.dp),
+        .padding(
+          horizontal = if (fullScreen) 12.dp else 6.dp,
+          vertical = if (fullScreen) 12.dp else 5.dp,
+        ),
     ) {
-    Column(
-      modifier = Modifier.fillMaxSize(),
-      horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.SpaceBetween,
-    ) {
-      // Top Header: green/red connection dot (above speed limit) + centered clock
-      Box(
+      // ===== LEFT COLUMN: Dot + Enlarged Speed Limit + Adaptive 1-2 Cameras + Turn Circle =====
+      Column(
         modifier = Modifier
-          .fillMaxWidth()
-          .padding(top = if (fullScreen) 2.dp else 0.dp),
+          .width(sideColWidth)
+          .fillMaxHeight(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween,
       ) {
-        val dotSize = if (fullScreen) 14.dp else 9.dp
-        val dotHalo = if (fullScreen) 3.dp else 2.dp
-        Box(
-          modifier = Modifier
-            .align(Alignment.CenterStart)
-            .padding(start = (circleSize - (dotSize + dotHalo * 2)) / 2)
-            .size(dotSize + dotHalo * 2)
-            .clip(CircleShape)
-            .background(pal.halo)
-            .semantics {
-              contentDescription = if (bleConnected) "Đã kết nối" else "Chưa kết nối"
-            },
-          contentAlignment = Alignment.Center,
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.spacedBy(if (fullScreen) 4.dp else 2.dp),
         ) {
+          val dotSize = if (fullScreen) 12.dp else 9.dp
+          val dotHalo = if (fullScreen) 3.dp else 2.dp
           Box(
             modifier = Modifier
-              .size(dotSize)
+              .size(dotSize + dotHalo * 2)
               .clip(CircleShape)
-              .background(if (bleConnected) Color(0xFF22C55E) else Color(0xFFEF4444)),
-          )
-        }
-        Text(
-          text = hud.clockText,
-          fontFamily = BeVietnamProFont,
-          fontWeight = FontWeight.Medium,
-          fontSize = if (fullScreen) 16.sp else 11.sp,
-          color = pal.textMain,
-          modifier = Modifier.align(Alignment.Center),
-        )
-      }
+              .background(pal.halo)
+              .semantics {
+                contentDescription = if (bleConnected) "Đã kết nối" else "Chưa kết nối"
+              },
+            contentAlignment = Alignment.Center,
+          ) {
+            Box(
+              modifier = Modifier
+                .size(dotSize)
+                .clip(CircleShape)
+                .background(if (bleConnected) Color(0xFF22C55E) else Color(0xFFEF4444)),
+            )
+          }
 
-      // Top Widget Row: Solid Red Speed Limit Circle | Big Speed | Layers + Volume
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(top = if (landscape) 0.dp else (4.dp * scale)),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        // Left: biển tốc độ tối đa giống Gofa (dự phòng: vòng tròn đỏ cũ)
-        val limitIcon = com.example.model.GofaIcons.speedIcon(hud.speedLimit)
-        if (limitIcon >= 0) GofaIconImage(limitIcon, circleSize) else Box(
-          modifier = Modifier
-            .size(circleSize)
-            .shadow(elevation = 6.dp, shape = CircleShape, spotColor = Color.Black.copy(alpha = 0.16f))
-            .clip(CircleShape)
-            .background(Color.White)
-            .padding(2.dp)
-            .clip(CircleShape)
-            .background(RepinavRed)
-            .semantics {
-              contentDescription = if (hud.speedLimit > 0) {
-                "Tốc độ tối đa ${hud.speedLimit}"
-              } else {
-                "Chưa có giới hạn tốc độ"
-              }
-            },
-          contentAlignment = Alignment.Center,
-        ) {
-          if (hud.speedLimit <= 0) {
-            Row(horizontalArrangement = Arrangement.spacedBy(if (fullScreen) 8.dp else 5.dp)) {
-              Box(
-                modifier = Modifier
-                  .size(width = if (fullScreen) 18.dp else 11.dp, height = if (fullScreen) 4.5.dp else 3.dp)
-                  .clip(RoundedCornerShape(2.dp))
-                  .background(Color.White),
-              )
-              Box(
-                modifier = Modifier
-                  .size(width = if (fullScreen) 18.dp else 11.dp, height = if (fullScreen) 4.5.dp else 3.dp)
-                  .clip(RoundedCornerShape(2.dp))
-                  .background(Color.White),
-              )
-            }
+          // Enlarged GOFA max speed limit circle
+          val limitIcon = GofaIcons.speedIcon(hud.speedLimit)
+          if (limitIcon >= 0) {
+            GofaIconImage(limitIcon, limitCircleSize)
           } else {
-            Text(
-              text = "${hud.speedLimit}",
-              fontFamily = BeVietnamProFont,
-              fontWeight = FontWeight.Bold,
-              fontSize = if (hud.speedLimit >= 100) (if (fullScreen) 24.sp else 18.sp) else (if (fullScreen) 30.sp else 22.sp),
-              color = Color.White,
-            )
-          }
-        }
-
-        // Center: Giant Speed Numeral + Unit
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-          Text(
-            text = "${hud.speedValue}",
-            fontFamily = BeVietnamProFont,
-            fontWeight = FontWeight.Normal,
-            fontSize = speedFont,
-            lineHeight = speedFont,
-            color = pal.speedNum,
-          )
-          Text(
-            text = hud.speedUnit,
-            fontFamily = BeVietnamProFont,
-            fontWeight = FontWeight.Medium,
-            fontSize = if (fullScreen) 16.sp else 11.sp,
-            color = pal.textMain,
-          )
-        }
-
-        // Right: Stacked Green Layers Button + Gray Speaker Button
-        Column(verticalArrangement = Arrangement.spacedBy(if (fullScreen) 10.dp else 6.dp)) {
-          Box(
-            modifier = Modifier
-              .testTag(if (fullScreen) "repinav_fs_layers_btn" else "repinav_layers_btn")
-              .minimumInteractiveComponentSize()
-              .size(sideBtnSize)
-              .clip(RoundedCornerShape(if (fullScreen) 12.dp else 8.dp))
-              .background(RepinavGreen)
-              .clickable(onClick = onToggleLayout)
-              .semantics { contentDescription = "Chuyển giao diện Classic HUD / REPINAV" },
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Layers,
-              contentDescription = null,
-              tint = Color.White,
-              modifier = Modifier.size(sideBtnSize * 0.56f),
-            )
-          }
-          Box(
-            modifier = Modifier
-              .testTag(if (fullScreen) "repinav_fs_mute_btn" else "repinav_mute_btn")
-              .minimumInteractiveComponentSize()
-              .size(sideBtnSize)
-            .clip(RoundedCornerShape(if (fullScreen) 12.dp else 8.dp))
-            .background(pal.btnBg)
-            .clickable(onClick = onToggleMute)
-            .semantics { contentDescription = if (hud.voiceMuted) "Bật âm thanh cảnh báo" else "Tắt tiếng cảnh báo" },
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = if (hud.voiceMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-              contentDescription = null,
-              tint = if (hud.voiceMuted) RepinavRed else RepinavGreen,
-              modifier = Modifier.size(sideBtnSize * 0.56f),
-            )
-          }
-        }
-      }
-
-      // Center Perspective Sky-Blue Highway Lane + Exact Rear-View Scooter
-      Box(
-        modifier = Modifier
-          .fillMaxWidth()
-          .weight(1f)
-          .padding(vertical = if (landscape) 2.dp else (6.dp * scale)),
-        contentAlignment = Alignment.BottomCenter,
-      ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-          val w = size.width
-          val h = size.height
-          val topY = h * 0.06f
-          val botY = h * 0.98f
-          val topLeftX = if (landscape) w * 0.36f else w * 0.34f
-          val botLeftX = if (landscape) w * 0.16f else w * 0.06f
-          val topRightX = w - topLeftX
-          val botRightX = w - botLeftX
-          val strokeW = if (fullScreen) 12f else 6.5f
-
-          val alertBaseColor = speedAlertColor(alertLevel)
-          if (alertLevel != SpeedAlertLevel.NONE && alertBaseColor != null) {
-            val roadPath = Path().apply {
-              moveTo(topLeftX, topY)
-              lineTo(topRightX, topY)
-              lineTo(botRightX, botY)
-              lineTo(botLeftX, botY)
-              close()
+            Box(
+              modifier = Modifier
+                .size(limitCircleSize)
+                .shadow(elevation = 6.dp, shape = CircleShape, spotColor = Color.Black.copy(alpha = 0.16f))
+                .clip(CircleShape)
+                .background(Color.White)
+                .padding(2.dp)
+                .clip(CircleShape)
+                .background(RepinavRed)
+                .semantics {
+                  contentDescription = if (hud.speedLimit > 0) {
+                    "Tốc độ tối đa ${hud.speedLimit}"
+                  } else {
+                    "Chưa có giới hạn tốc độ"
+                  }
+                },
+              contentAlignment = Alignment.Center,
+            ) {
+              if (hud.speedLimit <= 0) {
+                Row(horizontalArrangement = Arrangement.spacedBy(if (fullScreen) 8.dp else 5.dp)) {
+                  Box(
+                    modifier = Modifier
+                      .size(width = if (fullScreen) 18.dp else 12.dp, height = if (fullScreen) 4.5.dp else 3.dp)
+                      .clip(RoundedCornerShape(2.dp))
+                      .background(Color.White),
+                  )
+                  Box(
+                    modifier = Modifier
+                      .size(width = if (fullScreen) 18.dp else 12.dp, height = if (fullScreen) 4.5.dp else 3.dp)
+                      .clip(RoundedCornerShape(2.dp))
+                      .background(Color.White),
+                  )
+                }
+              } else {
+                Text(
+                  text = "${hud.speedLimit}",
+                  fontFamily = BeVietnamProFont,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = if (hud.speedLimit >= 100) (if (fullScreen) 26.sp else 20.sp) else (if (fullScreen) 34.sp else 26.sp),
+                  color = Color.White,
+                )
+              }
             }
-            val topAlpha = if (roadBlinkOn) 0.18f else 0.07f
-            val midAlpha = if (roadBlinkOn) 0.36f else 0.18f
-            val botAlpha = if (roadBlinkOn) 0.50f else 0.28f
-            val roadBrush = Brush.verticalGradient(
-              0f to alertBaseColor.copy(alpha = topAlpha),
-              0.55f to alertBaseColor.copy(alpha = midAlpha),
-              1f to alertBaseColor.copy(alpha = botAlpha),
-              startY = topY,
-              endY = botY,
-            )
-            drawPath(path = roadPath, brush = roadBrush)
-          }
-
-          val laneBrush = when (alertLevel) {
-            SpeedAlertLevel.YELLOW -> Brush.verticalGradient(
-              0f to Color(0xFFFEF08A),
-              0.55f to Color(0xFFEAB308),
-              0.85f to Color(0xFFEAB308),
-              1f to Color(0xFFFEF08A),
-              startY = topY,
-              endY = botY,
-            )
-            SpeedAlertLevel.ORANGE -> Brush.verticalGradient(
-              0f to Color(0xFFFED7AA),
-              0.55f to Color(0xFFFF7A00),
-              0.85f to Color(0xFFFF7A00),
-              1f to Color(0xFFFED7AA),
-              startY = topY,
-              endY = botY,
-            )
-            SpeedAlertLevel.RED -> Brush.verticalGradient(
-              0f to Color(0xFFFFB3BC),
-              0.55f to Color(0xFFFF172E),
-              0.85f to Color(0xFFFF172E),
-              1f to Color(0xFFFFB3BC),
-              startY = topY,
-              endY = botY,
-            )
-            SpeedAlertLevel.NONE -> Brush.verticalGradient(
-              0f to pal.lanePale,
-              0.55f to pal.laneMain,
-              0.85f to pal.laneMain,
-              1f to pal.lanePale,
-              startY = topY,
-              endY = botY,
-            )
-          }
-
-          drawLine(laneBrush, Offset(topLeftX, topY), Offset(botLeftX, botY), strokeWidth = strokeW, cap = StrokeCap.Round)
-          drawLine(laneBrush, Offset(topRightX, topY), Offset(botRightX, botY), strokeWidth = strokeW, cap = StrokeCap.Round)
-
-          // Inner subtle perspective dashes (static screenshot positions when stopped)
-          val dashColor = when (alertLevel) {
-            SpeedAlertLevel.YELLOW -> Color(0xFFFEF9C3)
-            SpeedAlertLevel.ORANGE -> Color(0xFFFFEDD5)
-            SpeedAlertLevel.RED -> Color(0xFFFFD6DC)
-            SpeedAlertLevel.NONE -> pal.dash
-          }
-          listOf(0.24f, 0.72f).forEach { base ->
-            val tStart = if (isMoving) (base + dashProgress) % 0.88f else base
-            val tEnd = (tStart + 0.11f).coerceAtMost(0.96f)
-            val y0 = topY + (botY - topY) * tStart
-            val y1 = topY + (botY - topY) * tEnd
-            val inset = if (fullScreen) 24f else 13f
-            val lx0 = topLeftX + (botLeftX - topLeftX) * tStart + inset
-            val lx1 = topLeftX + (botLeftX - topLeftX) * tEnd + inset * 1.15f
-            val rx0 = topRightX + (botRightX - topRightX) * tStart - inset
-            val rx1 = topRightX + (botRightX - topRightX) * tEnd - inset * 1.15f
-            drawLine(dashColor, Offset(lx0, y0), Offset(lx1, y1), strokeWidth = strokeW * 0.42f, cap = StrokeCap.Round)
-            drawLine(dashColor, Offset(rx0, y0), Offset(rx1, y1), strokeWidth = strokeW * 0.42f, cap = StrokeCap.Round)
           }
         }
 
-        Image(
-          painter = painterResource(R.drawable.img_repinav_scooter),
-          contentDescription = "Xe máy nhìn từ phía sau",
-          contentScale = ContentScale.Fit,
-          modifier = Modifier
-            .fillMaxSize(if (landscape) 0.88f else 0.82f)
-            .padding(top = if (landscape) 8.dp else 18.dp),
-        )
-
-        // LEFT (under red speed limit): Camera / traffic-light alert with distance pill BELOW icon
-        if (hud.camIcon >= 0) {
-          GofaSlot(hud.camIcon, hud.cameraDistanceMeters, fullScreen, pal.textMain, Modifier.align(Alignment.TopStart))
-        } else if (hud.cameraAlert.isCameraAlert()) {
-          val camSize = if (landscape) 48.dp else if (fullScreen) 68.dp else 46.dp
-          CameraAlertBadge(
-            sign = hud.cameraAlert,
-            distanceMeters = hud.cameraDistanceMeters,
-            badgeSize = camSize,
-            primary = pal.laneMain,
-            secondary = RepinavGreen,
-            surfaceAlt = pal.btnBg,
-            pillBelow = true,
-            modifier = Modifier
-              .align(Alignment.TopStart)
-              .padding(start = if (fullScreen) 2.dp else 0.dp, top = if (landscape) 0.dp else 2.dp)
-              .semantics {
-                contentDescription = "Cảnh báo ${hud.cameraAlert.labelVi} ${hud.cameraDistanceMeters} mét"
-              },
-          )
-        }
-        // RIGHT (under speaker icon, enlarged): All other road signs with distance pill BELOW icon
-        if (hud.signIcon >= 0) {
-          GofaSlot(hud.signIcon, hud.signDistanceMeters, fullScreen, pal.textMain, Modifier.align(Alignment.TopEnd))
-        } else if (hud.roadSign != RoadSignType.NONE && !hud.roadSign.isCameraAlert()) {
-          val signSize = if (landscape) 54.dp else if (fullScreen) 80.dp else 52.dp
-          RoadSignAlertBadge(
-            sign = hud.roadSign,
-            distanceMeters = hud.signDistanceMeters,
-            badgeSize = signSize,
-            primary = pal.laneMain,
-            secondary = RepinavGreen,
-            surfaceAlt = pal.btnBg,
-            pillBelow = true,
-            modifier = Modifier
-              .align(Alignment.TopEnd)
-              .padding(end = if (fullScreen) 2.dp else 0.dp, top = if (landscape) 0.dp else 2.dp)
-              .semantics {
-                contentDescription = "Biển báo ${hud.roadSign.labelVi} ${hud.signDistanceMeters} mét"
-              },
-          )
-        }
-      }
-
-      // Bottom Row: Green Add-Location Pin | Vietnamese Live Map Status | Gray Gear
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
+        // Green Rectangle Zone: Adaptive Camera / Traffic-Light alerts (1 big or 2 compact)
         Box(
           modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f),
+          contentAlignment = Alignment.Center,
+        ) {
+          when {
+            effectiveCams.size == 1 -> {
+              val cam = effectiveCams[0]
+              val camSize = if (landscape) 46.dp else (58.dp * scale)
+              GofaAdaptiveBadge(
+                badge = cam,
+                iconSize = camSize,
+                fontSize = if (fullScreen) 12.sp else 8.5.sp,
+                pillHPad = if (fullScreen) 8.dp else 6.dp,
+              )
+            }
+            effectiveCams.size >= 2 -> {
+              if (landscape) {
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceEvenly,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  effectiveCams.take(2).forEach { cam ->
+                    GofaAdaptiveBadge(
+                      badge = cam,
+                      iconSize = 31.dp,
+                      fontSize = 7.sp,
+                      pillHPad = 3.dp,
+                    )
+                  }
+                }
+              } else {
+                Column(
+                  horizontalAlignment = Alignment.CenterHorizontally,
+                  verticalArrangement = Arrangement.spacedBy(if (fullScreen) 10.dp else 6.dp),
+                ) {
+                  effectiveCams.take(2).forEach { cam ->
+                    GofaAdaptiveBadge(
+                      badge = cam,
+                      iconSize = 44.dp * scale,
+                      fontSize = if (fullScreen) 11.sp else 8.sp,
+                      pillHPad = 5.dp,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // Bottom-left green circle: Turn-by-turn arrow
+        Box(
+          modifier = Modifier
+            .align(Alignment.Start)
+            .padding(start = if (fullScreen) 4.dp else 2.dp)
             .testTag(if (fullScreen) "repinav_fs_pin_btn" else "repinav_pin_btn")
             .minimumInteractiveComponentSize()
             .size(bottomBtnSize)
@@ -523,21 +375,154 @@ fun RepinavHudContent(
             size = bottomBtnSize * 0.62f,
           )
         }
+      }
 
+      // ===== CENTER COLUMN: Clock + Speed + Animated Road/Scooter + Bottom Nav Text =====
+      Column(
+        modifier = Modifier
+          .weight(1f)
+          .fillMaxHeight()
+          .padding(horizontal = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = hud.clockText,
+          fontFamily = BeVietnamProFont,
+          fontWeight = FontWeight.Medium,
+          fontSize = if (fullScreen) 15.sp else 10.5.sp,
+          color = pal.textMain,
+        )
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+          Text(
+            text = "${hud.speedValue}",
+            fontFamily = BeVietnamProFont,
+            fontWeight = FontWeight.Normal,
+            fontSize = speedFont,
+            lineHeight = speedFont,
+            color = pal.speedNum,
+          )
+          Text(
+            text = hud.speedUnit,
+            fontFamily = BeVietnamProFont,
+            fontWeight = FontWeight.Medium,
+            fontSize = if (fullScreen) 15.sp else 10.sp,
+            color = pal.textMain,
+          )
+        }
+
+        // Animated perspective lane + rear-view scooter
+        Box(
+          modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f)
+            .padding(vertical = 2.dp),
+          contentAlignment = Alignment.BottomCenter,
+        ) {
+          Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val topY = h * 0.06f
+            val botY = h * 0.98f
+            val topLeftX = w * 0.30f
+            val botLeftX = w * 0.02f
+            val topRightX = w - topLeftX
+            val botRightX = w - botLeftX
+            val strokeW = if (fullScreen) 11f else 5.5f
+
+            val alertBaseColor = speedAlertColor(alertLevel)
+            if (alertLevel != SpeedAlertLevel.NONE && alertBaseColor != null) {
+              val roadPath = Path().apply {
+                moveTo(topLeftX, topY)
+                lineTo(topRightX, topY)
+                lineTo(botRightX, botY)
+                lineTo(botLeftX, botY)
+                close()
+              }
+              val topAlpha = if (roadBlinkOn) 0.18f else 0.07f
+              val midAlpha = if (roadBlinkOn) 0.36f else 0.18f
+              val botAlpha = if (roadBlinkOn) 0.50f else 0.28f
+              drawPath(
+                path = roadPath,
+                brush = Brush.verticalGradient(
+                  0f to alertBaseColor.copy(alpha = topAlpha),
+                  0.55f to alertBaseColor.copy(alpha = midAlpha),
+                  1f to alertBaseColor.copy(alpha = botAlpha),
+                  startY = topY,
+                  endY = botY,
+                ),
+              )
+            }
+
+            val laneBrush = when (alertLevel) {
+              SpeedAlertLevel.YELLOW -> Brush.verticalGradient(
+                0f to Color(0xFFFEF08A), 0.55f to Color(0xFFEAB308), 0.85f to Color(0xFFEAB308), 1f to Color(0xFFFEF08A),
+                startY = topY, endY = botY,
+              )
+              SpeedAlertLevel.ORANGE -> Brush.verticalGradient(
+                0f to Color(0xFFFED7AA), 0.55f to Color(0xFFFF7A00), 0.85f to Color(0xFFFF7A00), 1f to Color(0xFFFED7AA),
+                startY = topY, endY = botY,
+              )
+              SpeedAlertLevel.RED -> Brush.verticalGradient(
+                0f to Color(0xFFFFB3BC), 0.55f to Color(0xFFFF172E), 0.85f to Color(0xFFFF172E), 1f to Color(0xFFFFB3BC),
+                startY = topY, endY = botY,
+              )
+              SpeedAlertLevel.NONE -> Brush.verticalGradient(
+                0f to pal.lanePale, 0.55f to pal.laneMain, 0.85f to pal.laneMain, 1f to pal.lanePale,
+                startY = topY, endY = botY,
+              )
+            }
+
+            drawLine(laneBrush, Offset(topLeftX, topY), Offset(botLeftX, botY), strokeWidth = strokeW, cap = StrokeCap.Round)
+            drawLine(laneBrush, Offset(topRightX, topY), Offset(botRightX, botY), strokeWidth = strokeW, cap = StrokeCap.Round)
+
+            val dashColor = when (alertLevel) {
+              SpeedAlertLevel.YELLOW -> Color(0xFFFEF9C3)
+              SpeedAlertLevel.ORANGE -> Color(0xFFFFEDD5)
+              SpeedAlertLevel.RED -> Color(0xFFFFD6DC)
+              SpeedAlertLevel.NONE -> pal.dash
+            }
+            listOf(0.24f, 0.72f).forEach { base ->
+              val tStart = if (isMoving) (base + dashProgress) % 0.88f else base
+              val tEnd = (tStart + 0.11f).coerceAtMost(0.96f)
+              val y0 = topY + (botY - topY) * tStart
+              val y1 = topY + (botY - topY) * tEnd
+              val inset = if (fullScreen) 20f else 11f
+              val lx0 = topLeftX + (botLeftX - topLeftX) * tStart + inset
+              val lx1 = topLeftX + (botLeftX - topLeftX) * tEnd + inset * 1.15f
+              val rx0 = topRightX + (botRightX - topRightX) * tStart - inset
+              val rx1 = topRightX + (botRightX - topRightX) * tEnd - inset * 1.15f
+              drawLine(dashColor, Offset(lx0, y0), Offset(lx1, y1), strokeWidth = strokeW * 0.42f, cap = StrokeCap.Round)
+              drawLine(dashColor, Offset(rx0, y0), Offset(rx1, y1), strokeWidth = strokeW * 0.42f, cap = StrokeCap.Round)
+            }
+          }
+
+          Image(
+            painter = painterResource(R.drawable.img_repinav_scooter),
+            contentDescription = "Xe máy nhìn từ phía sau",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+              .fillMaxSize(if (landscape) 0.88f else 0.82f)
+              .padding(top = if (landscape) 6.dp else 14.dp),
+          )
+        }
+
+        // Bottom live map text strictly inside center column (never touches right sign column!)
         val streetText = hud.streetLabel.trim().takeIf {
           it.isNotBlank() && it != "Chưa chọn điểm đến"
         }
         Column(
           modifier = Modifier
-            .weight(1f)
-            .padding(horizontal = if (fullScreen) 10.dp else 6.dp),
-          horizontalAlignment = if (activeNav || streetText != null) Alignment.Start else Alignment.CenterHorizontally,
+            .fillMaxWidth()
+            .padding(top = 2.dp),
+          horizontalAlignment = Alignment.CenterHorizontally,
         ) {
           if (!activeNav && streetText == null) {
             Text(
               text = "Connect app & ESP32",
               fontFamily = BeVietnamProFont,
-              fontSize = if (fullScreen) 14.sp else 9.sp,
+              fontSize = if (fullScreen) 13.sp else 8.5.sp,
               color = pal.textMain,
               textAlign = TextAlign.Center,
               maxLines = 1,
@@ -550,7 +535,7 @@ fun RepinavHudContent(
                 else -> "Live Map"
               },
               fontFamily = BeVietnamProFont,
-              fontSize = if (fullScreen) 13.sp else 8.5.sp,
+              fontSize = if (fullScreen) 12.sp else 8.sp,
               color = pal.textMuted,
               textAlign = TextAlign.Center,
               maxLines = 1,
@@ -560,8 +545,7 @@ fun RepinavHudContent(
               text = "${hud.distanceValue} ${hud.distanceUnit}",
               fontFamily = BeVietnamProFont,
               fontWeight = FontWeight.Medium,
-              fontSize = if (fullScreen) 16.sp else 11.sp,
-              lineHeight = if (fullScreen) 19.sp else 13.sp,
+              fontSize = if (fullScreen) 15.sp else 10.sp,
               color = pal.textMain,
               maxLines = 1,
             )
@@ -569,8 +553,7 @@ fun RepinavHudContent(
               text = streetText,
               fontFamily = BeVietnamProFont,
               fontWeight = FontWeight.Medium,
-              fontSize = if (fullScreen) 16.sp else 11.sp,
-              lineHeight = if (fullScreen) 19.sp else 13.sp,
+              fontSize = if (fullScreen) 15.sp else 10.sp,
               color = pal.textMain,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -580,7 +563,7 @@ fun RepinavHudContent(
               text = "${hud.distanceValue} ${hud.distanceUnit}",
               fontFamily = BeVietnamProFont,
               fontWeight = FontWeight.Medium,
-              fontSize = if (fullScreen) 16.sp else 11.sp,
+              fontSize = if (fullScreen) 15.sp else 10.5.sp,
               color = pal.textMain,
               maxLines = 1,
             )
@@ -589,41 +572,54 @@ fun RepinavHudContent(
               text = streetText,
               fontFamily = BeVietnamProFont,
               fontWeight = FontWeight.Medium,
-              fontSize = if (fullScreen) 17.sp else 11.5.sp,
+              fontSize = if (fullScreen) 15.sp else 10.5.sp,
               color = pal.textMain,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
           }
         }
+      }
 
-        Box(
-          modifier = Modifier
-            .testTag(if (fullScreen) "repinav_fs_settings_btn" else "repinav_settings_btn")
-            .minimumInteractiveComponentSize()
-            .size(bottomBtnSize)
-            .clip(CircleShape)
-            .background(pal.btnBg)
-            .border(0.5.dp, pal.btnBorder, CircleShape)
-            .clickable(onClick = onOpenSettings)
-            .semantics { contentDescription = "Mở cài đặt cảm ứng ESP32" },
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Settings,
-            contentDescription = null,
-            tint = pal.iconColor,
-            modifier = Modifier.size(bottomBtnSize * 0.56f),
-          )
+      // ===== RIGHT COLUMN (Reclaimed layers, speaker & gear buttons): Adaptive 1-3 GOFA Signs =====
+      Column(
+        modifier = Modifier
+          .width(rightColWidth)
+          .fillMaxHeight()
+          .padding(vertical = if (fullScreen) 8.dp else 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly,
+      ) {
+        if (effectiveRightSigns.isNotEmpty()) {
+          val n = effectiveRightSigns.size
+          val signSize = when (n) {
+            1 -> if (landscape) 58.dp else (70.dp * scale)
+            2 -> if (landscape) 46.dp else (54.dp * scale)
+            else -> if (landscape) 36.dp else (44.dp * scale)
+          }
+          val fontSz = when (n) {
+            1 -> if (fullScreen) 13.sp else 9.sp
+            2 -> if (fullScreen) 11.sp else 8.sp
+            else -> if (fullScreen) 10.sp else 7.5.sp
+          }
+          effectiveRightSigns.forEach { badge ->
+            GofaAdaptiveBadge(
+              badge = badge,
+              iconSize = signSize,
+              fontSize = fontSz,
+              pillHPad = if (n >= 3) 4.dp else 6.dp,
+            )
+          }
         }
       }
     }
-    }
+
     GofaAlertPopup(
       hud = hud,
       iconSize = if (fullScreen) 190.dp else 110.dp,
       modifier = Modifier.align(Alignment.Center),
     )
+
     if (fullScreen) {
       OverspeedFlashBorder(
         level = alertLevel,
@@ -636,17 +632,34 @@ fun RepinavHudContent(
 }
 
 @Composable
-private fun GofaSlot(id: Int, distance: Int, fullScreen: Boolean, textColor: Color, modifier: Modifier) {
-  Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-    GofaIconImage(id, if (fullScreen) 72.dp else 46.dp)
-    if (distance > 0) {
-      Text(
-        text = formatGofaDistance(distance),
-        fontFamily = BeVietnamProFont,
-        fontWeight = FontWeight.Medium,
-        fontSize = if (fullScreen) 16.sp else 11.sp,
-        color = textColor,
-      )
+private fun GofaAdaptiveBadge(
+  badge: GofaSimBadge,
+  iconSize: Dp,
+  fontSize: androidx.compose.ui.unit.TextUnit,
+  pillHPad: Dp,
+) {
+  Column(
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(2.dp),
+  ) {
+    GofaIconImage(badge.iconId, iconSize)
+    if (badge.distanceMeters > 0) {
+      Box(
+        modifier = Modifier
+          .clip(RoundedCornerShape(50))
+          .background(repinavPillColor(badge.iconId))
+          .padding(horizontal = pillHPad, vertical = 1.dp),
+      ) {
+        Text(
+          text = formatGofaDistance(badge.distanceMeters),
+          fontFamily = BeVietnamProFont,
+          fontWeight = FontWeight.Bold,
+          fontSize = fontSize,
+          lineHeight = fontSize,
+          color = Color.White,
+          maxLines = 1,
+        )
+      }
     }
   }
 }

@@ -185,21 +185,9 @@ public:
                      CommsManager& comms, void (*onRotate)(uint8_t)) {
         if (currentScreen == SCR_HUD) {
             if (cfg.uiStyle == 1) {
-                int topY = (w > h) ? 30 : 34;
-                // Top-right green Layers button -> switch cleanly to Classic HUD (90 deg)
-                if (inRect(tx, ty, w - 50, topY, 48, 42)) {
-                    cfg.uiStyle = 0;
-                    cfg.rotation = 1;
-                    if (onRotate) onRotate(1);
-                    return true;
-                }
-                // Second right gray Speaker button -> toggle mute
-                if (inRect(tx, ty, w - 50, topY + 42, 48, 42)) {
-                    cfg.voiceMuted = !cfg.voiceMuted;
-                    return true;
-                }
-                // Bottom-right gray Gear or bottom-left green Pin -> open Touch Settings
-                if (inRect(tx, ty, w - 52, h - 52, 52, 52) || inRect(tx, ty, 0, h - 52, 52, 52)) {
+                // Top-right and bottom-right buttons were removed for GOFA sign columns.
+                // Keep only bottom-left turn circle as optional Settings entry when touch is enabled.
+                if (inRect(tx, ty, 0, h - 52, 52, 52)) {
                     currentScreen = SCR_SETTINGS;
                     return false;
                 }

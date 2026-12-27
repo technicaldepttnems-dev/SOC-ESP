@@ -389,7 +389,7 @@ public:
                     }
                     continue;
                 }
-                if (mgr->rxAccum.length() < 640) {
+                if (mgr->rxAccum.length() < 768) {
                     mgr->rxAccum += c;
                 } else {
                     mgr->rxAccum = "";
@@ -795,6 +795,86 @@ public:
                 } else {
                     Serial.printf("[GOFA-HUD] Invalid prefix: %s\n", px.c_str());
                 }
+            }
+        } else if (strcmp(type, "sim") == 0 && hud) {
+            bool on = doc["on"].is<int>() ? ((int)doc["on"] == 1) : true;
+            if (!on) {
+                hud->simMode = false;
+                hud->leftCamCount = 0;
+                hud->rightSignCount = 0;
+                for (int i = 0; i < HudData::MAX_LEFT_CAMS; i++) {
+                    hud->leftCamIcons[i] = -1;
+                    hud->leftCamDists[i] = 0;
+                }
+                for (int i = 0; i < HudData::MAX_RIGHT_SIGNS; i++) {
+                    hud->rightSignIcons[i] = -1;
+                    hud->rightSignDists[i] = 0;
+                }
+                hud->camIcon = -1;
+                hud->cameraAlert = SIGN_NONE;
+                hud->cameraDist = 0;
+                hud->signIcon = -1;
+                hud->roadSign = SIGN_NONE;
+                hud->signDist = 0;
+                hud->speed = 0.0f;
+                Serial.println("[SIM] OFF -> GOFA live resumed");
+            } else {
+                hud->simMode = true;
+                if (doc["s"].is<int>() || doc["s"].is<float>()) {
+                    hud->speed = (float)constrain((int)doc["s"], 0, 299);
+                }
+                if (doc["sl"].is<int>()) {
+                    hud->speedLimit = (uint16_t)constrain((int)doc["sl"], 0, 200);
+                }
+                if (doc["rs"].is<JsonArray>()) {
+                    JsonArray rs = doc["rs"].as<JsonArray>();
+                    JsonArray rd = doc["rd"].as<JsonArray>();
+                    hud->rightSignCount = 0;
+                    for (int i = 0; i < HudData::MAX_RIGHT_SIGNS; i++) {
+                        hud->rightSignIcons[i] = -1;
+                        hud->rightSignDists[i] = 0;
+                    }
+                    int idx = 0;
+                    for (JsonVariant v : rs) {
+                        if (idx >= HudData::MAX_RIGHT_SIGNS) break;
+                        int id = v.as<int>();
+                        if (id >= 0 && id < 27) {
+                            hud->rightSignIcons[idx] = (int8_t)id;
+                            hud->rightSignDists[idx] = (!rd.isNull() && idx < (int)rd.size()) ? max(0, rd[idx].as<int>()) : 0;
+                            idx++;
+                        }
+                    }
+                    hud->rightSignCount = (uint8_t)idx;
+                    hud->signIcon = (idx > 0) ? hud->rightSignIcons[0] : -1;
+                    hud->signDist = (idx > 0) ? hud->rightSignDists[0] : 0;
+                    hud->roadSign = SIGN_NONE;
+                }
+                if (doc["lc"].is<JsonArray>()) {
+                    JsonArray lc = doc["lc"].as<JsonArray>();
+                    JsonArray ld = doc["ld"].as<JsonArray>();
+                    hud->leftCamCount = 0;
+                    for (int i = 0; i < HudData::MAX_LEFT_CAMS; i++) {
+                        hud->leftCamIcons[i] = -1;
+                        hud->leftCamDists[i] = 0;
+                    }
+                    int idx = 0;
+                    for (JsonVariant v : lc) {
+                        if (idx >= HudData::MAX_LEFT_CAMS) break;
+                        int id = v.as<int>();
+                        if (id >= 0 && id < 27) {
+                            hud->leftCamIcons[idx] = (int8_t)id;
+                            hud->leftCamDists[idx] = (!ld.isNull() && idx < (int)ld.size()) ? max(0, ld[idx].as<int>()) : 0;
+                            idx++;
+                        }
+                    }
+                    hud->leftCamCount = (uint8_t)idx;
+                    hud->camIcon = (idx > 0) ? hud->leftCamIcons[0] : -1;
+                    hud->cameraDist = (idx > 0) ? hud->leftCamDists[0] : 0;
+                    hud->cameraAlert = (idx > 0) ? ((hud->leftCamIcons[0] == 25) ? SIGN_RED_LIGHT_CAM : SIGN_SPEED_CAM) : SIGN_NONE;
+                }
+                Serial.printf("[SIM] ON spd=%.0f lim=%u rs=%u lc=%u\n",
+                              hud->speed, (unsigned)hud->speedLimit,
+                              (unsigned)hud->rightSignCount, (unsigned)hud->leftCamCount);
             }
         } else if (strcmp(type, "scr") == 0 && onScreenRequest) {
             onScreenRequest(doc["p"] | "hud");

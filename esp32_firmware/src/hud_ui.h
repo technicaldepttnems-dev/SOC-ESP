@@ -80,7 +80,16 @@ struct HudData {
     String   clockText = "--:--";
     int8_t   camIcon = -1;        // anh bien Gofa (-1 = khong co)
     int8_t   signIcon = -1;
-    unsigned long lastApkNavMs = 0; // timestamp of last active Google Maps nav update from APK
+    static constexpr int MAX_RIGHT_SIGNS = 3;
+    static constexpr int MAX_LEFT_CAMS   = 2;
+    int8_t   rightSignIcons[MAX_RIGHT_SIGNS] = {-1, -1, -1};
+    int32_t  rightSignDists[MAX_RIGHT_SIGNS] = {0, 0, 0};
+    uint8_t  rightSignCount = 0;
+    int8_t   leftCamIcons[MAX_LEFT_CAMS] = {-1, -1};
+    int32_t  leftCamDists[MAX_LEFT_CAMS] = {0, 0};
+    uint8_t  leftCamCount = 0;
+    bool     simMode = false;
+    unsigned long lastApkNavMs = 0; // timestamp of last active Google Maps update from APK
 };
 
 class HudUiRenderer {

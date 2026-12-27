@@ -24,6 +24,7 @@ import com.example.model.CydTouchPage
 import com.example.model.DestinationTarget
 import com.example.model.EspConnectionState
 import com.example.model.GofaIcons
+import com.example.model.GofaSimBadge
 import com.example.model.GofaSigns
 import com.example.model.Esp32Protocol
 import com.example.model.GpsTelemetry
@@ -119,6 +120,10 @@ object HudRuntime {
   private val _overspeedSimActive = MutableStateFlow(false)
   val overspeedSimActive: StateFlow<Boolean> = _overspeedSimActive.asStateFlow()
   private var overspeedSimJob: Job? = null
+
+  private val _gofaAutoCycleActive = MutableStateFlow(false)
+  val gofaAutoCycleActive: StateFlow<Boolean> = _gofaAutoCycleActive.asStateFlow()
+  private var gofaAutoCycleJob: Job? = null
 
   private val _simulatedPopup = MutableStateFlow<GofaPopupEvent?>(null)
   val simulatedPopup: StateFlow<GofaPopupEvent?> = _simulatedPopup.asStateFlow()
@@ -327,7 +332,7 @@ object HudRuntime {
           etaText = timeFmt.format(Date(etaMillis))
         }
 
-        val effectiveSpeed = if (_overspeedSimActive.value) {
+        val effectiveSpeed = if (_overspeedSimActive.value || _hudState.value.gofaSimActive) {
           _hudState.value.speedValue
         } else {
           displaySpeed.roundToInt()
@@ -664,7 +669,7 @@ object HudRuntime {
   }
 
   fun simulateSpeedLimitPopup() {
-    val limits = listOf(60, 80, 50, 100, 40)
+    val limits = listOf(30, 40, 50, 60, 70, 80, 90, 100, 120)
     var nextLimit = limits[simLimitIdx % limits.size]
     simLimitIdx++
     if (nextLimit == _hudState.value.speedLimit) {
@@ -674,20 +679,20 @@ object HudRuntime {
     val iconId = GofaIcons.speedIcon(nextLimit)
     customSpeedActive = false
     lastExternalAlertMs = System.currentTimeMillis()
-    _hudState.update { it.copy(speedLimit = nextLimit) }
+    _hudState.update { it.copy(speedLimit = nextLimit, gofaSimActive = true) }
     if (iconId >= 0) {
       _simulatedPopup.value = GofaPopupEvent(iconId = iconId, distanceMeters = 0)
     }
-    pushHudNow(silent = true)
+    sendGofaSimCommand()
     _toastMessage.value = "Mô phỏng biển tốc độ $nextLimit ${_hudState.value.speedUnit}"
   }
 
   fun simulateCameraPopup() {
     val cams = listOf(
       Triple("cam_speed", 200, "Camera tốc độ"),
-      Triple("cam_redlight", 300, "Camera phạt nguội"),
+      Triple("cam_redlight", 300, "Camera đèn đỏ"),
       Triple("cam_ai", 250, "Camera AI"),
-      Triple("cam", 150, "Camera giám sát"),
+      Triple("cam", 150, "Camera phạt nguội"),
     )
     val (name, dist, label) = cams[simCamIdx % cams.size]
     simCamIdx++
@@ -700,11 +705,244 @@ object HudRuntime {
         camIcon = iconId,
         cameraAlert = GofaIcons.signType(iconId),
         cameraDistanceMeters = dist,
+        leftCameras = listOf(GofaSimBadge(iconId, dist)),
+        gofaSimActive = true,
       )
     }
     _simulatedPopup.value = GofaPopupEvent(iconId = iconId, distanceMeters = dist)
-    pushHudNow(silent = true)
+    sendGofaSimCommand()
     _toastMessage.value = "Mô phỏng $label ($dist m)"
+  }
+
+  fun setSimSpeed(speedKmh: Int) {
+    val s = speedKmh.coerceIn(0, 180)
+    _hudState.update { it.copy(speedValue = s, gofaSimActive = true) }
+    sendGofaSimCommand()
+  }
+
+  fun setSimSpeedLimit(limit: Int) {
+    val l = limit.coerceIn(0, 120)
+    customSpeedActive = false
+    _hudState.update { it.copy(speedLimit = l, gofaSimActive = true) }
+    sendGofaSimCommand()
+  }
+
+  fun toggleSimRightSign(iconId: Int, defaultDist: Int = 250) {
+    if (iconId !in GofaIcons.NAMES.indices || GofaIcons.isCamera(iconId)) return
+    _hudState.update { cur ->
+      val existing = cur.rightSigns.toMutableList()
+      val idx = existing.indexOfFirst { it.iconId == iconId }
+      if (idx >= 0) {
+        existing.removeAt(idx)
+      } else {
+        if (existing.size >= 3) existing.removeAt(0)
+        val dist = when (existing.size) {
+          0 -> defaultDist
+          1 -> defaultDist + 150
+          else -> defaultDist + 300
+        }
+        existing.add(GofaSimBadge(iconId, dist))
+      }
+      val first = existing.firstOrNull()
+      cur.copy(
+        rightSigns = existing,
+        signIcon = first?.iconId ?: -1,
+        roadSign = first?.let { GofaIcons.signType(it.iconId) } ?: RoadSignType.NONE,
+        signDistanceMeters = first?.distanceMeters ?: 0,
+        gofaSimActive = true,
+      )
+    }
+    sendGofaSimCommand()
+  }
+
+  fun toggleSimLeftCamera(iconId: Int, defaultDist: Int = 250) {
+    if (iconId !in GofaIcons.NAMES.indices || !GofaIcons.isCamera(iconId)) return
+    _hudState.update { cur ->
+      val existing = cur.leftCameras.toMutableList()
+      val idx = existing.indexOfFirst { it.iconId == iconId }
+      if (idx >= 0) {
+        existing.removeAt(idx)
+      } else {
+        if (existing.size >= 2) existing.removeAt(0)
+        val dist = if (existing.isEmpty()) defaultDist else defaultDist + 150
+        existing.add(GofaSimBadge(iconId, dist))
+      }
+      val first = existing.firstOrNull()
+      cur.copy(
+        leftCameras = existing,
+        camIcon = first?.iconId ?: -1,
+        cameraAlert = first?.let { GofaIcons.signType(it.iconId) } ?: RoadSignType.NONE,
+        cameraDistanceMeters = first?.distanceMeters ?: 0,
+        gofaSimActive = true,
+      )
+    }
+    sendGofaSimCommand()
+  }
+
+  fun applySimPreset(preset: Int) {
+    gofaAutoCycleJob?.cancel()
+    _gofaAutoCycleActive.value = false
+    when (preset) {
+      1 -> {
+        val rs = listOf(GofaSimBadge(3, 300)) // speed_60 BIG on right
+        val lc = listOf(GofaSimBadge(24, 250)) // cam_speed BIG on left
+        _hudState.update {
+          it.copy(
+            speedValue = 54, speedLimit = 60,
+            rightSigns = rs, leftCameras = lc,
+            signIcon = 3, roadSign = GofaIcons.signType(3), signDistanceMeters = 300,
+            camIcon = 24, cameraAlert = RoadSignType.SPEED_CAM, cameraDistanceMeters = 250,
+            gofaSimActive = true,
+          )
+        }
+        _toastMessage.value = "Mô phỏng: 1 biển to + 1 Camera tốc độ"
+      }
+      2 -> {
+        val rs = listOf(GofaSimBadge(9, 200), GofaSimBadge(11, 450)) // no_overtaking + urban_start
+        val lc = listOf(GofaSimBadge(25, 180)) // cam_redlight
+        _hudState.update {
+          it.copy(
+            speedValue = 48, speedLimit = 50,
+            rightSigns = rs, leftCameras = lc,
+            signIcon = 9, roadSign = GofaIcons.signType(9), signDistanceMeters = 200,
+            camIcon = 25, cameraAlert = RoadSignType.RED_LIGHT_CAM, cameraDistanceMeters = 180,
+            gofaSimActive = true,
+          )
+        }
+        _toastMessage.value = "Mô phỏng: 2 biển + Camera đèn đỏ"
+      }
+      else -> {
+        val rs = listOf(GofaSimBadge(2, 150), GofaSimBadge(9, 300), GofaSimBadge(17, 450)) // speed_50 + no_overtaking + no_left
+        val lc = listOf(GofaSimBadge(24, 200), GofaSimBadge(25, 350)) // cam_speed + cam_redlight
+        _hudState.update {
+          it.copy(
+            speedValue = 62, speedLimit = 50,
+            rightSigns = rs, leftCameras = lc,
+            signIcon = 2, roadSign = GofaIcons.signType(2), signDistanceMeters = 150,
+            camIcon = 24, cameraAlert = RoadSignType.SPEED_CAM, cameraDistanceMeters = 200,
+            gofaSimActive = true,
+          )
+        }
+        _toastMessage.value = "Mô phỏng: 3 biển + 2 Camera (vượt tốc độ)"
+      }
+    }
+    sendGofaSimCommand()
+  }
+
+  fun toggleGofaAutoCycle() {
+    if (_gofaAutoCycleActive.value) {
+      gofaAutoCycleJob?.cancel()
+      gofaAutoCycleJob = null
+      _gofaAutoCycleActive.value = false
+      _toastMessage.value = "Đã dừng chạy vòng 27 biển GOFA"
+      return
+    }
+    _gofaAutoCycleActive.value = true
+    _toastMessage.value = "Đang chạy lần lượt toàn bộ 27 biển GOFA..."
+    gofaAutoCycleJob?.cancel()
+    gofaAutoCycleJob = scope.launch {
+      // Every single GOFA sign (0..26), speed limit (30..120), camera (23..26), and speed alert level
+      data class Step(val spd: Int, val lim: Int, val rs: List<GofaSimBadge>, val lc: List<GofaSimBadge>)
+      val steps = listOf(
+        Step(28, 30, listOf(GofaSimBadge(0, 200)), listOf(GofaSimBadge(23, 300))),
+        Step(38, 40, listOf(GofaSimBadge(1, 250), GofaSimBadge(9, 400)), listOf(GofaSimBadge(24, 200))),
+        Step(48, 50, listOf(GofaSimBadge(2, 150), GofaSimBadge(10, 300), GofaSimBadge(11, 450)), listOf(GofaSimBadge(25, 180))),
+        Step(64, 60, listOf(GofaSimBadge(3, 180), GofaSimBadge(12, 320), GofaSimBadge(13, 480)), listOf(GofaSimBadge(24, 150), GofaSimBadge(25, 300))),
+        Step(68, 70, listOf(GofaSimBadge(4, 220), GofaSimBadge(14, 350), GofaSimBadge(15, 500)), listOf(GofaSimBadge(26, 250))),
+        Step(79, 80, listOf(GofaSimBadge(5, 200), GofaSimBadge(16, 350), GofaSimBadge(17, 500)), listOf(GofaSimBadge(23, 200), GofaSimBadge(26, 350))),
+        Step(88, 90, listOf(GofaSimBadge(6, 200), GofaSimBadge(18, 360), GofaSimBadge(19, 520)), listOf(GofaSimBadge(24, 300))),
+        Step(95, 100, listOf(GofaSimBadge(7, 250), GofaSimBadge(20, 400), GofaSimBadge(21, 550)), listOf(GofaSimBadge(25, 250))),
+        Step(124, 120, listOf(GofaSimBadge(8, 300), GofaSimBadge(22, 480)), listOf(GofaSimBadge(24, 180), GofaSimBadge(26, 320))),
+      )
+      var idx = 0
+      while (_gofaAutoCycleActive.value) {
+        val st = steps[idx % steps.size]
+        idx++
+        val r0 = st.rs.firstOrNull()
+        val c0 = st.lc.firstOrNull()
+        _hudState.update {
+          it.copy(
+            speedValue = st.spd,
+            speedLimit = st.lim,
+            rightSigns = st.rs,
+            leftCameras = st.lc,
+            signIcon = r0?.iconId ?: -1,
+            roadSign = r0?.let { b -> GofaIcons.signType(b.iconId) } ?: RoadSignType.NONE,
+            signDistanceMeters = r0?.distanceMeters ?: 0,
+            camIcon = c0?.iconId ?: -1,
+            cameraAlert = c0?.let { b -> GofaIcons.signType(b.iconId) } ?: RoadSignType.NONE,
+            cameraDistanceMeters = c0?.distanceMeters ?: 0,
+            gofaSimActive = true,
+          )
+        }
+        sendGofaSimCommand()
+        delay(2_800L)
+      }
+    }
+  }
+
+  fun stopGofaSimulation() {
+    gofaAutoCycleJob?.cancel()
+    gofaAutoCycleJob = null
+    _gofaAutoCycleActive.value = false
+    overspeedSimJob?.cancel()
+    overspeedSimJob = null
+    _overspeedSimActive.value = false
+    val gps = gpsEngine.telemetry.value
+    val stored = _settings.value
+    val calibratedKmh = calibrateKmh(gps.speedKmh, stored)
+    val restoreSpeed = if (stored.useMph) (calibratedKmh * 0.621371f).roundToInt() else calibratedKmh.roundToInt()
+    _hudState.update {
+      it.copy(
+        speedValue = restoreSpeed,
+        rightSigns = emptyList(),
+        leftCameras = emptyList(),
+        camIcon = -1,
+        cameraAlert = RoadSignType.NONE,
+        cameraDistanceMeters = 0,
+        signIcon = -1,
+        roadSign = RoadSignType.NONE,
+        signDistanceMeters = 0,
+        gofaSimActive = false,
+      )
+    }
+    sendGofaSimOffCommand()
+    _toastMessage.value = "Đã tắt mô phỏng — quay lại dữ liệu GOFA thực"
+  }
+
+  private fun sendGofaSimCommand() {
+    val h = _hudState.value
+    val rsArr = org.json.JSONArray()
+    val rdArr = org.json.JSONArray()
+    h.rightSigns.take(3).forEach {
+      rsArr.put(it.iconId)
+      rdArr.put(it.distanceMeters)
+    }
+    val lcArr = org.json.JSONArray()
+    val ldArr = org.json.JSONArray()
+    h.leftCameras.take(2).forEach {
+      lcArr.put(it.iconId)
+      ldArr.put(it.distanceMeters)
+    }
+    val json = JSONObject().apply {
+      put("t", "sim")
+      put("on", 1)
+      put("s", h.speedValue)
+      put("sl", h.speedLimit)
+      put("rs", rsArr)
+      put("rd", rdArr)
+      put("lc", lcArr)
+      put("ld", ldArr)
+    }.toString()
+    sendRawPayload(json, silent = true)
+  }
+
+  private fun sendGofaSimOffCommand() {
+    val json = JSONObject().apply {
+      put("t", "sim")
+      put("on", 0)
+    }.toString()
+    sendRawPayload(json, silent = true)
   }
 
   fun dismissSimulatedPopup() {
@@ -721,19 +959,19 @@ object HudRuntime {
     val orangeSpeed = (curLimit - 1).coerceAtLeast(1)
     val redSpeed = curLimit + 12
     _overspeedSimActive.value = true
-    _hudState.update { it.copy(speedLimit = curLimit, speedValue = yellowSpeed) }
-    pushHudNow(silent = true)
+    _hudState.update { it.copy(speedLimit = curLimit, speedValue = yellowSpeed, gofaSimActive = true) }
+    sendGofaSimCommand()
     _toastMessage.value = "Mô phỏng: Vàng $yellowSpeed → Cam $orangeSpeed → Đỏ $redSpeed / $curLimit km/h"
     overspeedSimJob?.cancel()
     overspeedSimJob = scope.launch {
       delay(3_500L)
       if (!_overspeedSimActive.value) return@launch
-      _hudState.update { it.copy(speedValue = orangeSpeed) }
-      pushHudNow(silent = true)
+      _hudState.update { it.copy(speedValue = orangeSpeed, gofaSimActive = true) }
+      sendGofaSimCommand()
       delay(3_500L)
       if (!_overspeedSimActive.value) return@launch
-      _hudState.update { it.copy(speedValue = redSpeed) }
-      pushHudNow(silent = true)
+      _hudState.update { it.copy(speedValue = redSpeed, gofaSimActive = true) }
+      sendGofaSimCommand()
       delay(5_000L)
       stopOverspeedSimulation()
     }
@@ -748,8 +986,9 @@ object HudRuntime {
     val stored = _settings.value
     val calibratedKmh = calibrateKmh(gps.speedKmh, stored)
     val restoreSpeed = if (stored.useMph) (calibratedKmh * 0.621371f).roundToInt() else calibratedKmh.roundToInt()
-    _hudState.update { it.copy(speedValue = restoreSpeed) }
-    pushHudNow(silent = true)
+    val keepSim = _hudState.value.rightSigns.isNotEmpty() || _hudState.value.leftCameras.isNotEmpty() || _gofaAutoCycleActive.value
+    _hudState.update { it.copy(speedValue = restoreSpeed, gofaSimActive = keepSim) }
+    if (keepSim) sendGofaSimCommand() else sendGofaSimOffCommand()
     _toastMessage.value = "Đã dừng mô phỏng quá tốc độ"
   }
 

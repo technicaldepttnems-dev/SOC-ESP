@@ -406,11 +406,42 @@ public:
         }
     }
 
+    void pushLeftCam(int8_t icon, int32_t distM) {
+        if (icon < 0) return;
+        for (int i = 0; i < hud->leftCamCount; i++) {
+            if (hud->leftCamIcons[i] == icon) {
+                hud->leftCamDists[i] = distM;
+                return;
+            }
+        }
+        if (hud->leftCamCount < HudData::MAX_LEFT_CAMS) {
+            int idx = hud->leftCamCount++;
+            hud->leftCamIcons[idx] = icon;
+            hud->leftCamDists[idx] = distM;
+        }
+    }
+
+    void pushRightSign(int8_t icon, int32_t distM) {
+        if (icon < 0) return;
+        for (int i = 0; i < hud->rightSignCount; i++) {
+            if (hud->rightSignIcons[i] == icon) {
+                hud->rightSignDists[i] = distM;
+                return;
+            }
+        }
+        if (hud->rightSignCount < HudData::MAX_RIGHT_SIGNS) {
+            int idx = hud->rightSignCount++;
+            hud->rightSignIcons[idx] = icon;
+            hud->rightSignDists[idx] = distM;
+        }
+    }
+
     void applySecondarySlot(uint32_t id, uint32_t distM, bool& gotCam, bool& gotSign) {
         if (id == 0) return;
         int8_t icon = iconIdxFromGofaId(id);
         uint8_t code = roadSignCodeFromGofaId(id);
         if (isGofaCameraId(id)) {
+            pushLeftCam(icon, (int32_t)distM);
             if (!gotCam) {
                 hud->camIcon = icon;
                 hud->cameraAlert = code;
@@ -418,6 +449,7 @@ public:
                 gotCam = true;
             }
         } else if (code != SIGN_NONE || icon >= 0) {
+            pushRightSign(icon, (int32_t)distM);
             if (!gotSign) {
                 hud->signIcon = icon;
                 hud->roadSign = code;
@@ -512,6 +544,7 @@ public:
         // Best-effort live UI update (matches doc field order; confirm once real hex logs are seen)
         switch (pkt.charUuid) {
             case GOFA_CHAR_SIGNS_UUID: {
+                if (hud->simMode) break;
                 lastPos1 = hasVar[1] ? fVar[1] : 0;
                 lastPos2 = hasVar[2] ? fVar[2] : 0;
                 lastDist2 = hasVar[3] ? fVar[3] : 0;
@@ -521,6 +554,16 @@ public:
                 if (lastPos1 > 0) {
                     uint16_t lim = speedLimitFromGofaId(lastPos1);
                     if (lim > 0) hud->speedLimit = lim;
+                }
+                hud->leftCamCount = 0;
+                hud->rightSignCount = 0;
+                for (int i = 0; i < HudData::MAX_LEFT_CAMS; i++) {
+                    hud->leftCamIcons[i] = -1;
+                    hud->leftCamDists[i] = 0;
+                }
+                for (int i = 0; i < HudData::MAX_RIGHT_SIGNS; i++) {
+                    hud->rightSignIcons[i] = -1;
+                    hud->rightSignDists[i] = 0;
                 }
                 bool gotCam = false;
                 bool gotSign = false;
@@ -539,6 +582,7 @@ public:
                 break;
             }
             case GOFA_CHAR_SPEED_UUID: {
+                if (hud->simMode) break;
                 if (hasVar[1]) {
                     hud->speed = (float)constrain((int)fVar[1], 0, 299);
                     hud->gpsLive = true;

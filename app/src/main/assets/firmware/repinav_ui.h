@@ -79,6 +79,12 @@ public:
     uint8_t  dashPhase       = 0;
     int      lastCamIcon     = -1;
     int      lastSignIcon    = -1;
+    int8_t   lastRightIcons[HudData::MAX_RIGHT_SIGNS] = {-1, -1, -1};
+    int32_t  lastRightDists[HudData::MAX_RIGHT_SIGNS] = {0, 0, 0};
+    uint8_t  lastRightCount  = 255;
+    int8_t   lastLeftIcons[HudData::MAX_LEFT_CAMS] = {-1, -1};
+    int32_t  lastLeftDists[HudData::MAX_LEFT_CAMS] = {0, 0};
+    uint8_t  lastLeftCount   = 255;
     uint8_t  lastGofaConn    = 255;
     unsigned long lastDashMs = 0;
 
@@ -100,6 +106,8 @@ public:
         lastBorderColor = 0;
         lastAlertLevel = 0;
         lastGofaConn = 255;
+        lastRightCount = 255;
+        lastLeftCount = 255;
     }
 
     static uint16_t blend565(uint16_t c0, uint16_t c1, uint8_t t) {
@@ -323,7 +331,11 @@ public:
 
     // Razor-sharp anti-aliased crimson speed-limit badge with transparent text (zero box!)
     void drawSpeedLimitBadge(TFT_eSPI& tft, int cx, int cy, int r, uint16_t limit) {
-        tft.fillRect(cx - r - 4, cy - r - 4, (r + 4) * 2 + 1, (r + 4) * 2 + 1, curPal.bg);
+        int ex0 = max(4, cx - r - 2);
+        int ey0 = max(4, cy - r - 2);
+        int ew = (cx + r + 3) - ex0;
+        int eh = (cy + r + 3) - ey0;
+        tft.fillRect(ex0, ey0, ew, eh, curPal.bg);
         if (gofaSpeedIcon(limit) >= 0) {
             gofaDrawIcon(tft, gofaSpeedIcon(limit), cx, cy, r * 2 + 2, curPal.bg);
             return;
@@ -416,26 +428,156 @@ public:
         drawAlertPill(tft, cx, cy, r, distMeters, pillBg);
     }
 
-    void drawRightButtons(TFT_eSPI& tft, int bx, int topY, int botY, int size, bool muted) {
-        tft.fillSmoothRoundRect(bx, topY, size, size, 8, COL_GREEN, curPal.bg);
-        drawLayersIcon(tft, bx + size / 2, topY + size / 2, COL_WHITE);
+    // Compact rounded pill placed centered at (cx, topY)
+    void drawPillAt(TFT_eSPI& tft, int cx, int topY, int pw, int ph, int32_t distMeters, uint16_t pillBg) {
+        if (distMeters <= 0) return;
+        char distBuf[16];
+        if (distMeters >= 1000) snprintf(distBuf, sizeof(distBuf), "%.1fkm", distMeters / 1000.0f);
+        else snprintf(distBuf, sizeof(distBuf), "%ldm", (long)distMeters);
+        int px = cx - pw / 2;
+        tft.fillSmoothRoundRect(px, topY, pw, ph, ph / 2, pillBg, curPal.bg);
+        gofaText(tft, String(distBuf), cx, topY + ph / 2, COL_WHITE, pillBg);
+    }
 
-        tft.fillSmoothRoundRect(bx, botY, size, size, 8, curPal.btnBg, curPal.bg);
-        drawSpeakerIcon(tft, bx + size / 2 - 1, botY + size / 2, COL_GREEN, muted);
+    static uint16_t pillColorForGofa(int id) {
+        if (id >= 23 && id <= 26) return 0xF280; // Vivid orange for cameras / red-light cams
+        if (id == 11) return 0x2CDD;             // Blue for urban_start
+        if (id == 10 || id == 12) return 0x320A; // Slate for end of restriction / urban_end
+        return 0xD145;                           // Crimson for speed limits & bans
+    }
+
+    void drawGofaAdaptiveRightColumn(TFT_eSPI& tft, int w, int h, bool landscape,
+                                     const int8_t* icons, const int32_t* dists, uint8_t count,
+                                     uint8_t fallbackSign, uint16_t speedLimit, int32_t fallbackDist) {
+        // Erase reclaimed right column cleanly without touching road lines or overspeed border
+        int ex0 = landscape ? 240 : 165;
+        int ex1 = w - 5;
+        int ey0 = landscape ? 6 : 8;
+        int ey1 = h - (landscape ? 6 : 8);
+        tft.fillRect(ex0, ey0, ex1 - ex0, ey1 - ey0, curPal.bg);
+
+        if (count == 0) {
+            if (fallbackSign != SIGN_NONE && fallbackSign != SIGN_SPEED_CAM && fallbackSign != SIGN_RED_LIGHT_CAM) {
+                int cx = landscape ? 277 : 200;
+                int cy = landscape ? 112 : 152;
+                int r  = landscape ? 34 : 32;
+                drawRightSignSlot(tft, w, cx, cy, r, fallbackSign, speedLimit, fallbackDist);
+            }
+            return;
+        }
+
+        int cx = landscape ? 277 : 200;
+        int n = min<int>(count, HudData::MAX_RIGHT_SIGNS);
+        int diam = 70;
+        int cyArr[3] = {112, 112, 112};
+        int pillW = 54;
+        int pillH = 16;
+
+        if (landscape) {
+            if (n == 1) {
+                diam = 70; pillW = 58; pillH = 17;
+                cyArr[0] = 112;
+            } else if (n == 2) {
+                diam = 56; pillW = 52; pillH = 16;
+                cyArr[0] = 64; cyArr[1] = 166;
+            } else {
+                diam = 46; pillW = 48; pillH = 15;
+                cyArr[0] = 36; cyArr[1] = 112; cyArr[2] = 188;
+            }
+        } else {
+            if (n == 1) {
+                diam = 66; pillW = 56; pillH = 17;
+                cyArr[0] = 152;
+            } else if (n == 2) {
+                diam = 56; pillW = 52; pillH = 16;
+                cyArr[0] = 96; cyArr[1] = 214;
+            } else {
+                diam = 48; pillW = 48; pillH = 15;
+                cyArr[0] = 68; cyArr[1] = 152; cyArr[2] = 236;
+            }
+        }
+
+        for (int i = 0; i < n; i++) {
+            int id = icons[i];
+            int cy = cyArr[i];
+            gofaDrawIcon(tft, id, cx, cy, diam, curPal.bg);
+            if (dists[i] > 0) {
+                drawPillAt(tft, cx, cy + diam / 2 + 3, pillW, pillH, dists[i], pillColorForGofa(id));
+            }
+        }
+    }
+
+    void drawGofaAdaptiveLeftCameras(TFT_eSPI& tft, int w, bool landscape,
+                                     const int8_t* icons, const int32_t* dists, uint8_t count,
+                                     uint8_t fallbackCam, int32_t fallbackDist) {
+        // Erase green rectangle area (under enlarged speed-limit circle, above turn-arrow circle)
+        int ex0 = 5;
+        int ex1 = landscape ? 92 : 92;
+        int ey0 = landscape ? 114 : 120;
+        int ey1 = landscape ? 198 : 272;
+        tft.fillRect(ex0, ey0, ex1 - ex0, ey1 - ey0, curPal.bg);
+
+        if (count == 0) {
+            if (fallbackCam == SIGN_SPEED_CAM || fallbackCam == SIGN_RED_LIGHT_CAM) {
+                int cx = 48;
+                int cy = landscape ? 148 : 188;
+                int r  = landscape ? 27 : 30;
+                drawLeftCameraSlot(tft, w, cx, cy, r, fallbackCam, fallbackDist);
+            }
+            return;
+        }
+
+        int n = min<int>(count, HudData::MAX_LEFT_CAMS);
+        if (landscape) {
+            if (n == 1) {
+                gofaDrawIcon(tft, icons[0], 48, 148, 56, curPal.bg);
+                if (dists[0] > 0) {
+                    drawPillAt(tft, 48, 148 + 28 + 3, 52, 16, dists[0], pillColorForGofa(icons[0]));
+                }
+            } else {
+                const int cxs[2] = {26, 70};
+                for (int i = 0; i < 2; i++) {
+                    gofaDrawIcon(tft, icons[i], cxs[i], 148, 38, curPal.bg);
+                    if (dists[i] > 0) {
+                        drawPillAt(tft, cxs[i], 148 + 19 + 3, 40, 15, dists[i], pillColorForGofa(icons[i]));
+                    }
+                }
+            }
+        } else {
+            if (n == 1) {
+                gofaDrawIcon(tft, icons[0], 48, 188, 62, curPal.bg);
+                if (dists[0] > 0) {
+                    drawPillAt(tft, 48, 188 + 31 + 3, 54, 17, dists[0], pillColorForGofa(icons[0]));
+                }
+            } else {
+                const int cys[2] = {154, 232};
+                for (int i = 0; i < 2; i++) {
+                    gofaDrawIcon(tft, icons[i], 48, cys[i], 48, curPal.bg);
+                    if (dists[i] > 0) {
+                        drawPillAt(tft, 48, cys[i] + 24 + 3, 48, 15, dists[i], pillColorForGofa(icons[i]));
+                    }
+                }
+            }
+        }
     }
 
     void drawBottomText(TFT_eSPI& tft, int w, int h, const HudData& data, bool activeNav, int scrollPx) {
+        bool landscape = (w > h);
         int areaX = 44;
-        int areaW = w - 88;
+        int rightEdge = landscape ? 236 : 162;
+        int areaW = max(80, rightEdge - areaX);
         int areaY = h - 44;
-        int clipX0 = 46;
-        int clipX1 = w - 45;
+        int clipX0 = areaX + 2;
+        int clipX1 = rightEdge - 2;
+        int centerX = (areaX + rightEdge) / 2;
         tft.fillRect(areaX, areaY, areaW, 40, curPal.bg);
 
         bool hasStreet = (data.streetVn.length() > 0);
         if (!activeNav && !hasStreet) {
-            int hx = (w - REPINAV_HINT_W) / 2;
-            int sx = (w - REPINAV_SUB_W) / 2;
+            int hx = centerX - REPINAV_HINT_W / 2;
+            int sx = centerX - REPINAV_SUB_W / 2;
+            if (hx < areaX) hx = areaX;
+            if (sx < areaX) sx = areaX;
             drawAlpha4(tft, hx, areaY + 7, REPINAV_HINT_W, REPINAV_HINT_H, REPINAV_HINT_A4, curPal.textMain, curPal.bg);
             drawAlpha4(tft, sx, areaY + 23, REPINAV_SUB_W, REPINAV_SUB_H, REPINAV_SUB_A4, curPal.textMuted, curPal.bg);
         } else if (activeNav && hasStreet) {
@@ -446,7 +588,7 @@ public:
         } else if (activeNav) {
             char dBuf[20];
             snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
-            gofaText(tft, String(dBuf), w / 2, areaY + 20, curPal.textMain, curPal.bg);
+            gofaText(tft, String(dBuf), centerX, areaY + 20, curPal.textMain, curPal.bg);
         } else {
             vnDrawText(tft, clipX0 - scrollPx, h - 20, clipX0, clipX1, data.streetVn, curPal.textMain, curPal.bg);
         }
@@ -512,16 +654,7 @@ public:
             tft.fillScreen(curPal.bg);
 
             drawCenterRoadZone(tft, w, landscape, alertLevel);
-
-            if (!landscape) {
-                tft.fillSmoothCircle(w - 23, h - 25, 16, curPal.btnBg, curPal.bg);
-                drawGearIcon(tft, w - 23, h - 25, curPal.iconCol, curPal.btnBg);
-                drawRightButtons(tft, w - 42, 38, 78, 34, voiceMuted);
-            } else {
-                tft.fillSmoothCircle(w - 23, h - 23, 15, curPal.btnBg, curPal.bg);
-                drawGearIcon(tft, w - 23, h - 23, curPal.iconCol, curPal.btnBg);
-                drawRightButtons(tft, w - 42, 34, 72, 34, voiceMuted);
-            }
+            // Right-side layers, speaker, and bottom-right gear buttons removed to make room for GOFA signs!
 
             lastSpeed = -1;
             lastLimit = 0xFFFF;
@@ -540,78 +673,127 @@ public:
             lastMuted = voiceMuted;
             lastActiveNav = !activeNav;
             lastGofaConn = 255;
+            lastRightCount = 255;
+            lastLeftCount = 255;
             needsFullRedraw = false;
         } else if (alertLevel != lastAlertLevel) {
             drawCenterRoadZone(tft, w, landscape, alertLevel);
             // Force side alert slots to repaint cleanly over road edges
             lastCamAlert = 255;
             lastRoadSign = 255;
+            lastLeftCount = 255;
+            lastRightCount = 255;
             lastAlertLevel = alertLevel;
         }
 
         // Top-left GOFA connection indicator dot (Green = connected, Red = disconnected)
         uint8_t curGofaConn = data.gofaConnected ? 1 : 0;
         if (curGofaConn != lastGofaConn) {
-            int dotX = landscape ? 48 : 46;
-            int dotY = 16;
+            int dotX = 48;
+            int dotY = landscape ? 13 : 14;
             uint16_t dotCol = curGofaConn ? 0x262B : 0xEA28; // #22C55E green / #EF4444 red
-            tft.fillSmoothCircle(dotX, dotY, 9, curPal.halo, curPal.bg);
-            tft.fillSmoothCircle(dotX, dotY, 7, dotCol, curPal.halo);
+            tft.fillSmoothCircle(dotX, dotY, 8, curPal.halo, curPal.bg);
+            tft.fillSmoothCircle(dotX, dotY, 6, dotCol, curPal.halo);
             lastGofaConn = curGofaConn;
         }
 
         // Centered clock only (REPINAV wordmark removed)
         if (data.clockText != lastClock) {
-            tft.fillRect(w / 2 - 36, 6, 72, 20, curPal.bg);
-            gofaText(tft, data.clockText, w / 2, 16, curPal.textMain, curPal.bg);
+            int clockCx = landscape ? 160 : (w / 2);
+            tft.fillRect(clockCx - 36, 5, 72, 20, curPal.bg);
+            gofaText(tft, data.clockText, clockCx, 15, curPal.textMain, curPal.bg);
             lastClock = data.clockText;
         }
 
         bool limitChanged = (data.speedLimit != lastLimit);
         if (limitChanged) {
-            if (!landscape) drawSpeedLimitBadge(tft, 46, 75, 38, data.speedLimit);
-            else            drawSpeedLimitBadge(tft, 48, 69, 35, data.speedLimit);
+            if (!landscape) drawSpeedLimitBadge(tft, 48, 74, 43, data.speedLimit);
+            else            drawSpeedLimitBadge(tft, 48, 69, 41, data.speedLimit);
             lastLimit = data.speedLimit;
         }
 
-        // Independent simultaneous alert slots (full icon + distance pill COMPLETELY BELOW icon):
-        // - LEFT (under red speed limit): ONLY SPEED_CAM & RED_LIGHT_CAM (hidden when inactive)
-        // - RIGHT (under speaker icon, enlarged): ALL other road signs (hidden when inactive)
+        // Build effective left camera list (prefer GOFA multi-slot array, fallback to legacy fields)
+        int8_t effLeftIcons[HudData::MAX_LEFT_CAMS] = {-1, -1};
+        int32_t effLeftDists[HudData::MAX_LEFT_CAMS] = {0, 0};
+        uint8_t effLeftCount = 0;
+        if (data.leftCamCount > 0) {
+            effLeftCount = min<uint8_t>(data.leftCamCount, HudData::MAX_LEFT_CAMS);
+            for (int i = 0; i < effLeftCount; i++) {
+                effLeftIcons[i] = data.leftCamIcons[i];
+                effLeftDists[i] = data.leftCamDists[i];
+            }
+        } else if (data.camIcon >= 0) {
+            effLeftCount = 1;
+            effLeftIcons[0] = data.camIcon;
+            effLeftDists[0] = data.cameraDist;
+        }
         uint8_t curCam = (data.cameraAlert == SIGN_SPEED_CAM || data.cameraAlert == SIGN_RED_LIGHT_CAM)
                              ? data.cameraAlert : SIGN_NONE;
-        if (data.camIcon >= 0) curCam = SIGN_SPEED_CAM;
         int32_t curCamDist = (curCam != SIGN_NONE) ? data.cameraDist : 0;
+
+        bool leftDirty = (effLeftCount != lastLeftCount || curCam != lastCamAlert || curCamDist != lastCamDist);
+        if (!leftDirty) {
+            for (int i = 0; i < effLeftCount; i++) {
+                if (effLeftIcons[i] != lastLeftIcons[i] || effLeftDists[i] != lastLeftDists[i]) {
+                    leftDirty = true;
+                    break;
+                }
+            }
+        }
+        if (leftDirty) {
+            drawGofaAdaptiveLeftCameras(tft, w, landscape, effLeftIcons, effLeftDists, effLeftCount, curCam, curCamDist);
+            lastLeftCount = effLeftCount;
+            for (int i = 0; i < HudData::MAX_LEFT_CAMS; i++) {
+                lastLeftIcons[i] = effLeftIcons[i];
+                lastLeftDists[i] = effLeftDists[i];
+            }
+            lastCamAlert = curCam;
+            lastCamDist = curCamDist;
+            lastCamIcon = data.camIcon;
+        }
+
+        // Build effective right GOFA signs list (1 big, 2 medium, 3 compact)
+        int8_t effRightIcons[HudData::MAX_RIGHT_SIGNS] = {-1, -1, -1};
+        int32_t effRightDists[HudData::MAX_RIGHT_SIGNS] = {0, 0, 0};
+        uint8_t effRightCount = 0;
+        if (data.rightSignCount > 0) {
+            effRightCount = min<uint8_t>(data.rightSignCount, HudData::MAX_RIGHT_SIGNS);
+            for (int i = 0; i < effRightCount; i++) {
+                effRightIcons[i] = data.rightSignIcons[i];
+                effRightDists[i] = data.rightSignDists[i];
+            }
+        } else if (data.signIcon >= 0) {
+            effRightCount = 1;
+            effRightIcons[0] = data.signIcon;
+            effRightDists[0] = data.signDist;
+        }
         uint8_t curSign = (data.roadSign != SIGN_NONE &&
                            data.roadSign != SIGN_SPEED_CAM &&
                            data.roadSign != SIGN_RED_LIGHT_CAM)
                               ? data.roadSign : SIGN_NONE;
-        int32_t curSignDist = (curSign != SIGN_NONE || data.signIcon >= 0) ? data.signDist : 0;
+        int32_t curSignDist = (curSign != SIGN_NONE) ? data.signDist : 0;
 
-        if (curCam != lastCamAlert || curCamDist != lastCamDist || data.camIcon != lastCamIcon) {
-            lastCamIcon = data.camIcon;
-            if (data.camIcon >= 0) {
-                int cx = landscape ? 44 : 34, cy = landscape ? 138 : 142;
-                eraseAlertSlot(tft, w, cx, cy, 24);
-                gofaDrawIcon(tft, data.camIcon, cx, cy, 46, curPal.bg);
-                drawAlertPill(tft, cx, cy, 23, curCamDist, 0x8B04);
-            } else if (!landscape) drawLeftCameraSlot(tft, w, 34, 142, 20, curCam, curCamDist);
-            else            drawLeftCameraSlot(tft, w, 44, 138, 26, curCam, curCamDist);
-            lastCamAlert = curCam;
-            lastCamDist = curCamDist;
+        bool rightDirty = (effRightCount != lastRightCount || curSign != lastRoadSign || curSignDist != lastSignDist ||
+                           (curSign == SIGN_END_SPEED_LIMIT && limitChanged));
+        if (!rightDirty) {
+            for (int i = 0; i < effRightCount; i++) {
+                if (effRightIcons[i] != lastRightIcons[i] || effRightDists[i] != lastRightDists[i]) {
+                    rightDirty = true;
+                    break;
+                }
+            }
         }
-
-        if (curSign != lastRoadSign || curSignDist != lastSignDist || data.signIcon != lastSignIcon ||
-            (curSign == SIGN_END_SPEED_LIMIT && limitChanged)) {
-            lastSignIcon = data.signIcon;
-            if (data.signIcon >= 0) {
-                int cx = landscape ? 282 : 207, cy = 138;
-                eraseAlertSlot(tft, w, cx, cy, 24);
-                gofaDrawIcon(tft, data.signIcon, cx, cy, 46, curPal.bg);
-                drawAlertPill(tft, cx, cy, 23, curSignDist, 0x8B04);
-            } else if (!landscape) drawRightSignSlot(tft, w, 207, 138, 22, curSign, data.speedLimit, curSignDist);
-            else            drawRightSignSlot(tft, w, 282, 138, 27, curSign, data.speedLimit, curSignDist);
+        if (rightDirty) {
+            drawGofaAdaptiveRightColumn(tft, w, h, landscape, effRightIcons, effRightDists, effRightCount,
+                                        curSign, data.speedLimit, curSignDist);
+            lastRightCount = effRightCount;
+            for (int i = 0; i < HudData::MAX_RIGHT_SIGNS; i++) {
+                lastRightIcons[i] = effRightIcons[i];
+                lastRightDists[i] = effRightDists[i];
+            }
             lastRoadSign = curSign;
             lastSignDist = curSignDist;
+            lastSignIcon = data.signIcon;
         }
 
         // Bottom-left green circle: LIVE turn-by-turn navigation arrow (always updates!)
@@ -630,11 +812,11 @@ public:
             char sBuf[8];
             snprintf(sBuf, sizeof(sBuf), "%ld", (long)spd);
             if (!landscape) {
-                tft.fillRect(92, 42, 100, 78, curPal.bg);
+                tft.fillRect(92, 42, 72, 78, curPal.bg);
                 tft.setTextDatum(MC_DATUM);
                 tft.setTextColor(curPal.speedNum);
-                tft.drawString(sBuf, 142, 69, 6);
-                gofaText(tft, data.speedUnit, 142, 106, curPal.textMain, curPal.bg);
+                tft.drawString(sBuf, 128, 69, 6);
+                gofaText(tft, data.speedUnit, 128, 106, curPal.textMain, curPal.bg);
             } else {
                 tft.fillRect(108, 30, 104, 62, curPal.bg);
                 tft.setTextDatum(MC_DATUM);
@@ -646,11 +828,7 @@ public:
             lastUnit = data.speedUnit;
         }
 
-        if (voiceMuted != lastMuted) {
-            if (!landscape) drawRightButtons(tft, w - 42, 38, 78, 34, voiceMuted);
-            else            drawRightButtons(tft, w - 42, 34, 72, 34, voiceMuted);
-            lastMuted = voiceMuted;
-        }
+        lastMuted = voiceMuted;
 
         unsigned long now = millis();
         if (now - lastDashMs >= (spd > 2 ? 90UL : 500UL)) {
@@ -672,8 +850,8 @@ public:
             lastStreetScrollMs = now;
         }
         bool scrollDirty = false;
+        int availW = (landscape ? 236 : 162) - 48;
         if (data.streetVn.length() > 0) {
-            int availW = w - 91;
             int textW = vnMeasureText(data.streetVn);
             if (textW > availW) {
                 int maxScroll = textW - availW + 6;
@@ -690,7 +868,6 @@ public:
         }
         int clampedScroll = 0;
         if (data.streetVn.length() > 0) {
-            int availW = w - 91;
             int textW = vnMeasureText(data.streetVn);
             if (textW > availW) {
                 int maxScroll = textW - availW + 6;

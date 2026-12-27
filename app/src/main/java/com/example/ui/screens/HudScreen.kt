@@ -113,6 +113,7 @@ import com.example.ui.components.CockpitCard
 import com.example.ui.components.CustomAlertsCard
 import com.example.ui.components.CydDisplayPreview
 import com.example.ui.components.GofaAlertPopupOverlay
+import com.example.ui.components.GofaSimulatorCard
 import com.example.ui.components.ManeuverArrowCanvas
 import com.example.ui.components.RepinavHudContent
 import com.example.ui.components.RoadSignCanvas
@@ -139,6 +140,7 @@ fun HudScreen(
   val appSettings by viewModel.settings.collectAsStateWithLifecycle()
   val voiceStatus by viewModel.voiceStatus.collectAsStateWithLifecycle()
   val overspeedSimActive by viewModel.overspeedSimActive.collectAsStateWithLifecycle()
+  val gofaAutoCycleActive by viewModel.gofaAutoCycleActive.collectAsStateWithLifecycle()
   val simulatedPopup by viewModel.simulatedPopup.collectAsStateWithLifecycle()
 
   val bleConnected = bleState is EspConnectionState.Connected
@@ -683,6 +685,21 @@ fun HudScreen(
             }
           }
         }
+      }
+
+      // Full GOFA Adaptive Sign & Camera Simulator Card
+      item {
+        GofaSimulatorCard(
+          hud = hud,
+          autoCycleActive = gofaAutoCycleActive,
+          onApplyPreset = viewModel::applySimPreset,
+          onToggleAutoCycle = viewModel::toggleGofaAutoCycle,
+          onStopSimulation = viewModel::stopGofaSimulation,
+          onSetSimSpeed = viewModel::setSimSpeed,
+          onSetSimSpeedLimit = viewModel::setSimSpeedLimit,
+          onToggleRightSign = viewModel::toggleSimRightSign,
+          onToggleLeftCamera = viewModel::toggleSimLeftCamera,
+        )
       }
 
       // Speed Limit & Traffic Sign Control Card
