@@ -104,7 +104,7 @@ private data class AlertSnapshot(
 )
 
 /**
- * Enlarged Gofa-style alert popup (3s for a single sign, 2s per sign when multiple signs arrive).
+ * Enlarged Gofa-style alert popup (3s for a single sign, 1.25s per sign when multiple signs arrive).
  * Shows a dimmed scrim, crisp vector Gofa sign, bold Vietnamese title, distance pill,
  * and live current speed. Tap anywhere on the popup to dismiss immediately.
  */
@@ -173,7 +173,7 @@ fun GofaAlertPopup(hud: HudState, iconSize: Dp, modifier: Modifier = Modifier) {
       shown = alert
       val startedAt = System.currentTimeMillis()
       while (shown === alert) {
-        val showMs = if (burstMulti || queue.isNotEmpty()) 2_000L else 3_000L
+        val showMs = if (burstMulti || queue.isNotEmpty()) 1_250L else 3_000L
         val elapsed = System.currentTimeMillis() - startedAt
         if (elapsed >= showMs) break
         delay((showMs - elapsed).coerceAtMost(150L))

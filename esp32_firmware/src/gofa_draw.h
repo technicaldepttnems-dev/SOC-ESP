@@ -1,4 +1,4 @@
-// Ve bien Gofa va popup phong to (3s khi 1 bien, 2s/bien khi nhieu bien lien tiep)
+// Ve bien Gofa va popup phong to (3s khi 1 bien, 1.25s/bien khi nhieu bien lien tiep)
 #pragma once
 #include <Arduino.h>
 #include <TFT_eSPI.h>
@@ -86,7 +86,7 @@ public:
         if (d.signIcon != lastSign) { push(d.signIcon); lastSign = d.signIcon; }
 
         if (current >= 0) {
-            unsigned long showMs = burstMulti ? 2000UL : 3000UL;
+            unsigned long showMs = burstMulti ? 1250UL : 3000UL;
             if (millis() - startMs >= showMs) {
                 current = -1;
                 if (count == 0) { burstMulti = false; finished = true; return false; }
