@@ -35,6 +35,7 @@ struct DeviceSettings {
     uint8_t  uiStyle = 1;      // 0 = Classic HUD, 1 = REPINAV
     bool     voiceMuted = false;
     bool     bleEnabled = true;
+    bool     touchEnabled = true;
     uint32_t pairPin = 243208;
 };
 
@@ -609,6 +610,7 @@ public:
         doc["ad"] = settings->autoDim ? 1 : 0;
         doc["ui"] = settings->uiStyle;
         doc["vm"] = settings->voiceMuted ? 1 : 0;
+        doc["tc"] = settings->touchEnabled ? 1 : 0;
         String out;
         serializeJson(doc, out);
         txChar->setValue(out.c_str());
@@ -708,6 +710,10 @@ public:
                 bool vm = ((int)doc["vm"] == 1);
                 if (settings->voiceMuted != vm) { settings->voiceMuted = vm; cfgDirty = true; }
             }
+            if (doc["tc"].is<int>()) {
+                bool tc = ((int)doc["tc"] == 1);
+                if (settings->touchEnabled != tc) { settings->touchEnabled = tc; cfgDirty = true; }
+            }
             if (cfgDirty && onSettingsChanged) onSettingsChanged();
         } else if (strcmp(type, "cfg") == 0 && settings) {
             if (doc["th"].is<int>()) settings->theme = (uint8_t)constrain((int)doc["th"], 0, 3);
@@ -716,6 +722,7 @@ public:
             if (doc["ad"].is<int>()) settings->autoDim = ((int)doc["ad"] == 1);
             if (doc["ui"].is<int>()) settings->uiStyle = (uint8_t)constrain((int)doc["ui"], 0, 1);
             if (doc["vm"].is<int>()) settings->voiceMuted = ((int)doc["vm"] == 1);
+            if (doc["tc"].is<int>()) settings->touchEnabled = ((int)doc["tc"] == 1);
             if (onSettingsChanged) onSettingsChanged();
             needNotifyAck = true;
         } else if (strcmp(type, "ota_begin") == 0) {
@@ -811,6 +818,16 @@ public:
                     Serial.println("[AP-OTA] Serial trigger — switching to Wi-Fi AP OTA mode...");
                     requestApOta = true;
                     apOtaRebootAtMs = millis() + 150UL;
+                } else if (serialBuf == "touch off" && settings) {
+                    settings->touchEnabled = false;
+                    if (onSettingsChanged) onSettingsChanged();
+                    needNotifyAck = true;
+                    Serial.println("[TOUCH] Screen touch DISABLED");
+                } else if (serialBuf == "touch on" && settings) {
+                    settings->touchEnabled = true;
+                    if (onSettingsChanged) onSettingsChanged();
+                    needNotifyAck = true;
+                    Serial.println("[TOUCH] Screen touch ENABLED");
                 }
                 serialBuf = "";
             } else if (serialBuf.length() < 80) {

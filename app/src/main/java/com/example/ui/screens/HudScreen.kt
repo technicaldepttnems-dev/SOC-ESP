@@ -1168,6 +1168,29 @@ fun HudScreen(
               modifier = Modifier.testTag("auto_dim_switch"),
             )
           }
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text("Cảm ứng màn hình ESP32", style = MaterialTheme.typography.bodyMedium)
+              Text(
+                text = if (hud.touchEnabled) {
+                  "Đang bật • Chạm màn hình để mở cài đặt"
+                } else {
+                  "Đã khóa • Tránh chạm nhầm hoặc nước mưa"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Switch(
+              checked = hud.touchEnabled,
+              onCheckedChange = viewModel::setHudTouchEnabled,
+              modifier = Modifier.testTag("touch_enabled_switch"),
+            )
+          }
         }
       }
 

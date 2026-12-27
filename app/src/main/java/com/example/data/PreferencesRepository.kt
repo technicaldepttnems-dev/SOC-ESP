@@ -38,6 +38,7 @@ data class StoredSettings(
   val hudAutoDim: Boolean = false,
   val hudLayoutCode: Int = 1,
   val hudVoiceMuted: Boolean = false,
+  val hudTouchEnabled: Boolean = true,
   val autoReadNotifications: Boolean = true,
   val customAlertsEnabled: Boolean = true,
   val recentDestinations: List<DestinationTarget> = emptyList(),
@@ -63,6 +64,7 @@ class PreferencesRepository(private val context: Context) {
     val HUD_AUTO_DIM = booleanPreferencesKey("hud_auto_dim")
     val HUD_LAYOUT = intPreferencesKey("hud_layout")
     val HUD_VOICE_MUTED = booleanPreferencesKey("hud_voice_muted")
+    val HUD_TOUCH_ENABLED = booleanPreferencesKey("hud_touch_enabled")
     val AUTO_READ_NOTIFS = booleanPreferencesKey("auto_read_notifs")
     val CUSTOM_ALERTS_ENABLED = booleanPreferencesKey("custom_alerts_enabled")
     val RECENT_DESTS = stringPreferencesKey("recent_dests")
@@ -90,6 +92,7 @@ class PreferencesRepository(private val context: Context) {
       hudAutoDim = prefs[Keys.HUD_AUTO_DIM] ?: false,
       hudLayoutCode = prefs[Keys.HUD_LAYOUT] ?: 1,
       hudVoiceMuted = prefs[Keys.HUD_VOICE_MUTED] ?: false,
+      hudTouchEnabled = prefs[Keys.HUD_TOUCH_ENABLED] ?: true,
       autoReadNotifications = prefs[Keys.AUTO_READ_NOTIFS] ?: true,
       customAlertsEnabled = prefs[Keys.CUSTOM_ALERTS_ENABLED] ?: true,
       recentDestinations = decodeDestinations(prefs[Keys.RECENT_DESTS]),
@@ -157,6 +160,12 @@ class PreferencesRepository(private val context: Context) {
     context.cydDataStore.edit {
       it[Keys.HUD_LAYOUT] = layoutCode.coerceIn(0, 1)
       it[Keys.HUD_VOICE_MUTED] = voiceMuted
+    }
+  }
+
+  suspend fun updateHudTouchEnabled(enabled: Boolean) {
+    context.cydDataStore.edit {
+      it[Keys.HUD_TOUCH_ENABLED] = enabled
     }
   }
 

@@ -102,6 +102,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun setHudTheme(preset: HudThemePreset) = HudRuntime.setHudTheme(preset)
   fun setHudBrightness(value: Int) = HudRuntime.setHudBrightness(value)
   fun setAutoDimLdr(enabled: Boolean) = HudRuntime.setAutoDimLdr(enabled)
+  fun setHudTouchEnabled(enabled: Boolean) = HudRuntime.setHudTouchEnabled(enabled)
   fun setHudRotation(rotation: Int) = HudRuntime.setHudRotation(rotation)
   fun rotateHudNext() = HudRuntime.rotateHudNext()
   fun setHudLayoutMode(mode: HudLayoutMode) = HudRuntime.setHudLayoutMode(mode)

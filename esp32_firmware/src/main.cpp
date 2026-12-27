@@ -130,6 +130,7 @@ void saveSettings() {
     prefs.putUChar("uiStyle", settings.uiStyle);
     prefs.putBool("voiceMute", settings.voiceMuted);
     prefs.putBool("bleEn", settings.bleEnabled);
+    prefs.putBool("touchEn", settings.touchEnabled);
     prefs.end();
 }
 
@@ -143,6 +144,7 @@ void loadSettings() {
     settings.uiStyle = prefs.getUChar("uiStyle", 1);
     settings.voiceMuted = prefs.getBool("voiceMute", false);
     settings.bleEnabled = prefs.getBool("bleEn", true);
+    settings.touchEnabled = prefs.getBool("touchEn", true);
     prefs.end();
 }
 
@@ -204,6 +206,7 @@ void applyBacklight() {
 }
 
 void handleTouchInput() {
+    if (!settings.touchEnabled) return;
     if (!ts.touched()) return;
     if (millis() - lastTouchMs < 210) return;
     lastTouchMs = millis();
@@ -276,6 +279,9 @@ void setup() {
         &settings,
         &hudData,
         []() {
+            if (!settings.touchEnabled && touchUi.currentScreen != SCR_HUD) {
+                touchUi.currentScreen = SCR_HUD;
+            }
             applyRotation(settings.rotation);
             applyBacklight();
             repinavRenderer.invalidate();

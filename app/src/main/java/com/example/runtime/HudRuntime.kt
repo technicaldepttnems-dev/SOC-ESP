@@ -199,6 +199,7 @@ object HudRuntime {
             autoDimLdr = stored.hudAutoDim,
             layoutMode = HudLayoutMode.fromCode(stored.hudLayoutCode),
             voiceMuted = stored.hudVoiceMuted,
+            touchEnabled = stored.hudTouchEnabled,
           )
         }
         voiceSpeaker.setMuted(stored.hudVoiceMuted)
@@ -402,6 +403,7 @@ object HudRuntime {
           val ad = obj.optInt("ad", if (_hudState.value.autoDimLdr) 1 else 0) == 1
           val ui = obj.optInt("ui", _hudState.value.layoutMode.code)
           val vm = obj.optInt("vm", if (_hudState.value.voiceMuted) 1 else 0) == 1
+          val tc = obj.optInt("tc", if (_hudState.value.touchEnabled) 1 else 0) == 1
           _hudState.update {
             it.copy(
               themePreset = HudThemePreset.fromCode(th),
@@ -410,11 +412,13 @@ object HudRuntime {
               autoDimLdr = ad,
               layoutMode = HudLayoutMode.fromCode(ui),
               voiceMuted = vm,
+              touchEnabled = tc,
             )
           }
           voiceSpeaker.setMuted(vm)
           prefsRepo.updateHudConfig(th, br, rt, ad)
           prefsRepo.updateHudLayout(ui, vm)
+          prefsRepo.updateHudTouchEnabled(tc)
         }
       }
     }
@@ -910,6 +914,19 @@ object HudRuntime {
     sendConfigCommand()
   }
 
+  fun setHudTouchEnabled(enabled: Boolean) {
+    _hudState.update { it.copy(touchEnabled = enabled) }
+    scope.launch {
+      prefsRepo.updateHudTouchEnabled(enabled)
+    }
+    sendConfigCommand()
+    _toastMessage.value = if (enabled) {
+      "Đã bật cảm ứng màn hình ESP32"
+    } else {
+      "Đã khóa cảm ứng màn hình ESP32 (chống chạm nhầm)"
+    }
+  }
+
   fun setHudRotation(rotation: Int) {
     val rot = rotation and 3
     _hudState.update { it.copy(rotation = rot) }
@@ -1015,6 +1032,7 @@ object HudRuntime {
       put("ad", if (h.autoDimLdr) 1 else 0)
       put("ui", h.layoutMode.code)
       put("vm", if (h.voiceMuted) 1 else 0)
+      put("tc", if (h.touchEnabled) 1 else 0)
     }.toString()
     sendRawPayload(json, silent = true)
   }
@@ -1031,6 +1049,7 @@ object HudRuntime {
       put("ad", if (h.autoDimLdr) 1 else 0)
       put("ui", h.layoutMode.code)
       put("vm", if (h.voiceMuted) 1 else 0)
+      put("tc", if (h.touchEnabled) 1 else 0)
     }.toString()
     sendRawPayload(json, silent = true)
   }
