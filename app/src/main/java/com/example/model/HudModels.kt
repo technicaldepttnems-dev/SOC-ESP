@@ -229,7 +229,7 @@ data class HudState(
   val autoDimLdr: Boolean = false,
   val layoutMode: HudLayoutMode = HudLayoutMode.REPINAV,
   val voiceMuted: Boolean = false,
-  val touchEnabled: Boolean = true,
+  val touchEnabled: Boolean = false,
   val clockText: String = "00:00",
   val bleEnabledOnCyd: Boolean = true,
   val wifiModeOnCyd: Int = 0,

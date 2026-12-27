@@ -144,7 +144,7 @@ void loadSettings() {
     settings.uiStyle = prefs.getUChar("uiStyle", 1);
     settings.voiceMuted = prefs.getBool("voiceMute", false);
     settings.bleEnabled = prefs.getBool("bleEn", true);
-    settings.touchEnabled = prefs.getBool("touchEn", true);
+    settings.touchEnabled = prefs.getBool("touchEn", false);
     prefs.end();
 }
 

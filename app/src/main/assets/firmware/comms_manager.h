@@ -35,7 +35,7 @@ struct DeviceSettings {
     uint8_t  uiStyle = 1;      // 0 = Classic HUD, 1 = REPINAV
     bool     voiceMuted = false;
     bool     bleEnabled = true;
-    bool     touchEnabled = true;
+    bool     touchEnabled = false;
     uint32_t pairPin = 243208;
 };
 
