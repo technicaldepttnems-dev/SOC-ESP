@@ -37,8 +37,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DataObject
@@ -51,14 +49,11 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.TouchApp
-import androidx.compose.material.icons.rounded.Videocam
-import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -105,18 +100,13 @@ import com.example.model.DestinationTarget
 import com.example.model.EspConnectionState
 import com.example.model.HudLayoutMode
 import com.example.model.HudThemePreset
-import com.example.model.ManeuverType
 import com.example.model.RepinavBgMode
-import com.example.model.RoadSignType
 import com.example.service.NavigationNotificationHub
 import com.example.ui.components.CockpitCard
-import com.example.ui.components.CustomAlertsCard
 import com.example.ui.components.CydDisplayPreview
 import com.example.ui.components.GofaAlertPopupOverlay
 import com.example.ui.components.GofaSimulatorCard
-import com.example.ui.components.ManeuverArrowCanvas
 import com.example.ui.components.RepinavHudContent
-import com.example.ui.components.RoadSignCanvas
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMonoFont
@@ -138,8 +128,6 @@ fun HudScreen(
   val touchPage by viewModel.touchPreviewPage.collectAsStateWithLifecycle()
   val listenerStatus by viewModel.listenerStatus.collectAsStateWithLifecycle()
   val appSettings by viewModel.settings.collectAsStateWithLifecycle()
-  val voiceStatus by viewModel.voiceStatus.collectAsStateWithLifecycle()
-  val overspeedSimActive by viewModel.overspeedSimActive.collectAsStateWithLifecycle()
   val gofaAutoCycleActive by viewModel.gofaAutoCycleActive.collectAsStateWithLifecycle()
   val simulatedPopup by viewModel.simulatedPopup.collectAsStateWithLifecycle()
 
@@ -184,8 +172,7 @@ fun HudScreen(
     if (hasLocationPerm) viewModel.gpsEngine.start()
   }
 
-  var streetInput by remember(hud.streetLabel) { mutableStateOf(hud.streetLabel) }
-  var distInput by remember { mutableStateOf(if (hud.distanceValue > 0) hud.distanceValue.toString() else "450") }
+  val streetInput by remember(hud.streetLabel) { mutableStateOf(hud.streetLabel) }
   var showRepinavFullScreen by remember { mutableStateOf(false) }
   var dumpTitle by remember { mutableStateOf("Dữ liệu com.gofa.mobile") }
   var gofaDumpText by remember { mutableStateOf<String?>(null) }
@@ -538,155 +525,6 @@ fun HudScreen(
         }
       }
 
-      // Voice Alert Speaker Card (Vietnamese TTS synced with ESP32 mute button)
-      item {
-        val voiceOn = !hud.voiceMuted
-        CockpitCard(
-          borderColor = if (voiceOn) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
-          else MaterialTheme.colorScheme.outline,
-        ) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              modifier = Modifier.weight(1f),
-            ) {
-              Icon(
-                imageVector = if (voiceOn) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                contentDescription = null,
-                tint = if (voiceOn) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp),
-              )
-              Spacer(Modifier.width(10.dp))
-              Column {
-                Text(
-                  text = "Đọc cảnh báo ra loa",
-                  style = MaterialTheme.typography.titleSmall,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                  text = voiceStatus.label,
-                  style = MaterialTheme.typography.bodySmall,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-              }
-            }
-            Switch(
-              checked = voiceOn,
-              onCheckedChange = { viewModel.toggleVoiceMuted() },
-              modifier = Modifier.testTag("voice_alerts_switch"),
-            )
-          }
-          Spacer(Modifier.height(8.dp))
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            Text(
-              text = "Tự đọc vượt tốc độ, giới hạn mới, camera, biển báo & hướng rẽ (chạy cả khi tắt màn hình).",
-              style = MaterialTheme.typography.labelSmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              modifier = Modifier.weight(1f),
-            )
-            FilledTonalButton(
-              onClick = viewModel::testVoiceAlert,
-              modifier = Modifier.testTag("test_voice_btn"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.RecordVoiceOver,
-                contentDescription = "Đọc thử cảnh báo qua loa",
-                modifier = Modifier.size(16.dp),
-              )
-              Spacer(Modifier.width(4.dp))
-              Text("Đọc thử")
-            }
-          }
-          Spacer(Modifier.height(8.dp))
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            FilledTonalButton(
-              onClick = viewModel::simulateSpeedLimitPopup,
-              contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-              modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp)
-                .testTag("simulate_speed_limit_popup_btn"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.WarningAmber,
-                contentDescription = "Mô phỏng phóng to cảnh báo tốc độ",
-                modifier = Modifier.size(16.dp),
-              )
-              Spacer(Modifier.width(4.dp))
-              Text(
-                text = "Biển TĐ",
-                fontSize = 12.sp,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            FilledTonalButton(
-              onClick = viewModel::simulateCameraPopup,
-              contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-              modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp)
-                .testTag("simulate_camera_popup_btn"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Videocam,
-                contentDescription = "Mô phỏng phóng to cảnh báo camera",
-                modifier = Modifier.size(16.dp),
-              )
-              Spacer(Modifier.width(4.dp))
-              Text(
-                text = "Camera",
-                fontSize = 12.sp,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-            Button(
-              onClick = viewModel::toggleOverspeedSimulation,
-              contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
-              colors = ButtonDefaults.buttonColors(
-                containerColor = if (overspeedSimActive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.errorContainer,
-                contentColor = if (overspeedSimActive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onErrorContainer,
-              ),
-              modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 48.dp)
-                .testTag("simulate_overspeed_btn"),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Speed,
-                contentDescription = "Mô phỏng tốc độ",
-                modifier = Modifier.size(16.dp),
-              )
-              Spacer(Modifier.width(4.dp))
-              Text(
-                text = if (overspeedSimActive) "Dừng TĐ" else "Tốc độ",
-                fontSize = 12.sp,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
-          }
-        }
-      }
-
       // Full GOFA Adaptive Sign & Camera Simulator Card
       item {
         GofaSimulatorCard(
@@ -700,146 +538,6 @@ fun HudScreen(
           onToggleRightSign = viewModel::toggleSimRightSign,
           onToggleLeftCamera = viewModel::toggleSimLeftCamera,
         )
-      }
-
-      // Speed Limit & Traffic Sign Control Card
-      item {
-        CockpitCard {
-          SectionHeader(title = "Biển báo & Tốc độ tối đa cho phép", icon = Icons.Rounded.Speed)
-          Spacer(Modifier.height(10.dp))
-          Text(
-            text = "Chọn giới hạn tốc độ (${hud.speedUnit})",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Spacer(Modifier.height(6.dp))
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            listOf(30, 40, 50, 60, 70, 80, 90, 100, 120, 0).forEach { limit ->
-              val sel = hud.speedLimit == limit
-              Surface(
-                modifier = Modifier
-                  .testTag("speed_limit_chip_$limit")
-                  .clip(RoundedCornerShape(12.dp))
-                  .clickable { viewModel.setSpeedLimit(limit) },
-                shape = RoundedCornerShape(12.dp),
-                color = if (sel) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(
-                  1.dp,
-                  if (sel) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
-                ),
-              ) {
-                Text(
-                  text = if (limit > 0) "$limit" else "Tắt",
-                  fontFamily = SpaceGroteskFont,
-                  fontWeight = FontWeight.Bold,
-                  color = if (sel) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                  modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                )
-              }
-            }
-          }
-          Spacer(Modifier.height(12.dp))
-          Text(
-            text = "Camera phạt nguội / Đèn giao thông (bên trái)",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Spacer(Modifier.height(6.dp))
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            listOf(RoadSignType.NONE, RoadSignType.SPEED_CAM, RoadSignType.RED_LIGHT_CAM).forEach { cam ->
-              val sel = hud.cameraAlert == cam
-              Surface(
-                modifier = Modifier
-                  .testTag("camera_alert_chip_${cam.code}")
-                  .clip(RoundedCornerShape(14.dp))
-                  .clickable { viewModel.setCameraAlert(cam, if (cam == RoadSignType.NONE) 0 else 350) },
-                shape = RoundedCornerShape(14.dp),
-                color = if (sel) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(
-                  1.dp,
-                  if (sel) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
-                ),
-              ) {
-                Column(
-                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                  RoadSignCanvas(
-                    sign = cam,
-                    primary = MaterialTheme.colorScheme.primary,
-                    secondary = MaterialTheme.colorScheme.secondary,
-                    surfaceAlt = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    size = 28.dp,
-                  )
-                  Spacer(Modifier.height(4.dp))
-                  Text(
-                    text = if (cam == RoadSignType.NONE) "Tắt" else cam.shortLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (sel) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-              }
-            }
-          }
-          Spacer(Modifier.height(12.dp))
-          Text(
-            text = "Biển báo giao thông (bên phải — hiện đồng thời với camera)",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Spacer(Modifier.height(6.dp))
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            RoadSignType.entries.filterNot { it.isCameraAlert() }.forEach { sign ->
-              val sel = hud.roadSign == sign
-              Surface(
-                modifier = Modifier
-                  .testTag("road_sign_chip_${sign.code}")
-                  .clip(RoundedCornerShape(14.dp))
-                  .clickable { viewModel.setRoadSign(sign, if (sign == RoadSignType.NONE) 0 else 300) },
-                shape = RoundedCornerShape(14.dp),
-                color = if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(
-                  1.dp,
-                  if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                ),
-              ) {
-                Column(
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                  RoadSignCanvas(
-                    sign = sign,
-                    primary = MaterialTheme.colorScheme.primary,
-                    secondary = MaterialTheme.colorScheme.secondary,
-                    surfaceAlt = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    size = 28.dp,
-                  )
-                  Spacer(Modifier.height(4.dp))
-                  Text(
-                    text = sign.shortLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-              }
-            }
-          }
-        }
       }
 
       // Auto-read Google Maps, VietMap Live, Gofa & WYN Notifications Card
@@ -997,109 +695,6 @@ fun HudScreen(
                   ?: "Thông báo gần nhất: chưa có",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          }
-        }
-      }
-
-      // User-pinned offline GPS alerts (works 100% when screen is locked or route changes)
-      item {
-        CustomAlertsCard(
-          alerts = appSettings.customAlerts,
-          enabled = appSettings.customAlertsEnabled,
-          gps = gps,
-          onToggleEnabled = viewModel::updateCustomAlertsEnabled,
-          onAddAlert = viewModel::addCustomAlert,
-          onRemoveAlert = viewModel::removeCustomAlert,
-        )
-      }
-
-      // Quick Turn-by-Turn Controller Card
-      item {
-        CockpitCard {
-          SectionHeader(title = "Điều khiển mũi tên & Ngã rẽ", icon = Icons.Rounded.Navigation)
-          Spacer(Modifier.height(10.dp))
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            ManeuverType.entries.forEach { m ->
-              val selected = hud.maneuver == m
-              Surface(
-                modifier = Modifier
-                  .testTag("maneuver_chip_${m.shortCode.lowercase()}")
-                  .clip(RoundedCornerShape(14.dp))
-                  .clickable { viewModel.setManualManeuver(m) },
-                shape = RoundedCornerShape(14.dp),
-                color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(
-                  1.dp,
-                  if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                ),
-              ) {
-                Column(
-                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                  ManeuverArrowCanvas(
-                    maneuver = m,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    bgColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                    size = 24.dp,
-                  )
-                  Spacer(Modifier.height(4.dp))
-                  Text(
-                    text = m.labelVi,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-              }
-            }
-          }
-          Spacer(Modifier.height(12.dp))
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            OutlinedTextField(
-              value = streetInput,
-              onValueChange = { streetInput = it },
-              label = { Text("Tên đường / điểm rẽ") },
-              singleLine = true,
-              modifier = Modifier
-                .weight(1.6f)
-                .testTag("street_label_input"),
-            )
-            OutlinedTextField(
-              value = distInput,
-              onValueChange = { distInput = it.filter(Char::isDigit).take(5) },
-              label = { Text(hud.distanceUnit) },
-              singleLine = true,
-              keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-              modifier = Modifier
-                .weight(0.7f)
-                .testTag("distance_input"),
-            )
-            IconButton(
-              onClick = {
-                val dist = distInput.toIntOrNull() ?: 0
-                val prog = (1f - (dist / 1000f).coerceIn(0f, 1f)).coerceIn(0.1f, 1f)
-                viewModel.setManualTurnInfo(streetInput, dist, prog)
-              },
-              modifier = Modifier
-                .testTag("apply_turn_btn")
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.primary),
-            ) {
-              Icon(
-                imageVector = Icons.Rounded.Send,
-                contentDescription = stringResource(R.string.cd_push_hud),
-                tint = MaterialTheme.colorScheme.onPrimary,
               )
             }
           }

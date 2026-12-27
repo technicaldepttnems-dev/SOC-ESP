@@ -12,8 +12,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,20 +27,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.OpenInBrowser
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SystemUpdateAlt
 import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Wifi
@@ -92,12 +87,9 @@ import com.example.viewmodel.MainViewModel
 fun FirmwareScreen(viewModel: MainViewModel) {
   val context = LocalContext.current
   val variant by viewModel.selectedVariant.collectAsStateWithLifecycle()
-  val files by viewModel.firmwareFiles.collectAsStateWithLifecycle()
-  val selectedIdx by viewModel.selectedFileIndex.collectAsStateWithLifecycle()
   val bleConn by viewModel.bleConnectionState.collectAsStateWithLifecycle()
   val otaState by viewModel.otaState.collectAsStateWithLifecycle()
   val apOtaInfo by viewModel.apOtaInfo.collectAsStateWithLifecycle()
-  val activeFile = files.getOrNull(selectedIdx)
   val pinout = remember(variant) { viewModel.pinoutRows() }
   val mergeCmd = remember { viewModel.mergeCommand() }
 
@@ -114,22 +106,6 @@ fun FirmwareScreen(viewModel: MainViewModel) {
       val meta = queryFileNameAndSize(context, uri)
       selectedOtaName = meta.first
       selectedOtaSizeKb = meta.second / 1024L
-    }
-  }
-
-  var pendingExportContent by remember { mutableStateOf("") }
-  val saveDocLauncher = rememberLauncherForActivityResult(
-    ActivityResultContracts.CreateDocument("text/plain")
-  ) { uri ->
-    if (uri != null && pendingExportContent.isNotEmpty()) {
-      runCatching {
-        context.contentResolver.openOutputStream(uri)?.use { out ->
-          out.write(pendingExportContent.toByteArray(Charsets.UTF_8))
-        }
-        Toast.makeText(context, "Đã lưu tệp firmware", Toast.LENGTH_SHORT).show()
-      }.onFailure {
-        Toast.makeText(context, "Lưu tệp thất bại", Toast.LENGTH_SHORT).show()
-      }
     }
   }
 
@@ -611,120 +587,6 @@ fun FirmwareScreen(viewModel: MainViewModel) {
             fontSize = 10.sp,
             color = MaterialTheme.colorScheme.primary,
           )
-        }
-      }
-
-      // Embedded Firmware Source Code Browser
-      item {
-        CockpitCard {
-          SectionHeader(title = "Bộ mã nguồn Firmware đầy đủ", icon = Icons.Rounded.Code)
-          Spacer(Modifier.height(10.dp))
-          Row(
-            modifier = Modifier
-              .fillMaxWidth()
-              .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            files.forEachIndexed { idx, file ->
-              val sel = idx == selectedIdx
-              Surface(
-                modifier = Modifier
-                  .testTag("fw_file_${file.fileName}")
-                  .clip(RoundedCornerShape(10.dp))
-                  .clickable { viewModel.selectFirmwareFile(idx) },
-                shape = RoundedCornerShape(10.dp),
-                color = if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(
-                  1.dp,
-                  if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                ),
-              ) {
-                Text(
-                  text = file.fileName,
-                  fontFamily = JetBrainsMonoFont,
-                  fontSize = 11.sp,
-                  fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                  color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                )
-              }
-            }
-          }
-          if (activeFile != null) {
-            Spacer(Modifier.height(10.dp))
-            Text(activeFile.title, style = MaterialTheme.typography.titleSmall)
-            Text(
-              text = activeFile.subtitle,
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            Row(
-              modifier = Modifier.fillMaxWidth(),
-              horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              FilledTonalButton(
-                onClick = { copyToClipboard(context, activeFile.fileName, activeFile.content) },
-                modifier = Modifier
-                  .weight(1f)
-                  .testTag("copy_fw_code_btn"),
-              ) {
-                Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.cd_copy_code), modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Sao chép")
-              }
-              OutlinedButton(
-                onClick = {
-                  pendingExportContent = activeFile.content
-                  saveDocLauncher.launch(activeFile.fileName)
-                },
-                modifier = Modifier
-                  .weight(1f)
-                  .testTag("export_fw_file_btn"),
-              ) {
-                Icon(Icons.Rounded.Download, contentDescription = stringResource(R.string.cd_export_file), modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("Lưu tệp")
-              }
-              IconButton(
-                onClick = {
-                  val send = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, activeFile.fileName)
-                    putExtra(Intent.EXTRA_TEXT, activeFile.content)
-                  }
-                  context.startActivity(Intent.createChooser(send, "Chia sẻ ${activeFile.fileName}"))
-                },
-                modifier = Modifier.testTag("share_fw_file_btn"),
-              ) {
-                Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.cd_share_file))
-              }
-            }
-            Spacer(Modifier.height(8.dp))
-            Surface(
-              shape = RoundedCornerShape(12.dp),
-              color = Color(0xFF060B12),
-              border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-              modifier = Modifier
-                .fillMaxWidth()
-                .height(300.dp),
-            ) {
-              Box(
-                modifier = Modifier
-                  .horizontalScroll(rememberScrollState())
-                  .padding(12.dp),
-              ) {
-                Text(
-                  text = activeFile.content.lines().take(180).joinToString("\n") +
-                    if (activeFile.content.lines().size > 180) "\n\n// ... (${activeFile.content.lines().size} dòng — nhấn Sao chép / Lưu tệp để lấy toàn bộ)" else "",
-                  fontFamily = JetBrainsMonoFont,
-                  fontSize = 10.sp,
-                  lineHeight = 14.sp,
-                  color = Color(0xFFD5E3F5),
-                )
-              }
-            }
-          }
         }
       }
 
