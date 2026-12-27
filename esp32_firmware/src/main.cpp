@@ -131,6 +131,7 @@ void saveSettings() {
     prefs.putBool("voiceMute", settings.voiceMuted);
     prefs.putBool("bleEn", settings.bleEnabled);
     prefs.putBool("touchEn", settings.touchEnabled);
+    prefs.putUChar("repinavBg", settings.repinavBg);
     prefs.end();
 }
 
@@ -145,6 +146,7 @@ void loadSettings() {
     settings.voiceMuted = prefs.getBool("voiceMute", false);
     settings.bleEnabled = prefs.getBool("bleEn", true);
     settings.touchEnabled = prefs.getBool("touchEn", false);
+    settings.repinavBg = constrain((int)prefs.getUChar("repinavBg", 0), 0, 2);
     prefs.end();
 }
 
@@ -354,7 +356,7 @@ void loop() {
             if (settings.uiStyle == 1) {
                 if (modeChanged) repinavRenderer.invalidate();
                 repinavRenderer.render(tft, screenW, screenH, hudData,
-                                       hudRenderer.smoothSpeed, settings.voiceMuted);
+                                       hudRenderer.smoothSpeed, settings.voiceMuted, settings.repinavBg);
             } else {
                 ensureSpriteMatchesScreen(true);
                 if (spr.created() && sprIs16Bit) {

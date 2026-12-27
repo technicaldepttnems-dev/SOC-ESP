@@ -33,6 +33,7 @@ import com.example.model.HudThemePreset
 import com.example.model.ManeuverType
 import com.example.model.OtaState
 import com.example.model.PacketLogEntry
+import com.example.model.RepinavBgMode
 import com.example.model.RoadSignType
 import com.example.service.HudSyncService
 import com.example.service.RepinavBubble
@@ -200,6 +201,7 @@ object HudRuntime {
             layoutMode = HudLayoutMode.fromCode(stored.hudLayoutCode),
             voiceMuted = stored.hudVoiceMuted,
             touchEnabled = stored.hudTouchEnabled,
+            repinavBg = RepinavBgMode.fromCode(stored.repinavBgCode),
           )
         }
         voiceSpeaker.setMuted(stored.hudVoiceMuted)
@@ -404,6 +406,7 @@ object HudRuntime {
           val ui = obj.optInt("ui", _hudState.value.layoutMode.code)
           val vm = obj.optInt("vm", if (_hudState.value.voiceMuted) 1 else 0) == 1
           val tc = obj.optInt("tc", if (_hudState.value.touchEnabled) 1 else 0) == 1
+          val rb = obj.optInt("rb", _hudState.value.repinavBg.code)
           _hudState.update {
             it.copy(
               themePreset = HudThemePreset.fromCode(th),
@@ -413,12 +416,14 @@ object HudRuntime {
               layoutMode = HudLayoutMode.fromCode(ui),
               voiceMuted = vm,
               touchEnabled = tc,
+              repinavBg = RepinavBgMode.fromCode(rb),
             )
           }
           voiceSpeaker.setMuted(vm)
           prefsRepo.updateHudConfig(th, br, rt, ad)
           prefsRepo.updateHudLayout(ui, vm)
           prefsRepo.updateHudTouchEnabled(tc)
+          prefsRepo.updateRepinavBg(rb)
         }
       }
     }
@@ -927,6 +932,15 @@ object HudRuntime {
     }
   }
 
+  fun setRepinavBg(mode: RepinavBgMode) {
+    _hudState.update { it.copy(repinavBg = mode) }
+    scope.launch {
+      prefsRepo.updateRepinavBg(mode.code)
+    }
+    sendConfigCommand()
+    _toastMessage.value = "Nền REPINAV: ${mode.label}"
+  }
+
   fun setHudRotation(rotation: Int) {
     val rot = rotation and 3
     _hudState.update { it.copy(rotation = rot) }
@@ -1033,6 +1047,7 @@ object HudRuntime {
       put("ui", h.layoutMode.code)
       put("vm", if (h.voiceMuted) 1 else 0)
       put("tc", if (h.touchEnabled) 1 else 0)
+      put("rb", h.repinavBg.code)
     }.toString()
     sendRawPayload(json, silent = true)
   }
@@ -1050,6 +1065,7 @@ object HudRuntime {
       put("ui", h.layoutMode.code)
       put("vm", if (h.voiceMuted) 1 else 0)
       put("tc", if (h.touchEnabled) 1 else 0)
+      put("rb", h.repinavBg.code)
     }.toString()
     sendRawPayload(json, silent = true)
   }

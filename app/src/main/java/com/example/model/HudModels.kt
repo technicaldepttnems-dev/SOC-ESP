@@ -113,6 +113,16 @@ enum class HudLayoutMode(val code: Int, val label: String) {
   }
 }
 
+enum class RepinavBgMode(val code: Int, val label: String, val swatch: Color) {
+  WHITE(0, "Trắng", Color(0xFFFFFFFF)),
+  CYAN_LIGHT(1, "Cyan nhạt", Color(0xFFDDF8FC)),
+  CYAN_DARK(2, "Cyan đậm", Color(0xFF062C36));
+
+  companion object {
+    fun fromCode(code: Int): RepinavBgMode = entries.firstOrNull { it.code == code } ?: WHITE
+  }
+}
+
 enum class TransportMode(val label: String) {
   BLE("BLE GATT"),
   WIFI("Wi-Fi HTTP"),
@@ -230,6 +240,7 @@ data class HudState(
   val layoutMode: HudLayoutMode = HudLayoutMode.REPINAV,
   val voiceMuted: Boolean = false,
   val touchEnabled: Boolean = false,
+  val repinavBg: RepinavBgMode = RepinavBgMode.WHITE,
   val clockText: String = "00:00",
   val bleEnabledOnCyd: Boolean = true,
   val wifiModeOnCyd: Int = 0,
@@ -267,6 +278,7 @@ data class HudState(
       put("ui", layoutMode.code)
       put("vm", if (voiceMuted) 1 else 0)
       put("tc", if (touchEnabled) 1 else 0)
+      put("rb", repinavBg.code)
       put("cl", clockText)
     }.toString()
   }
@@ -293,6 +305,7 @@ data class HudState(
       put("ui", layoutMode.code)
       put("vm", if (voiceMuted) 1 else 0)
       put("tc", if (touchEnabled) 1 else 0)
+      put("rb", repinavBg.code)
     }.toString()
   }
 }

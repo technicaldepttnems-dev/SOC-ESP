@@ -106,6 +106,7 @@ import com.example.model.EspConnectionState
 import com.example.model.HudLayoutMode
 import com.example.model.HudThemePreset
 import com.example.model.ManeuverType
+import com.example.model.RepinavBgMode
 import com.example.model.RoadSignType
 import com.example.service.NavigationNotificationHub
 import com.example.ui.components.CockpitCard
@@ -1190,6 +1191,85 @@ fun HudScreen(
               onCheckedChange = viewModel::setHudTouchEnabled,
               modifier = Modifier.testTag("touch_enabled_switch"),
             )
+          }
+          Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            Column {
+              Text("Nền REPINAV", style = MaterialTheme.typography.bodyMedium)
+              Text(
+                text = "Đồng bộ ngay giữa điện thoại và màn hình ESP32",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+              RepinavBgMode.entries.forEach { mode ->
+                val selected = hud.repinavBg == mode
+                Surface(
+                  onClick = { viewModel.setRepinavBg(mode) },
+                  shape = RoundedCornerShape(12.dp),
+                  color = if (selected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                  } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                  },
+                  border = BorderStroke(
+                    width = if (selected) 2.dp else 1.dp,
+                    color = if (selected) {
+                      MaterialTheme.colorScheme.primary
+                    } else {
+                      MaterialTheme.colorScheme.outlineVariant
+                    },
+                  ),
+                  modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("repinav_bg_${mode.code}"),
+                ) {
+                  Row(
+                    modifier = Modifier
+                      .fillMaxWidth()
+                      .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                  ) {
+                    Box(
+                      modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(mode.swatch)
+                        .border(
+                          width = 1.dp,
+                          color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                          } else {
+                            MaterialTheme.colorScheme.outline
+                          },
+                          shape = CircleShape,
+                        ),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                      text = mode.label,
+                      style = MaterialTheme.typography.labelMedium,
+                      fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                      color = if (selected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                      } else {
+                        MaterialTheme.colorScheme.onSurface
+                      },
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                  }
+                }
+              }
+            }
           }
         }
       }

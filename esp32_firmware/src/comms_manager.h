@@ -36,6 +36,7 @@ struct DeviceSettings {
     bool     voiceMuted = false;
     bool     bleEnabled = true;
     bool     touchEnabled = false;
+    uint8_t  repinavBg = 0;    // 0 = White, 1 = Light Cyan, 2 = Dark Cyan
     uint32_t pairPin = 243208;
 };
 
@@ -611,6 +612,7 @@ public:
         doc["ui"] = settings->uiStyle;
         doc["vm"] = settings->voiceMuted ? 1 : 0;
         doc["tc"] = settings->touchEnabled ? 1 : 0;
+        doc["rb"] = settings->repinavBg;
         String out;
         serializeJson(doc, out);
         txChar->setValue(out.c_str());
@@ -714,6 +716,10 @@ public:
                 bool tc = ((int)doc["tc"] == 1);
                 if (settings->touchEnabled != tc) { settings->touchEnabled = tc; cfgDirty = true; }
             }
+            if (doc["rb"].is<int>()) {
+                uint8_t rb = (uint8_t)constrain((int)doc["rb"], 0, 2);
+                if (settings->repinavBg != rb) { settings->repinavBg = rb; cfgDirty = true; }
+            }
             if (cfgDirty && onSettingsChanged) onSettingsChanged();
         } else if (strcmp(type, "cfg") == 0 && settings) {
             if (doc["th"].is<int>()) settings->theme = (uint8_t)constrain((int)doc["th"], 0, 3);
@@ -723,6 +729,7 @@ public:
             if (doc["ui"].is<int>()) settings->uiStyle = (uint8_t)constrain((int)doc["ui"], 0, 1);
             if (doc["vm"].is<int>()) settings->voiceMuted = ((int)doc["vm"] == 1);
             if (doc["tc"].is<int>()) settings->touchEnabled = ((int)doc["tc"] == 1);
+            if (doc["rb"].is<int>()) settings->repinavBg = (uint8_t)constrain((int)doc["rb"], 0, 2);
             if (onSettingsChanged) onSettingsChanged();
             needNotifyAck = true;
         } else if (strcmp(type, "ota_begin") == 0) {
@@ -828,6 +835,12 @@ public:
                     if (onSettingsChanged) onSettingsChanged();
                     needNotifyAck = true;
                     Serial.println("[TOUCH] Screen touch ENABLED");
+                } else if (serialBuf.startsWith("repinav_bg ") && settings) {
+                    int m = constrain(serialBuf.substring(11).toInt(), 0, 2);
+                    settings->repinavBg = (uint8_t)m;
+                    if (onSettingsChanged) onSettingsChanged();
+                    needNotifyAck = true;
+                    Serial.printf("[REPINAV] bgMode=%d\n", m);
                 }
                 serialBuf = "";
             } else if (serialBuf.length() < 80) {

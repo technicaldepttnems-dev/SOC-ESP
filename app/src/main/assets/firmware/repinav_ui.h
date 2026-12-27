@@ -28,6 +28,34 @@ public:
     static constexpr uint16_t COL_BTN_GRAY  = 0xF7BE; // #F1F5F9
     static constexpr uint16_t COL_DASH      = 0x8E9F; // #8FD0F8
 
+    struct RepinavPalette {
+        uint16_t bg;
+        uint16_t halo;
+        uint16_t speedNum;
+        uint16_t textMain;
+        uint16_t textMuted;
+        uint16_t btnBg;
+        uint16_t iconCol;
+        uint16_t laneMain;
+        uint16_t lanePale;
+        uint16_t dash;
+    };
+
+    static RepinavPalette paletteFor(uint8_t mode) {
+        if (mode == 1) {
+            // Cyan nhat (#DDF8FC) — crisp daytime mode
+            return { 0xDFDF, 0xBF7E, 0x0187, 0x09C9, 0x330E, 0xC79E, 0x0A4B, 0x0C96, 0x9F3E, 0x3DFA };
+        }
+        if (mode == 2) {
+            // Cyan dam (#062C36) — calm night cockpit mode
+            return { 0x0166, 0x0A6B, 0xE7FF, 0xF7FF, 0x8EDC, 0x0A2A, 0xCFBF, 0x269D, 0x0A6B, 0x675F };
+        }
+        // Trang (#FFFFFF) — default
+        return { COL_WHITE, COL_HALO, COL_NAVY, COL_TEXT_DARK, COL_SLATE, COL_BTN_GRAY, COL_ICON_GRAY, 0x2CDD, 0xDF9F, COL_DASH };
+    }
+
+    RepinavPalette curPal    = paletteFor(0);
+    uint8_t  lastBgMode      = 255;
     bool     needsFullRedraw = true;
     int32_t  lastSpeed       = -1;
     uint16_t lastLimit       = 0xFFFF;
@@ -56,6 +84,7 @@ public:
 
     void invalidate() {
         needsFullRedraw = true;
+        lastBgMode = 255;
         lastSpeed = -1;
         lastLimit = 0xFFFF;
         lastClock = "";
@@ -94,14 +123,14 @@ public:
         }
     }
 
-    static uint16_t roadBgAt(int y, int topY, int botY, uint8_t alertLevel) {
-        if (alertLevel == 0) return COL_WHITE;
+    uint16_t roadBgAt(int y, int topY, int botY, uint8_t alertLevel) const {
+        if (alertLevel == 0) return curPal.bg;
         int span = max(1, botY - topY);
         float t = constrain((float)(y - topY) / (float)span, 0.0f, 1.0f);
         // Smooth vertical alert gradient: soft tint at horizon -> vivid warning tone at bottom
         uint8_t mix = (uint8_t)(28.0f + t * 96.0f);
         uint16_t target = (alertLevel == 1) ? 0xFE60 : (alertLevel == 2) ? 0xFBE0 : 0xF8A6;
-        return blend565(COL_WHITE, target, mix);
+        return blend565(curPal.bg, target, mix);
     }
 
     static bool isNearWhite565(uint16_t c) {
@@ -114,8 +143,8 @@ public:
         return (r >= 26 && g >= 52 && b >= 26 && (maxRB - minRB) <= 3);
     }
 
-    static void drawRoadTrapezoid(TFT_eSPI& tft, int topY, int botY,
-                                  int topLX, int botLX, int topRX, int botRX, uint8_t alertLevel) {
+    void drawRoadTrapezoid(TFT_eSPI& tft, int topY, int botY,
+                           int topLX, int botLX, int topRX, int botRX, uint8_t alertLevel) const {
         int steps = botY - topY;
         if (steps <= 0) return;
         for (int i = 0; i <= steps; i++) {
@@ -129,10 +158,10 @@ public:
         }
     }
 
-    // Draws scooter over white or Yellow/Orange/Red gradient road while keeping scooter's white panels crisp!
-    static void drawScooterOverRoad(TFT_eSPI& tft, int sx, int sy, int sw, int sh,
-                                    const uint16_t* bmp, int topY, int botY, uint8_t alertLevel) {
-        if (alertLevel == 0) {
+    // Draws scooter over white, cyan, or Yellow/Orange/Red gradient road while keeping scooter's white panels crisp!
+    void drawScooterOverRoad(TFT_eSPI& tft, int sx, int sy, int sw, int sh,
+                             const uint16_t* bmp, int topY, int botY, uint8_t alertLevel) const {
+        if (alertLevel == 0 && curPal.bg == COL_WHITE) {
             tft.pushImage(sx, sy, sw, sh, bmp);
             return;
         }
@@ -197,12 +226,12 @@ public:
     }
 
     // Sub-pixel anti-aliased gradient highway lane line (zero staircase edges!)
-    static void drawGradientLaneLine(TFT_eSPI& tft, int x0, int y0, int x1, int y1,
-                                     int baseWidth, uint8_t alertLevel = 0) {
+    void drawGradientLaneLine(TFT_eSPI& tft, int x0, int y0, int x1, int y1,
+                              int baseWidth, uint8_t alertLevel = 0) const {
         int steps = abs(y1 - y0);
         if (steps <= 0) return;
-        const uint16_t cPale = (alertLevel == 1) ? 0xFFF0 : (alertLevel == 2) ? 0xFED4 : (alertLevel == 3) ? 0xFD97 : 0xDF9F;
-        const uint16_t cMain = (alertLevel == 1) ? 0xE580 : (alertLevel == 2) ? 0xFBE0 : (alertLevel == 3) ? 0xF800 : 0x2CDD;
+        const uint16_t cPale = (alertLevel == 1) ? 0xFFF0 : (alertLevel == 2) ? 0xFED4 : (alertLevel == 3) ? 0xFD97 : curPal.lanePale;
+        const uint16_t cMain = (alertLevel == 1) ? 0xE580 : (alertLevel == 2) ? 0xFBE0 : (alertLevel == 3) ? 0xF800 : curPal.laneMain;
         for (int i = 0; i <= steps; i++) {
             float t = (float)i / (float)steps;
             float xf = (float)x0 + ((float)(x1 - x0) * t);
@@ -217,9 +246,9 @@ public:
                 float dist = fabsf((float)px - xf);
                 float cov = constrain(halfW + 0.65f - dist, 0.0f, 1.0f);
                 if (cov <= 0.02f) continue;
-                uint16_t bgCol = COL_WHITE;
+                uint16_t bgCol = curPal.bg;
                 if (alertLevel > 0) {
-                    bgCol = blend565(COL_WHITE, roadBgAt(y, y0, y1, alertLevel), 128);
+                    bgCol = blend565(curPal.bg, roadBgAt(y, y0, y1, alertLevel), 128);
                 }
                 uint16_t outCol = (cov >= 0.98f) ? col : blend565(bgCol, col, (uint8_t)(cov * 255.0f));
                 tft.drawPixel(px, y, outCol);
@@ -261,7 +290,7 @@ public:
         tft.drawLine(cx, cy + 9, cx + 8, cy + 4, col);
     }
 
-    static void drawSpeakerIcon(TFT_eSPI& tft, int cx, int cy, uint16_t col, bool muted) {
+    void drawSpeakerIcon(TFT_eSPI& tft, int cx, int cy, uint16_t col, bool muted) const {
         tft.fillRect(cx - 7, cy - 3, 4, 6, col);
         tft.fillTriangle(cx - 4, cy - 3, cx - 4, cy + 3, cx + 2, cy - 8, col);
         tft.fillTriangle(cx - 4, cy + 3, cx + 2, cy - 8, cx + 2, cy + 8, col);
@@ -270,8 +299,8 @@ public:
             tft.drawLine(cx + 5, cy - 4, cx + 10, cy + 3, COL_RED);
             tft.drawLine(cx + 10, cy - 4, cx + 4, cy + 4, COL_RED);
         } else {
-            tft.drawArc(cx + 2, cy, 6, 4, 225, 315, col, COL_BTN_GRAY, true);
-            tft.drawArc(cx + 2, cy, 10, 8, 225, 315, col, COL_BTN_GRAY, true);
+            tft.drawArc(cx + 2, cy, 6, 4, 225, 315, col, curPal.btnBg, true);
+            tft.drawArc(cx + 2, cy, 10, 8, 225, 315, col, curPal.btnBg, true);
         }
     }
 
@@ -294,13 +323,13 @@ public:
 
     // Razor-sharp anti-aliased crimson speed-limit badge with transparent text (zero box!)
     void drawSpeedLimitBadge(TFT_eSPI& tft, int cx, int cy, int r, uint16_t limit) {
-        tft.fillRect(cx - r - 4, cy - r - 4, (r + 4) * 2 + 1, (r + 4) * 2 + 1, COL_WHITE);
+        tft.fillRect(cx - r - 4, cy - r - 4, (r + 4) * 2 + 1, (r + 4) * 2 + 1, curPal.bg);
         if (gofaSpeedIcon(limit) >= 0) {
-            gofaDrawIcon(tft, gofaSpeedIcon(limit), cx, cy, r * 2 + 2);
+            gofaDrawIcon(tft, gofaSpeedIcon(limit), cx, cy, r * 2 + 2, curPal.bg);
             return;
         }
-        tft.fillSmoothCircle(cx, cy + 1, r + 3, COL_HALO, COL_WHITE);
-        tft.fillSmoothCircle(cx, cy, r + 1, COL_WHITE, COL_HALO);
+        tft.fillSmoothCircle(cx, cy + 1, r + 3, curPal.halo, curPal.bg);
+        tft.fillSmoothCircle(cx, cy, r + 1, COL_WHITE, curPal.halo);
         tft.fillSmoothCircle(cx, cy, r - 1, COL_RED, COL_WHITE);
         if (limit == 0) {
             tft.fillSmoothRoundRect(cx - 17, cy - 2, 13, 4, 1, COL_WHITE, COL_RED);
@@ -322,7 +351,7 @@ public:
         int ex1 = min(screenW - 4, cx + max(r, pw / 2) + 2);
         int ey0 = max(4, cy - r - 2);
         int ey1 = cy + r + 3 + ph + 2;
-        tft.fillRect(ex0, ey0, ex1 - ex0, ey1 - ey0, COL_WHITE);
+        tft.fillRect(ex0, ey0, ex1 - ex0, ey1 - ey0, curPal.bg);
     }
 
     // Shared compact pill placed COMPLETELY BELOW a REPINAV alert badge (zero icon overlap!)
@@ -335,7 +364,7 @@ public:
         int ph = 17;
         int px = cx - pw / 2;
         int py = cy + r + 3;
-        tft.fillSmoothRoundRect(px, py, pw, ph, ph / 2, pillBg, COL_WHITE);
+        tft.fillSmoothRoundRect(px, py, pw, ph, ph / 2, pillBg, curPal.bg);
         gofaText(tft, String(distBuf), cx, py + ph / 2, COL_WHITE, pillBg);
     }
 
@@ -352,7 +381,7 @@ public:
             const uint16_t RED         = 0xE084;
             const uint16_t AMBER       = 0xFFE0;
             int ringW = max(3, r / 5);
-            tft.fillSmoothCircle(cx, cy, r, RING_ORANGE, COL_WHITE);
+            tft.fillSmoothCircle(cx, cy, r, RING_ORANGE, curPal.bg);
             tft.fillSmoothCircle(cx, cy, r - ringW, COL_WHITE, RING_ORANGE);
             int th = (int)roundf(r * 1.15f);
             int tw = max(8, (int)roundf(r * 0.56f));
@@ -388,10 +417,10 @@ public:
     }
 
     void drawRightButtons(TFT_eSPI& tft, int bx, int topY, int botY, int size, bool muted) {
-        tft.fillSmoothRoundRect(bx, topY, size, size, 8, COL_GREEN, COL_WHITE);
+        tft.fillSmoothRoundRect(bx, topY, size, size, 8, COL_GREEN, curPal.bg);
         drawLayersIcon(tft, bx + size / 2, topY + size / 2, COL_WHITE);
 
-        tft.fillSmoothRoundRect(bx, botY, size, size, 8, COL_BTN_GRAY, COL_WHITE);
+        tft.fillSmoothRoundRect(bx, botY, size, size, 8, curPal.btnBg, curPal.bg);
         drawSpeakerIcon(tft, bx + size / 2 - 1, botY + size / 2, COL_GREEN, muted);
     }
 
@@ -401,31 +430,31 @@ public:
         int areaY = h - 44;
         int clipX0 = 46;
         int clipX1 = w - 45;
-        tft.fillRect(areaX, areaY, areaW, 40, COL_WHITE);
+        tft.fillRect(areaX, areaY, areaW, 40, curPal.bg);
 
         bool hasStreet = (data.streetVn.length() > 0);
         if (!activeNav && !hasStreet) {
             int hx = (w - REPINAV_HINT_W) / 2;
             int sx = (w - REPINAV_SUB_W) / 2;
-            drawAlpha4(tft, hx, areaY + 7, REPINAV_HINT_W, REPINAV_HINT_H, REPINAV_HINT_A4, COL_TEXT_DARK, COL_WHITE);
-            drawAlpha4(tft, sx, areaY + 23, REPINAV_SUB_W, REPINAV_SUB_H, REPINAV_SUB_A4, COL_SLATE, COL_WHITE);
+            drawAlpha4(tft, hx, areaY + 7, REPINAV_HINT_W, REPINAV_HINT_H, REPINAV_HINT_A4, curPal.textMain, curPal.bg);
+            drawAlpha4(tft, sx, areaY + 23, REPINAV_SUB_W, REPINAV_SUB_H, REPINAV_SUB_A4, curPal.textMuted, curPal.bg);
         } else if (activeNav && hasStreet) {
             char dBuf[20];
             snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
-            vnDrawText(tft, clipX0, areaY + 14, clipX0, clipX1, String(dBuf), COL_TEXT_DARK, COL_WHITE);
-            vnDrawText(tft, clipX0 - scrollPx, h - 13, clipX0, clipX1, data.streetVn, COL_TEXT_DARK, COL_WHITE);
+            vnDrawText(tft, clipX0, areaY + 14, clipX0, clipX1, String(dBuf), curPal.textMain, curPal.bg);
+            vnDrawText(tft, clipX0 - scrollPx, h - 13, clipX0, clipX1, data.streetVn, curPal.textMain, curPal.bg);
         } else if (activeNav) {
             char dBuf[20];
             snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
-            gofaText(tft, String(dBuf), w / 2, areaY + 20, COL_TEXT_DARK, COL_WHITE);
+            gofaText(tft, String(dBuf), w / 2, areaY + 20, curPal.textMain, curPal.bg);
         } else {
-            vnDrawText(tft, clipX0 - scrollPx, h - 20, clipX0, clipX1, data.streetVn, COL_TEXT_DARK, COL_WHITE);
+            vnDrawText(tft, clipX0 - scrollPx, h - 20, clipX0, clipX1, data.streetVn, curPal.textMain, curPal.bg);
         }
     }
 
     void drawLaneDashes(TFT_eSPI& tft, int topY, int botY, int topLX, int botLX, int topRX, int botRX,
                         float speed, uint8_t phase, bool eraseOnly, uint8_t alertLevel) {
-        const uint16_t dashCol = (alertLevel == 1) ? 0xFFF4 : (alertLevel == 2) ? 0xFF5A : (alertLevel == 3) ? 0xFEB6 : COL_DASH;
+        const uint16_t dashCol = (alertLevel == 1) ? 0xFFF4 : (alertLevel == 2) ? 0xFF5A : (alertLevel == 3) ? 0xFEB6 : curPal.dash;
         for (int idx = 0; idx < 2; idx++) {
             float tStart = (idx == 0) ? 0.24f : 0.72f;
             if (speed > 2.0f) tStart = fmodf(tStart + (phase * 0.05f), 0.90f);
@@ -463,10 +492,16 @@ public:
     }
 
     void render(TFT_eSPI& tft, int w, int h, const HudData& data,
-                float smoothSpeed, bool voiceMuted) {
+                float smoothSpeed, bool voiceMuted, uint8_t bgMode = 0) {
         bool landscape = (w > h);
         int32_t spd = (int32_t)roundf(max(0.0f, smoothSpeed));
         bool activeNav = (data.distValue > 0);
+        uint8_t mode = (bgMode <= 2) ? bgMode : 0;
+        if (mode != lastBgMode) {
+            curPal = paletteFor(mode);
+            lastBgMode = mode;
+            needsFullRedraw = true;
+        }
 
         bool prevSwap = tft.getSwapBytes();
         tft.setSwapBytes(true);
@@ -474,17 +509,17 @@ public:
         uint8_t alertLevel = HudUiRenderer::speedAlertLevel(spd, data.speedLimit);
 
         if (needsFullRedraw) {
-            tft.fillScreen(COL_WHITE);
+            tft.fillScreen(curPal.bg);
 
             drawCenterRoadZone(tft, w, landscape, alertLevel);
 
             if (!landscape) {
-                tft.fillSmoothCircle(w - 23, h - 25, 16, COL_BTN_GRAY, COL_WHITE);
-                drawGearIcon(tft, w - 23, h - 25, COL_ICON_GRAY, COL_BTN_GRAY);
+                tft.fillSmoothCircle(w - 23, h - 25, 16, curPal.btnBg, curPal.bg);
+                drawGearIcon(tft, w - 23, h - 25, curPal.iconCol, curPal.btnBg);
                 drawRightButtons(tft, w - 42, 38, 78, 34, voiceMuted);
             } else {
-                tft.fillSmoothCircle(w - 23, h - 23, 15, COL_BTN_GRAY, COL_WHITE);
-                drawGearIcon(tft, w - 23, h - 23, COL_ICON_GRAY, COL_BTN_GRAY);
+                tft.fillSmoothCircle(w - 23, h - 23, 15, curPal.btnBg, curPal.bg);
+                drawGearIcon(tft, w - 23, h - 23, curPal.iconCol, curPal.btnBg);
                 drawRightButtons(tft, w - 42, 34, 72, 34, voiceMuted);
             }
 
@@ -520,15 +555,15 @@ public:
             int dotX = landscape ? 48 : 46;
             int dotY = 16;
             uint16_t dotCol = curGofaConn ? 0x262B : 0xEA28; // #22C55E green / #EF4444 red
-            tft.fillSmoothCircle(dotX, dotY, 9, COL_HALO, COL_WHITE);
-            tft.fillSmoothCircle(dotX, dotY, 7, dotCol, COL_HALO);
+            tft.fillSmoothCircle(dotX, dotY, 9, curPal.halo, curPal.bg);
+            tft.fillSmoothCircle(dotX, dotY, 7, dotCol, curPal.halo);
             lastGofaConn = curGofaConn;
         }
 
         // Centered clock only (REPINAV wordmark removed)
         if (data.clockText != lastClock) {
-            tft.fillRect(w / 2 - 36, 6, 72, 20, COL_WHITE);
-            gofaText(tft, data.clockText, w / 2, 16, COL_TEXT_DARK, COL_WHITE);
+            tft.fillRect(w / 2 - 36, 6, 72, 20, curPal.bg);
+            gofaText(tft, data.clockText, w / 2, 16, curPal.textMain, curPal.bg);
             lastClock = data.clockText;
         }
 
@@ -557,7 +592,7 @@ public:
             if (data.camIcon >= 0) {
                 int cx = landscape ? 44 : 34, cy = landscape ? 138 : 142;
                 eraseAlertSlot(tft, w, cx, cy, 24);
-                gofaDrawIcon(tft, data.camIcon, cx, cy, 46);
+                gofaDrawIcon(tft, data.camIcon, cx, cy, 46, curPal.bg);
                 drawAlertPill(tft, cx, cy, 23, curCamDist, 0x8B04);
             } else if (!landscape) drawLeftCameraSlot(tft, w, 34, 142, 20, curCam, curCamDist);
             else            drawLeftCameraSlot(tft, w, 44, 138, 26, curCam, curCamDist);
@@ -571,7 +606,7 @@ public:
             if (data.signIcon >= 0) {
                 int cx = landscape ? 282 : 207, cy = 138;
                 eraseAlertSlot(tft, w, cx, cy, 24);
-                gofaDrawIcon(tft, data.signIcon, cx, cy, 46);
+                gofaDrawIcon(tft, data.signIcon, cx, cy, 46, curPal.bg);
                 drawAlertPill(tft, cx, cy, 23, curSignDist, 0x8B04);
             } else if (!landscape) drawRightSignSlot(tft, w, 207, 138, 22, curSign, data.speedLimit, curSignDist);
             else            drawRightSignSlot(tft, w, 282, 138, 27, curSign, data.speedLimit, curSignDist);
@@ -582,10 +617,10 @@ public:
         // Bottom-left green circle: LIVE turn-by-turn navigation arrow (always updates!)
         if (data.maneuver != lastCornerMan) {
             if (!landscape) {
-                tft.fillSmoothCircle(23, h - 25, 16, COL_GREEN, COL_WHITE);
+                tft.fillSmoothCircle(23, h - 25, 16, COL_GREEN, curPal.bg);
                 drawMiniArrow(tft, 23, h - 25, 9, data.maneuver, COL_WHITE, COL_GREEN);
             } else {
-                tft.fillSmoothCircle(23, h - 23, 15, COL_GREEN, COL_WHITE);
+                tft.fillSmoothCircle(23, h - 23, 15, COL_GREEN, curPal.bg);
                 drawMiniArrow(tft, 23, h - 23, 9, data.maneuver, COL_WHITE, COL_GREEN);
             }
             lastCornerMan = data.maneuver;
@@ -595,17 +630,17 @@ public:
             char sBuf[8];
             snprintf(sBuf, sizeof(sBuf), "%ld", (long)spd);
             if (!landscape) {
-                tft.fillRect(92, 42, 100, 78, COL_WHITE);
+                tft.fillRect(92, 42, 100, 78, curPal.bg);
                 tft.setTextDatum(MC_DATUM);
-                tft.setTextColor(COL_NAVY);
+                tft.setTextColor(curPal.speedNum);
                 tft.drawString(sBuf, 142, 69, 6);
-                gofaText(tft, data.speedUnit, 142, 106, COL_TEXT_DARK, COL_WHITE);
+                gofaText(tft, data.speedUnit, 142, 106, curPal.textMain, curPal.bg);
             } else {
-                tft.fillRect(108, 30, 104, 62, COL_WHITE);
+                tft.fillRect(108, 30, 104, 62, curPal.bg);
                 tft.setTextDatum(MC_DATUM);
-                tft.setTextColor(COL_NAVY);
+                tft.setTextColor(curPal.speedNum);
                 tft.drawString(sBuf, 160, 54, 6);
-                gofaText(tft, data.speedUnit, 160, 82, COL_TEXT_DARK, COL_WHITE);
+                gofaText(tft, data.speedUnit, 160, 82, curPal.textMain, curPal.bg);
             }
             lastSpeed = spd;
             lastUnit = data.speedUnit;
@@ -677,7 +712,7 @@ public:
         uint16_t borderColor = (alertLevel > 0 && ((millis() / HudUiRenderer::alertBlinkMs(alertLevel)) % 2 == 0))
                                    ? HudUiRenderer::alertColor565(alertLevel) : 0;
         if (borderColor != lastBorderColor) {
-            HudUiRenderer::drawOverspeedBorder(tft, w, h, 4, borderColor != 0 ? borderColor : COL_WHITE);
+            HudUiRenderer::drawOverspeedBorder(tft, w, h, 4, borderColor != 0 ? borderColor : curPal.bg);
             lastBorderColor = borderColor;
         }
 

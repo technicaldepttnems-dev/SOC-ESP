@@ -62,20 +62,69 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.HudState
+import com.example.model.RepinavBgMode
 import com.example.model.RoadSignType
 import com.example.ui.theme.BeVietnamProFont
 import kotlinx.coroutines.delay
 
 private val RepinavGreen = Color(0xFF0F8A4D)
 private val RepinavRed = Color(0xFFD62828)
-private val RepinavNavy = Color(0xFF0B1320)
-private val RepinavSlate = Color(0xFF5B6777)
-private val RepinavTextDark = Color(0xFF1E293B)
-private val RepinavBtnGray = Color(0xFFF1F5F9)
-private val RepinavIconGray = Color(0xFF334155)
-private val RepinavLaneBlue = Color(0xFF2998E8)
-private val RepinavLanePale = Color(0xFFDCF2FE)
-private val RepinavDashBlue = Color(0xFF8FD0F8)
+
+private data class RepinavPalette(
+  val bg: Color,
+  val halo: Color,
+  val speedNum: Color,
+  val textMain: Color,
+  val textMuted: Color,
+  val btnBg: Color,
+  val btnBorder: Color,
+  val iconColor: Color,
+  val laneMain: Color,
+  val lanePale: Color,
+  val dash: Color,
+)
+
+private fun repinavPalette(mode: RepinavBgMode): RepinavPalette = when (mode) {
+  RepinavBgMode.WHITE -> RepinavPalette(
+    bg = Color.White,
+    halo = Color(0xFFE8EDF2),
+    speedNum = Color(0xFF0B1320),
+    textMain = Color(0xFF1E293B),
+    textMuted = Color(0xFF5B6777),
+    btnBg = Color(0xFFF1F5F9),
+    btnBorder = Color(0xFFE2E8F0),
+    iconColor = Color(0xFF334155),
+    laneMain = Color(0xFF2998E8),
+    lanePale = Color(0xFFDCF2FE),
+    dash = Color(0xFF8FD0F8),
+  )
+  RepinavBgMode.CYAN_LIGHT -> RepinavPalette(
+    bg = Color(0xFFDDF8FC),
+    halo = Color(0xFFBCECF2),
+    speedNum = Color(0xFF06323E),
+    textMain = Color(0xFF0D3B48),
+    textMuted = Color(0xFF356270),
+    btnBg = Color(0xFFC5F0F6),
+    btnBorder = Color(0xFF9CE0EA),
+    iconColor = Color(0xFF0E4A5A),
+    laneMain = Color(0xFF0891B2),
+    lanePale = Color(0xFF99E6F2),
+    dash = Color(0xFF38BDD1),
+  )
+  RepinavBgMode.CYAN_DARK -> RepinavPalette(
+    bg = Color(0xFF062C36),
+    halo = Color(0xFF0E4D5C),
+    speedNum = Color(0xFFE6FCFF),
+    textMain = Color(0xFFF0FDFF),
+    textMuted = Color(0xFF8AD8E6),
+    btnBg = Color(0xFF0D4755),
+    btnBorder = Color(0xFF17697C),
+    iconColor = Color(0xFFCCF4FA),
+    laneMain = Color(0xFF22D3EE),
+    lanePale = Color(0xFF0E4E5C),
+    dash = Color(0xFF67E8F9),
+  )
+}
 
 /**
  * Pixel-faithful REPINAV scooter HUD UI matching both the user reference
@@ -123,6 +172,7 @@ fun RepinavHudContent(
     }
   }
 
+  val pal = repinavPalette(hud.repinavBg)
   val scale = if (fullScreen) 1.45f else 1f
   val circleSize = if (landscape) 58.dp else (74.dp * scale)
   val sideBtnSize = if (landscape) 30.dp else (34.dp * scale)
@@ -132,7 +182,7 @@ fun RepinavHudContent(
   Box(
     modifier = modifier
       .fillMaxSize()
-      .background(Color.White),
+      .background(pal.bg),
   ) {
     BoxWithConstraints(
       modifier = Modifier
@@ -158,7 +208,7 @@ fun RepinavHudContent(
             .padding(start = (circleSize - (dotSize + dotHalo * 2)) / 2)
             .size(dotSize + dotHalo * 2)
             .clip(CircleShape)
-            .background(Color(0xFFE8EDF2))
+            .background(pal.halo)
             .semantics {
               contentDescription = if (bleConnected) "Đã kết nối" else "Chưa kết nối"
             },
@@ -176,7 +226,7 @@ fun RepinavHudContent(
           fontFamily = BeVietnamProFont,
           fontWeight = FontWeight.Medium,
           fontSize = if (fullScreen) 16.sp else 11.sp,
-          color = RepinavTextDark,
+          color = pal.textMain,
           modifier = Modifier.align(Alignment.Center),
         )
       }
@@ -235,7 +285,7 @@ fun RepinavHudContent(
           }
         }
 
-        // Center: Giant Navy Speed Numeral + Unit
+        // Center: Giant Speed Numeral + Unit
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
           Text(
             text = "${hud.speedValue}",
@@ -243,14 +293,14 @@ fun RepinavHudContent(
             fontWeight = FontWeight.Normal,
             fontSize = speedFont,
             lineHeight = speedFont,
-            color = RepinavNavy,
+            color = pal.speedNum,
           )
           Text(
             text = hud.speedUnit,
             fontFamily = BeVietnamProFont,
             fontWeight = FontWeight.Medium,
             fontSize = if (fullScreen) 16.sp else 11.sp,
-            color = RepinavTextDark,
+            color = pal.textMain,
           )
         }
 
@@ -279,10 +329,10 @@ fun RepinavHudContent(
               .testTag(if (fullScreen) "repinav_fs_mute_btn" else "repinav_mute_btn")
               .minimumInteractiveComponentSize()
               .size(sideBtnSize)
-              .clip(RoundedCornerShape(if (fullScreen) 12.dp else 8.dp))
-              .background(RepinavBtnGray)
-              .clickable(onClick = onToggleMute)
-              .semantics { contentDescription = if (hud.voiceMuted) "Bật âm thanh cảnh báo" else "Tắt tiếng cảnh báo" },
+            .clip(RoundedCornerShape(if (fullScreen) 12.dp else 8.dp))
+            .background(pal.btnBg)
+            .clickable(onClick = onToggleMute)
+            .semantics { contentDescription = if (hud.voiceMuted) "Bật âm thanh cảnh báo" else "Tắt tiếng cảnh báo" },
             contentAlignment = Alignment.Center,
           ) {
             Icon(
@@ -362,10 +412,10 @@ fun RepinavHudContent(
               endY = botY,
             )
             SpeedAlertLevel.NONE -> Brush.verticalGradient(
-              0f to RepinavLanePale,
-              0.55f to RepinavLaneBlue,
-              0.85f to RepinavLaneBlue,
-              1f to RepinavLanePale,
+              0f to pal.lanePale,
+              0.55f to pal.laneMain,
+              0.85f to pal.laneMain,
+              1f to pal.lanePale,
               startY = topY,
               endY = botY,
             )
@@ -379,7 +429,7 @@ fun RepinavHudContent(
             SpeedAlertLevel.YELLOW -> Color(0xFFFEF9C3)
             SpeedAlertLevel.ORANGE -> Color(0xFFFFEDD5)
             SpeedAlertLevel.RED -> Color(0xFFFFD6DC)
-            SpeedAlertLevel.NONE -> RepinavDashBlue
+            SpeedAlertLevel.NONE -> pal.dash
           }
           listOf(0.24f, 0.72f).forEach { base ->
             val tStart = if (isMoving) (base + dashProgress) % 0.88f else base
@@ -407,16 +457,16 @@ fun RepinavHudContent(
 
         // LEFT (under red speed limit): Camera / traffic-light alert with distance pill BELOW icon
         if (hud.camIcon >= 0) {
-          GofaSlot(hud.camIcon, hud.cameraDistanceMeters, fullScreen, Modifier.align(Alignment.TopStart))
+          GofaSlot(hud.camIcon, hud.cameraDistanceMeters, fullScreen, pal.textMain, Modifier.align(Alignment.TopStart))
         } else if (hud.cameraAlert.isCameraAlert()) {
           val camSize = if (landscape) 48.dp else if (fullScreen) 68.dp else 46.dp
           CameraAlertBadge(
             sign = hud.cameraAlert,
             distanceMeters = hud.cameraDistanceMeters,
             badgeSize = camSize,
-            primary = RepinavLaneBlue,
+            primary = pal.laneMain,
             secondary = RepinavGreen,
-            surfaceAlt = RepinavBtnGray,
+            surfaceAlt = pal.btnBg,
             pillBelow = true,
             modifier = Modifier
               .align(Alignment.TopStart)
@@ -428,16 +478,16 @@ fun RepinavHudContent(
         }
         // RIGHT (under speaker icon, enlarged): All other road signs with distance pill BELOW icon
         if (hud.signIcon >= 0) {
-          GofaSlot(hud.signIcon, hud.signDistanceMeters, fullScreen, Modifier.align(Alignment.TopEnd))
+          GofaSlot(hud.signIcon, hud.signDistanceMeters, fullScreen, pal.textMain, Modifier.align(Alignment.TopEnd))
         } else if (hud.roadSign != RoadSignType.NONE && !hud.roadSign.isCameraAlert()) {
           val signSize = if (landscape) 54.dp else if (fullScreen) 80.dp else 52.dp
           RoadSignAlertBadge(
             sign = hud.roadSign,
             distanceMeters = hud.signDistanceMeters,
             badgeSize = signSize,
-            primary = RepinavLaneBlue,
+            primary = pal.laneMain,
             secondary = RepinavGreen,
-            surfaceAlt = RepinavBtnGray,
+            surfaceAlt = pal.btnBg,
             pillBelow = true,
             modifier = Modifier
               .align(Alignment.TopEnd)
@@ -488,7 +538,7 @@ fun RepinavHudContent(
               text = "Connect app & ESP32",
               fontFamily = BeVietnamProFont,
               fontSize = if (fullScreen) 14.sp else 9.sp,
-              color = RepinavTextDark,
+              color = pal.textMain,
               textAlign = TextAlign.Center,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
@@ -501,7 +551,7 @@ fun RepinavHudContent(
               },
               fontFamily = BeVietnamProFont,
               fontSize = if (fullScreen) 13.sp else 8.5.sp,
-              color = RepinavSlate,
+              color = pal.textMuted,
               textAlign = TextAlign.Center,
               maxLines = 1,
             )
@@ -512,7 +562,7 @@ fun RepinavHudContent(
               fontWeight = FontWeight.Medium,
               fontSize = if (fullScreen) 16.sp else 11.sp,
               lineHeight = if (fullScreen) 19.sp else 13.sp,
-              color = RepinavTextDark,
+              color = pal.textMain,
               maxLines = 1,
             )
             Text(
@@ -521,7 +571,7 @@ fun RepinavHudContent(
               fontWeight = FontWeight.Medium,
               fontSize = if (fullScreen) 16.sp else 11.sp,
               lineHeight = if (fullScreen) 19.sp else 13.sp,
-              color = RepinavTextDark,
+              color = pal.textMain,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -531,7 +581,7 @@ fun RepinavHudContent(
               fontFamily = BeVietnamProFont,
               fontWeight = FontWeight.Medium,
               fontSize = if (fullScreen) 16.sp else 11.sp,
-              color = RepinavTextDark,
+              color = pal.textMain,
               maxLines = 1,
             )
           } else if (streetText != null) {
@@ -540,7 +590,7 @@ fun RepinavHudContent(
               fontFamily = BeVietnamProFont,
               fontWeight = FontWeight.Medium,
               fontSize = if (fullScreen) 17.sp else 11.5.sp,
-              color = RepinavTextDark,
+              color = pal.textMain,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
             )
@@ -553,8 +603,8 @@ fun RepinavHudContent(
             .minimumInteractiveComponentSize()
             .size(bottomBtnSize)
             .clip(CircleShape)
-            .background(RepinavBtnGray)
-            .border(0.5.dp, Color(0xFFE2E8F0), CircleShape)
+            .background(pal.btnBg)
+            .border(0.5.dp, pal.btnBorder, CircleShape)
             .clickable(onClick = onOpenSettings)
             .semantics { contentDescription = "Mở cài đặt cảm ứng ESP32" },
           contentAlignment = Alignment.Center,
@@ -562,7 +612,7 @@ fun RepinavHudContent(
           Icon(
             imageVector = Icons.Rounded.Settings,
             contentDescription = null,
-            tint = RepinavIconGray,
+            tint = pal.iconColor,
             modifier = Modifier.size(bottomBtnSize * 0.56f),
           )
         }
@@ -586,7 +636,7 @@ fun RepinavHudContent(
 }
 
 @Composable
-private fun GofaSlot(id: Int, distance: Int, fullScreen: Boolean, modifier: Modifier) {
+private fun GofaSlot(id: Int, distance: Int, fullScreen: Boolean, textColor: Color, modifier: Modifier) {
   Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
     GofaIconImage(id, if (fullScreen) 72.dp else 46.dp)
     if (distance > 0) {
@@ -595,7 +645,7 @@ private fun GofaSlot(id: Int, distance: Int, fullScreen: Boolean, modifier: Modi
         fontFamily = BeVietnamProFont,
         fontWeight = FontWeight.Medium,
         fontSize = if (fullScreen) 16.sp else 11.sp,
-        color = RepinavTextDark,
+        color = textColor,
       )
     }
   }
