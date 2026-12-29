@@ -400,6 +400,32 @@ class NavNotificationListener : NotificationListenerService() {
     @Volatile
     private var activeInstance: NavNotificationListener? = null
 
+    /**
+     * Checks live status-bar notifications for active Google Maps navigation.
+     * Returns null when the listener is not bound so callers avoid falsely dropping Maps.
+     */
+    fun refreshActiveMapsNow(reemit: Boolean = false): Boolean? {
+      val svc = activeInstance ?: return null
+      val list = runCatching { svc.activeNotifications }.getOrNull() ?: return null
+      val mapsSbns = list.filter { sbn ->
+        NavNotificationParser.isGoogleMapsPackage(sbn.packageName.orEmpty())
+      }
+      var found = false
+      for (sbn in mapsSbns) {
+        val (t, x, s) = svc.extractMapsNotificationFields(sbn) ?: continue
+        val parsed = NavNotificationParser.parseGoogleMaps(sbn.packageName.orEmpty(), t, x, s) ?: continue
+        if (svc.isMapsNavNotification(sbn, parsed)) {
+          found = true
+          if (reemit) {
+            svc.processNotification(sbn)
+          }
+          break
+        }
+      }
+      NavigationNotificationHub.setMapsActive(found)
+      return found
+    }
+
     fun dumpGofaNotifications(): String = dumpNotifications(
       matcher = { pkg -> pkg == "com.gofa.mobile" || NavNotificationParser.isGofaPackage(pkg) },
       emptyHint = "Gofa/VietMap/WYN",

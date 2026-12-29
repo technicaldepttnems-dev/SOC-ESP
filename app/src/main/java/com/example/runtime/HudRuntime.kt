@@ -171,14 +171,18 @@ object HudRuntime {
   @Volatile
   private var lastMapsNotifMs = 0L
   @Volatile
+  private var lastMapsPollMs = 0L
+  @Volatile
   private var manualNavOverrideUntilMs = 0L
   @Volatile
   private var lastSentNavActive = false
 
   private fun isMapsNavActiveNow(nowMs: Long = System.currentTimeMillis()): Boolean {
     if (nowMs < manualNavOverrideUntilMs) return true
-    if (!NavigationNotificationHub.mapsActive.value) return false
-    return lastMapsNotifMs > 0L && (nowMs - lastMapsNotifMs) < 45_000L
+    if (!NavigationNotificationHub.mapsActive.value || lastMapsNotifMs <= 0L) return false
+    // Keep Maps active while listener confirms the notification is still on the status bar.
+    // Only apply a staleness timeout if the listener itself is disconnected.
+    return NavigationNotificationHub.status.value.serviceConnected || (nowMs - lastMapsNotifMs) < 45_000L
   }
 
   @Synchronized
@@ -487,9 +491,15 @@ object HudRuntime {
       while (true) {
         val interval = _settings.value.refreshIntervalMs.coerceIn(250, 2000).toLong()
         _hudState.update { it.copy(clockText = timeFmt.format(Date())) }
+        val nowMs = System.currentTimeMillis()
+        if (_settings.value.autoReadNotifications && nowMs - lastMapsPollMs >= 5_000L) {
+          lastMapsPollMs = nowMs
+          val needReemit = lastMapsNotifMs == 0L || !NavigationNotificationHub.mapsActive.value
+          com.example.service.NavNotificationListener.refreshActiveMapsNow(reemit = needReemit)
+        }
         ensureEspConnected()
         if (!otaBusy && _settings.value.autoSync && isConnected()) {
-          if (isMapsNavActiveNow()) {
+          if (isMapsNavActiveNow(nowMs)) {
             pushHudNow(silent = true)
           } else if (lastSentNavActive) {
             sendNavReleasedCommand()

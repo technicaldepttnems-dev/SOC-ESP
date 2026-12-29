@@ -573,19 +573,20 @@ public:
         tft.fillRect(areaX, areaY, areaW, 40, curPal.bg);
 
         bool hasStreet = (data.streetVn.length() > 0);
-        if (!activeNav && !hasStreet) {
+        bool hasDist = (data.distValue > 0);
+        if (!hasDist && !hasStreet) {
             int hx = centerX - REPINAV_HINT_W / 2;
             int sx = centerX - REPINAV_SUB_W / 2;
             if (hx < areaX) hx = areaX;
             if (sx < areaX) sx = areaX;
             drawAlpha4(tft, hx, areaY + 7, REPINAV_HINT_W, REPINAV_HINT_H, REPINAV_HINT_A4, curPal.textMain, curPal.bg);
             drawAlpha4(tft, sx, areaY + 23, REPINAV_SUB_W, REPINAV_SUB_H, REPINAV_SUB_A4, curPal.textMuted, curPal.bg);
-        } else if (activeNav && hasStreet) {
+        } else if (hasDist && hasStreet) {
             char dBuf[20];
             snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
             vnDrawText(tft, clipX0, areaY + 14, clipX0, clipX1, String(dBuf), curPal.textMain, curPal.bg);
             vnDrawText(tft, clipX0 - scrollPx, h - 13, clipX0, clipX1, data.streetVn, curPal.textMain, curPal.bg);
-        } else if (activeNav) {
+        } else if (hasDist) {
             char dBuf[20];
             snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
             gofaText(tft, String(dBuf), centerX, areaY + 20, curPal.textMain, curPal.bg);
@@ -637,7 +638,7 @@ public:
                 float smoothSpeed, bool voiceMuted, uint8_t bgMode = 0) {
         bool landscape = (w > h);
         int32_t spd = (int32_t)roundf(max(0.0f, smoothSpeed));
-        bool activeNav = (data.distValue > 0);
+        bool activeNav = (data.distValue > 0 || data.streetVn.length() > 0 || data.maneuver != 0);
         uint8_t mode = (bgMode <= 2) ? bgMode : 0;
         if (mode != lastBgMode) {
             curPal = paletteFor(mode);
