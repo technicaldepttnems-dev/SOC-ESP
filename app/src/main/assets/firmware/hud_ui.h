@@ -98,9 +98,9 @@ public:
     float smoothProgress = 0.0f;
 
     void updateSmoothing(const HudData& data, float dtSec) {
-        float kSpeed = constrain(dtSec * 6.5f, 0.0f, 1.0f);
-        smoothSpeed += (data.speed - smoothSpeed) * kSpeed;
-        smoothProgress += (constrain(data.distProgress, 0.0f, 1.0f) - smoothProgress) * kSpeed;
+        smoothSpeed = data.speed; // Instant speed display (no smoothing lag behind GOFA)
+        float kProg = constrain(dtSec * 6.5f, 0.0f, 1.0f);
+        smoothProgress += (constrain(data.distProgress, 0.0f, 1.0f) - smoothProgress) * kProg;
     }
 
     // 0 = Safe, 1 = Yellow (-5..-3 km/h), 2 = Orange (-2..0 km/h), 3 = Red (> limit)
