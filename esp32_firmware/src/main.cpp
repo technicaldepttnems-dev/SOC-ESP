@@ -235,6 +235,7 @@ void handleTouchInput() {
 
 void setup() {
     Serial.begin(115200);
+    Serial.printf("[BOOT] reset_reason=%d\n", (int)esp_reset_reason());
     pinMode(LED_R_PIN, OUTPUT);
     pinMode(LED_G_PIN, OUTPUT);
     pinMode(LED_B_PIN, OUTPUT);

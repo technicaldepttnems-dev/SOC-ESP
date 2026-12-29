@@ -440,10 +440,10 @@ public:
         BLEDevice::setCustomGattsHandler(&CommsManager::onCustomGattsEvent);
         BLEDevice::init(BLE_DEVICE_NAME);
         BLEDevice::setMTU(247);
-        // Max BLE TX power for reliable scooter-cockpit reception
-        esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, ESP_PWR_LVL_P9);
-        esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_P9);
-        esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_CONN_HDL0, ESP_PWR_LVL_P9);
+        // Balanced +3dBm BLE TX power: reliable on scooter cockpit with lower current spikes (anti-brownout)
+        esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, ESP_PWR_LVL_P3);
+        esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_P3);
+        esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_CONN_HDL0, ESP_PWR_LVL_P3);
 
         bleServer = BLEDevice::createServer();
         bleServer->setCallbacks(new ServerCallbacks(this));
