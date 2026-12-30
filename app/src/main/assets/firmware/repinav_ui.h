@@ -86,6 +86,7 @@ public:
     int32_t  lastLeftDists[HudData::MAX_LEFT_CAMS] = {0, 0};
     uint8_t  lastLeftCount   = 255;
     uint8_t  lastGofaConn    = 255;
+    uint32_t lastMiniPathSeq = 0xFFFFFFFFUL;
     unsigned long lastDashMs = 0;
 
     void invalidate() {
@@ -108,6 +109,7 @@ public:
         lastGofaConn = 255;
         lastRightCount = 255;
         lastLeftCount = 255;
+        lastMiniPathSeq = 0xFFFFFFFFUL;
     }
 
     static uint16_t blend565(uint16_t c0, uint16_t c1, uint8_t t) {
@@ -266,14 +268,13 @@ public:
 
     static void drawMiniArrow(TFT_eSPI& tft, int cx, int cy, int r, uint8_t m, uint16_t col, uint16_t bgCol) {
         auto tl = [&](int x0, int y0, int x1, int y1) {
-            tft.drawWideLine(x0, y0, x1, y1, 3, col, bgCol);
+            tft.drawWideLine(x0, y0, x1, y1, 2, col, bgCol);
         };
         auto head = [&](int tx, int ty, float angDeg) {
-            float a1 = (angDeg + 145.0f) * DEG_TO_RAD;
-            float a2 = (angDeg - 145.0f) * DEG_TO_RAD;
-            tft.fillTriangle(tx, ty,
-                tx + (int)(cosf(a1) * 7), ty + (int)(sinf(a1) * 7),
-                tx + (int)(cosf(a2) * 7), ty + (int)(sinf(a2) * 7), col);
+            float a1 = (angDeg + 148.0f) * DEG_TO_RAD;
+            float a2 = (angDeg - 148.0f) * DEG_TO_RAD;
+            tft.drawLine(tx, ty, tx + (int)roundf(cosf(a1) * 6.5f), ty + (int)roundf(sinf(a1) * 6.5f), col);
+            tft.drawLine(tx, ty, tx + (int)roundf(cosf(a2) * 6.5f), ty + (int)roundf(sinf(a2) * 6.5f), col);
         };
         switch (m) {
             case 0: tl(cx, cy + r, cx, cy - r + 4); head(cx, cy - r, -90); break;
@@ -616,11 +617,61 @@ public:
         }
     }
 
-    void drawCenterRoadZone(TFT_eSPI& tft, int w, bool landscape, uint8_t alertLevel) {
+    void drawMiniRoutePath(TFT_eSPI& tft, int cx, int cy, int minX, int maxX, int minY, int maxY,
+                           const HudData& data, uint16_t bgCol) const {
+        if (data.miniPathCount < 2) return;
+        const uint16_t colCasing = 0xFFFF;
+        const uint16_t colCore   = (curPal.bg == COL_WHITE) ? 0x0439 : 0x05DF; // Vivid sky/route blue
+        const uint16_t colDest   = 0x15E8; // Emerald dot
+
+        // Draw slender white casing first, then crisp 1px route core, clipped inside road trapezoid
+        for (int pass = 0; pass < 2; pass++) {
+            uint16_t col = (pass == 0) ? colCasing : colCore;
+            for (int i = 0; i < (int)data.miniPathCount - 1; i++) {
+                int x0 = constrain(cx + (int)data.miniPathX[i], minX, maxX);
+                int y0 = constrain(cy + (int)data.miniPathY[i], minY, maxY);
+                int x1 = constrain(cx + (int)data.miniPathX[i + 1], minX, maxX);
+                int y1 = constrain(cy + (int)data.miniPathY[i + 1], minY, maxY);
+                tft.drawLine(x0, y0, x1, y1, col);
+                if (pass == 0) {
+                    tft.drawLine(x0 - 1, y0, x1 - 1, y1, col);
+                    tft.drawLine(x0 + 1, y0, x1 + 1, y1, col);
+                    tft.drawLine(x0, y0 - 1, x1, y1 - 1, col);
+                    tft.drawLine(x0, y0 + 1, x1, y1 + 1, col);
+                }
+            }
+        }
+        int lastIdx = (int)data.miniPathCount - 1;
+        int ex = constrain(cx + (int)data.miniPathX[lastIdx], minX + 4, maxX - 4);
+        int ey = constrain(cy + (int)data.miniPathY[lastIdx], minY + 4, maxY - 4);
+        int px = constrain(cx + (int)data.miniPathX[lastIdx - 1], minX + 4, maxX - 4);
+        int py = constrain(cy + (int)data.miniPathY[lastIdx - 1], minY + 4, maxY - 4);
+        float dx = (float)(ex - px);
+        float dy = (float)(ey - py);
+        float len = sqrtf(dx * dx + dy * dy);
+        if (len > 3.0f) {
+            dx /= len;
+            dy /= len;
+            int lx = ex + (int)roundf((-dx * 0.6f - dy * 0.7f) * 7.0f);
+            int ly = ey + (int)roundf((-dy * 0.6f + dx * 0.7f) * 7.0f);
+            int rx = ex + (int)roundf((-dx * 0.6f + dy * 0.7f) * 7.0f);
+            int ry = ey + (int)roundf((-dy * 0.6f - dx * 0.7f) * 7.0f);
+            tft.drawLine(ex, ey, lx, ly, colCore);
+            tft.drawLine(ex, ey, rx, ry, colCore);
+        } else {
+            tft.fillSmoothCircle(ex, ey, 4, colCasing, bgCol);
+            tft.fillSmoothCircle(ex, ey, 2, colDest, colCasing);
+        }
+    }
+
+    void drawCenterRoadZone(TFT_eSPI& tft, int w, bool landscape, uint8_t alertLevel, const HudData& data) {
         if (!landscape) {
             drawRoadTrapezoid(tft, 134, 266, 86, 16, 154, 224, alertLevel);
             drawGradientLaneLine(tft, 86, 134, 16, 266, 5, alertLevel);
             drawGradientLaneLine(tft, 154, 134, 224, 266, 5, alertLevel);
+            if (data.miniPathCount >= 2) {
+                drawMiniRoutePath(tft, w / 2, 206, 36, w - 36, 140, 260, data, curPal.bg);
+            }
             int sx = (w - REPINAV_SCOOTER_P_W) / 2;
             drawScooterOverRoad(tft, sx, 156, REPINAV_SCOOTER_P_W, REPINAV_SCOOTER_P_H,
                                 REPINAV_SCOOTER_PORTRAIT, 134, 266, alertLevel);
@@ -628,6 +679,9 @@ public:
             drawRoadTrapezoid(tft, 96, 194, 128, 80, 192, 240, alertLevel);
             drawGradientLaneLine(tft, 128, 96, 80, 194, 5, alertLevel);
             drawGradientLaneLine(tft, 192, 96, 240, 194, 5, alertLevel);
+            if (data.miniPathCount >= 2) {
+                drawMiniRoutePath(tft, w / 2, 150, 96, w - 96, 100, 190, data, curPal.bg);
+            }
             int sx = (w - REPINAV_SCOOTER_L_W) / 2;
             drawScooterOverRoad(tft, sx, 108, REPINAV_SCOOTER_L_W, REPINAV_SCOOTER_L_H,
                                 REPINAV_SCOOTER_LANDSCAPE, 96, 194, alertLevel);
@@ -654,7 +708,7 @@ public:
         if (needsFullRedraw) {
             tft.fillScreen(curPal.bg);
 
-            drawCenterRoadZone(tft, w, landscape, alertLevel);
+            drawCenterRoadZone(tft, w, landscape, alertLevel, data);
             // Right-side layers, speaker, and bottom-right gear buttons removed to make room for GOFA signs!
 
             lastSpeed = -1;
@@ -676,15 +730,17 @@ public:
             lastGofaConn = 255;
             lastRightCount = 255;
             lastLeftCount = 255;
+            lastMiniPathSeq = data.miniPathSeq;
             needsFullRedraw = false;
-        } else if (alertLevel != lastAlertLevel) {
-            drawCenterRoadZone(tft, w, landscape, alertLevel);
+        } else if (alertLevel != lastAlertLevel || data.miniPathSeq != lastMiniPathSeq) {
+            drawCenterRoadZone(tft, w, landscape, alertLevel, data);
             // Force side alert slots to repaint cleanly over road edges
             lastCamAlert = 255;
             lastRoadSign = 255;
             lastLeftCount = 255;
             lastRightCount = 255;
             lastAlertLevel = alertLevel;
+            lastMiniPathSeq = data.miniPathSeq;
         }
 
         // Top-left GOFA connection indicator dot (Green = connected, Red = disconnected)

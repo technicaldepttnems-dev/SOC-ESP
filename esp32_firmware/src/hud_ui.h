@@ -89,7 +89,17 @@ struct HudData {
     int32_t  leftCamDists[MAX_LEFT_CAMS] = {0, 0};
     uint8_t  leftCamCount = 0;
     bool     simMode = false;
-    unsigned long lastApkNavMs = 0; // timestamp of last active Google Maps update from APK
+    static constexpr int MAX_MINI_PATH_PTS = 20;
+    int8_t   miniPathX[MAX_MINI_PATH_PTS] = {0};
+    int8_t   miniPathY[MAX_MINI_PATH_PTS] = {0};
+    uint8_t  miniPathCount = 0;
+    uint32_t miniPathSeq = 0;
+    double   gpsLat = 0.0;
+    double   gpsLon = 0.0;
+    bool     hasGpsPos = false;
+    uint8_t  sdMapMode = 0; // 0=Off, 1=Sat SD, 2=Street SD, 3=Sim Sat, 4=Sim Street
+    uint8_t  sdMapZoom = 16;
+    unsigned long lastApkNavMs = 0; // timestamp of last active APK / Google Maps nav update
 };
 
 class HudUiRenderer {

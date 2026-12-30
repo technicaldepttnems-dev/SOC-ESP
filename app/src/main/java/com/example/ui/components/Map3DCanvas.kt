@@ -1,0 +1,628 @@
+package com.example.ui.components
+
+import android.graphics.Bitmap
+import android.graphics.Matrix
+import android.graphics.Paint
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import com.example.map.BuildingFootprint
+import com.example.map.GeoPoint
+import com.example.map.MapLayerMode
+import com.example.map.RouteResult
+import com.example.map.TileKey
+import com.example.map.WebMercator
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * True pinhole perspective projection mapping ground-plane WebMercator offsets (gx, gy)
+ * and elevation (elevPx above ground) into screen coordinates, plus exact inverse ground pick.
+ */
+class Map3DProjection(
+  val width: Float,
+  val height: Float,
+  val pitchDeg: Float,
+  val headingDeg: Float,
+  val headingUp: Boolean,
+) {
+  val is3D: Boolean = pitchDeg > 1f
+  val pivotX: Float = width * 0.5f
+  val pivotY: Float = if (is3D) height * (0.50f + 0.22f * (pitchDeg / 60f).coerceIn(0f, 1.15f)) else height * 0.5f
+  val focal: Float = if (is3D) height * 0.96f else height * 10f
+  val nearPlane: Float = focal * 0.20f
+
+  private val theta = Math.toRadians(pitchDeg.toDouble())
+  private val cosT = cos(theta).toFloat()
+  private val sinT = sin(theta).toFloat()
+
+  private val rotRad = if (headingUp) Math.toRadians(-headingDeg.toDouble()) else 0.0
+  private val cosR = cos(rotRad).toFloat()
+  private val sinR = sin(rotRad).toFloat()
+
+  /** Y-coordinate on screen of the infinite vanishing horizon. */
+  val horizonY: Float = if (sinT > 0.02f) pivotY - focal * (cosT / sinT) else -10_000f
+
+  data class ProjectedPoint(val x: Float, val y: Float, val depth: Float)
+
+  fun projectGround(gx: Float, gy: Float, elevPx: Float = 0f): ProjectedPoint? {
+    val rx = gx * cosR - gy * sinR
+    val ry = gx * sinR + gy * cosR
+    if (!is3D) {
+      return ProjectedPoint(pivotX + rx, pivotY + ry - elevPx, focal)
+    }
+    val yCam = ry * cosT - elevPx * sinT
+    val zCam = -ry * sinT - elevPx * cosT
+    val depth = focal + zCam
+    if (depth < nearPlane) return null
+    val scale = focal / depth
+    return ProjectedPoint(
+      x = pivotX + rx * scale,
+      y = pivotY + yCam * scale,
+      depth = depth,
+    )
+  }
+
+  /**
+   * Un-project a ground vertex slightly clamped to the near plane so tiles/routes crossing
+   * behind the camera still draw continuously instead of popping out abruptly.
+   */
+  fun projectTileCornerClamped(gx: Float, gy: Float): Pair<Float, Float>? {
+    val rx = gx * cosR - gy * sinR
+    val ry = gx * sinR + gy * cosR
+    if (!is3D) return (pivotX + rx) to (pivotY + ry)
+    val zCam = -ry * sinT
+    val depth = focal + zCam
+    if (depth < nearPlane * 0.65f) {
+      // Clamp point onto near plane along ray
+      val safeRy = (focal - nearPlane * 0.65f) / sinT.coerceAtLeast(0.01f)
+      val yCam = safeRy * cosT
+      val scale = focal / (nearPlane * 0.65f)
+      return (pivotX + rx * scale) to (pivotY + yCam * scale)
+    }
+    val yCam = ry * cosT
+    val scale = focal / depth
+    return (pivotX + rx * scale) to (pivotY + yCam * scale)
+  }
+
+  /** Exact inverse projection from screen pixel (sx, sy) back onto ground offset (gx, gy). */
+  fun screenToGroundOffset(sx: Float, sy: Float): Pair<Float, Float>? {
+    val dx = sx - pivotX
+    val dy = sy - pivotY
+    if (!is3D) {
+      val gx = dx * cosR + dy * sinR
+      val gy = -dx * sinR + dy * cosR
+      return gx to gy
+    }
+    val denom = focal * cosT + dy * sinT
+    if (denom <= focal * 0.04f) return null // Tapped in the sky or right on horizon
+    val ry = (dy * focal) / denom
+    val depth = focal - ry * sinT
+    if (depth < nearPlane * 0.5f) return null
+    val rx = dx * depth / focal
+    // Inverse of rotation by rotRad
+    val gx = rx * cosR + ry * sinR
+    val gy = -rx * sinR + ry * cosR
+    return gx to gy
+  }
+
+  /** Compute ground scale factor (ground px per screen px) at a drag point. */
+  fun dragDeltaToGround(dx: Float, dy: Float): Pair<Float, Float> {
+    if (!is3D) {
+      val gx = dx * cosR + dy * sinR
+      val gy = -dx * sinR + dy * cosR
+      return gx to gy
+    }
+    // Scale vertical drag gently to compensate for perspective foreshortening
+    val scaledDy = dy / cosT.coerceAtLeast(0.35f)
+    val gx = dx * cosR + scaledDy * sinR
+    val gy = -dx * sinR + scaledDy * cosR
+    return gx to gy
+  }
+}
+
+private data class ProjectedWall(
+  val x0: Float, val y0: Float,
+  val x1: Float, val y1: Float,
+  val x2: Float, val y2: Float,
+  val x3: Float, val y3: Float,
+  val shade: Float,
+  val depth: Float,
+)
+
+private data class RenderBuilding(
+  val depth: Float,
+  val basePts: List<Offset>,
+  val roofPts: List<Offset>,
+  val walls: List<ProjectedWall>,
+  val heightMeters: Float,
+)
+
+@Composable
+fun InteractiveMapCanvas(
+  modifier: Modifier = Modifier,
+  layerMode: MapLayerMode,
+  is3DMode: Boolean,
+  pitchDeg: Float,
+  headingUp: Boolean,
+  showBuildings3D: Boolean,
+  centerPoint: GeoPoint,
+  vehiclePoint: GeoPoint,
+  vehicleHeading: Float,
+  zoom: Int,
+  destination: GeoPoint?,
+  activeRoute: RouteResult?,
+  tileBitmaps: Map<TileKey, Bitmap>,
+  buildings: List<BuildingFootprint>,
+  tileRadiusX: Int,
+  tileRadiusY: Int,
+  onSizeChanged: (IntSize) -> Unit,
+  onPan: (GeoPoint) -> Unit,
+  onTapGround: (GeoPoint) -> Unit,
+) {
+  val effectivePitch = if (is3DMode) pitchDeg.coerceIn(20f, 66f) else 0f
+  val tilePaint = remember {
+    Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+  }
+  val tileMatrix = remember { Matrix() }
+
+  Canvas(
+    modifier = modifier
+      .onSizeChanged(onSizeChanged)
+      .pointerInput(zoom, headingUp, vehicleHeading, is3DMode, effectivePitch) {
+        detectDragGestures { change, dragAmount ->
+          change.consume()
+          val proj = Map3DProjection(
+            width = size.width.toFloat(),
+            height = size.height.toFloat(),
+            pitchDeg = effectivePitch,
+            headingDeg = vehicleHeading,
+            headingUp = headingUp,
+          )
+          val (gx, gy) = proj.dragDeltaToGround(dragAmount.x, dragAmount.y)
+          val (cx, cy) = WebMercator.latLonToTileFrac(centerPoint.lat, centerPoint.lon, zoom)
+          onPan(
+            WebMercator.tileFracToLatLon(
+              cx - gx / WebMercator.TILE_SIZE,
+              cy - gy / WebMercator.TILE_SIZE,
+              zoom,
+            )
+          )
+        }
+      }
+      .pointerInput(zoom, headingUp, vehicleHeading, is3DMode, effectivePitch) {
+        detectTapGestures { offset ->
+          val proj = Map3DProjection(
+            width = size.width.toFloat(),
+            height = size.height.toFloat(),
+            pitchDeg = effectivePitch,
+            headingDeg = vehicleHeading,
+            headingUp = headingUp,
+          )
+          val (gx, gy) = proj.screenToGroundOffset(offset.x, offset.y) ?: return@detectTapGestures
+          val (cx, cy) = WebMercator.latLonToTileFrac(centerPoint.lat, centerPoint.lon, zoom)
+          onTapGround(
+            WebMercator.tileFracToLatLon(
+              cx + gx / WebMercator.TILE_SIZE,
+              cy + gy / WebMercator.TILE_SIZE,
+              zoom,
+            )
+          )
+        }
+      },
+  ) {
+    val proj = Map3DProjection(
+      width = size.width,
+      height = size.height,
+      pitchDeg = effectivePitch,
+      headingDeg = vehicleHeading,
+      headingUp = headingUp,
+    )
+
+    val (centerTileX, centerTileY) = WebMercator.latLonToTileFrac(centerPoint.lat, centerPoint.lon, zoom)
+    val maxIdx = (1 shl zoom) - 1
+    val baseTileX = floor(centerTileX).toInt()
+    val baseTileY = floor(centerTileY).toInt()
+    val tilePx = WebMercator.TILE_SIZE.toFloat()
+
+    // 1. Background / Horizon Sky
+    if (is3DMode) {
+      val horizonEnd = (proj.horizonY.coerceIn(0f, size.height * 0.48f)) + 36f
+      val skyColors = if (layerMode == MapLayerMode.SATELLITE) {
+        listOf(Color(0xFF061321), Color(0xFF13334C), Color(0xFF2B5876))
+      } else {
+        listOf(Color(0xFF5FA2DC), Color(0xFF9EC7EA), Color(0xFFDDEAF5))
+      }
+      drawRect(
+        brush = Brush.verticalGradient(
+          colors = skyColors,
+          startY = 0f,
+          endY = horizonEnd.coerceAtLeast(80f),
+        ),
+        size = size,
+      )
+      // Ground base color below horizon
+      val groundBase = if (layerMode == MapLayerMode.SATELLITE) Color(0xFF14272D) else Color(0xFFDDE6EE)
+      drawRect(
+        color = groundBase,
+        topLeft = Offset(0f, proj.horizonY.coerceAtLeast(0f)),
+        size = androidx.compose.ui.geometry.Size(size.width, (size.height - proj.horizonY.coerceAtLeast(0f)).coerceAtLeast(0f)),
+      )
+    } else {
+      drawRect(
+        color = if (layerMode == MapLayerMode.SATELLITE) Color(0xFF102027) else Color(0xFFE5ECF2),
+        size = size,
+      )
+    }
+
+    // 2. Map tiles (flat 2D OR hardware-accelerated true perspective 3D poly-to-poly!)
+    val pad = 0.8f // Tiny overlap prevents hairline seams between adjacent tiles
+    val srcQuad = FloatArray(8)
+    val dstQuad = FloatArray(8)
+    drawIntoCanvas { canvas ->
+      val nc = canvas.nativeCanvas
+      val extraY = if (is3DMode) 2 else 0
+      val extraX = if (is3DMode) 1 else 0
+      for (dy in -(tileRadiusY + extraY)..(tileRadiusY + 1)) {
+        val ty = baseTileY + dy
+        if (ty < 0 || ty > maxIdx) continue
+        for (dx in -(tileRadiusX + extraX)..(tileRadiusX + extraX)) {
+          val rawX = baseTileX + dx
+          val tx = ((rawX % (maxIdx + 1)) + (maxIdx + 1)) % (maxIdx + 1)
+          val key = TileKey(layerMode, zoom, tx, ty)
+          val bmp = tileBitmaps[key] ?: continue
+
+          val gx0 = ((rawX - centerTileX) * tilePx).toFloat() - pad
+          val gy0 = ((ty - centerTileY) * tilePx).toFloat() - pad
+          val gx1 = gx0 + tilePx + pad * 2f
+          val gy1 = gy0 + tilePx + pad * 2f
+
+          val p0 = proj.projectTileCornerClamped(gx0, gy0) ?: continue
+          val p1 = proj.projectTileCornerClamped(gx1, gy0) ?: continue
+          val p2 = proj.projectTileCornerClamped(gx1, gy1) ?: continue
+          val p3 = proj.projectTileCornerClamped(gx0, gy1) ?: continue
+
+          // Cull tiles fully off-screen or completely above the horizon
+          val minY = minOf(p0.second, p1.second, p2.second, p3.second)
+          val maxY = maxOf(p0.second, p1.second, p2.second, p3.second)
+          val minX = minOf(p0.first, p1.first, p2.first, p3.first)
+          val maxX = maxOf(p0.first, p1.first, p2.first, p3.first)
+          if (maxY < proj.horizonY.coerceAtLeast(0f) - 4f || minY > size.height + 20f) continue
+          if (maxX < -40f || minX > size.width + 40f) continue
+
+          val bw = bmp.width.toFloat()
+          val bh = bmp.height.toFloat()
+          srcQuad[0] = 0f; srcQuad[1] = 0f
+          srcQuad[2] = bw; srcQuad[3] = 0f
+          srcQuad[4] = bw; srcQuad[5] = bh
+          srcQuad[6] = 0f; srcQuad[7] = bh
+
+          dstQuad[0] = p0.first; dstQuad[1] = p0.second
+          dstQuad[2] = p1.first; dstQuad[3] = p1.second
+          dstQuad[4] = p2.first; dstQuad[5] = p2.second
+          dstQuad[6] = p3.first; dstQuad[7] = p3.second
+
+          tileMatrix.reset()
+          val ok = tileMatrix.setPolyToPoly(srcQuad, 0, dstQuad, 0, 4)
+          if (ok) {
+            nc.drawBitmap(bmp, tileMatrix, tilePaint)
+          }
+        }
+      }
+    }
+
+    // 3. Soft atmospheric horizon haze over distant 3D tiles
+    if (is3DMode) {
+      val hzTop = proj.horizonY.coerceAtLeast(0f)
+      val hazeColor = if (layerMode == MapLayerMode.SATELLITE) Color(0xFF2B5876) else Color(0xFFDDEAF5)
+      drawRect(
+        brush = Brush.verticalGradient(
+          colors = listOf(hazeColor.copy(alpha = 0.92f), hazeColor.copy(alpha = 0.35f), Color.Transparent),
+          startY = hzTop - 4f,
+          endY = hzTop + size.height * 0.22f,
+        ),
+        topLeft = Offset(0f, (hzTop - 4f).coerceAtLeast(0f)),
+        size = androidx.compose.ui.geometry.Size(size.width, size.height * 0.25f),
+      )
+    }
+
+    // 4. Route polyline (slightly elevated shadow ribbon in 3D!) + slender directional chevrons
+    if (activeRoute != null && activeRoute.points.size >= 2) {
+      val routePath = Path()
+      val shadowPath = Path()
+      val screenPts = ArrayList<Offset>(activeRoute.points.size)
+      var started = false
+      for (pt in activeRoute.points) {
+        val (tx, ty) = WebMercator.latLonToTileFrac(pt.lat, pt.lon, zoom)
+        val gx = ((tx - centerTileX) * tilePx).toFloat()
+        val gy = ((ty - centerTileY) * tilePx).toFloat()
+        val gp = proj.projectGround(gx, gy, elevPx = if (is3DMode) 2.5f else 0f) ?: continue
+        val sp = if (is3DMode) proj.projectGround(gx, gy, elevPx = 0f) else gp
+        screenPts.add(Offset(gp.x, gp.y))
+        if (!started) {
+          routePath.moveTo(gp.x, gp.y)
+          if (sp != null) shadowPath.moveTo(sp.x, sp.y)
+          started = true
+        } else {
+          routePath.lineTo(gp.x, gp.y)
+          if (sp != null) shadowPath.lineTo(sp.x, sp.y)
+        }
+      }
+      if (started) {
+        if (is3DMode) {
+          drawPath(
+            path = shadowPath,
+            color = Color.Black.copy(alpha = 0.28f),
+            style = Stroke(width = 14f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+          )
+        }
+        drawPath(
+          path = routePath,
+          color = Color.White.copy(alpha = 0.94f),
+          style = Stroke(width = if (is3DMode) 11.5f else 10.5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        drawPath(
+          path = routePath,
+          color = if (is3DMode) Color(0xFF00A6FB) else Color(0xFF0284C7),
+          style = Stroke(width = if (is3DMode) 7.5f else 6.8f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+
+        // Slender crisp white direction chevrons spaced smoothly along the route
+        var distAcc = 24f
+        val spacing = if (is3DMode) 68f else 62f
+        val wing = if (is3DMode) 6.5f else 5.8f
+        for (i in 0 until screenPts.lastIndex) {
+          val p0 = screenPts[i]
+          val p1 = screenPts[i + 1]
+          val dx = p1.x - p0.x
+          val dy = p1.y - p0.y
+          val segLen = sqrt(dx * dx + dy * dy)
+          if (segLen < 6f) continue
+          val ux = dx / segLen
+          val uy = dy / segLen
+          var pos = spacing - distAcc
+          while (pos <= segLen) {
+            if (pos >= 0f) {
+              val cx = p0.x + ux * pos
+              val cy = p0.y + uy * pos
+              if (cx >= -16f && cx <= size.width + 16f && cy >= proj.horizonY && cy <= size.height + 16f) {
+                val tipX = cx + ux * (wing * 0.65f)
+                val tipY = cy + uy * (wing * 0.65f)
+                val lx = cx + (-ux * 0.55f - uy * 0.78f) * wing
+                val ly = cy + (-uy * 0.55f + ux * 0.78f) * wing
+                val rx = cx + (-ux * 0.55f + uy * 0.78f) * wing
+                val ry = cy + (-uy * 0.55f - ux * 0.78f) * wing
+                val chev = Path().apply {
+                  moveTo(lx, ly)
+                  lineTo(tipX, tipY)
+                  lineTo(rx, ry)
+                }
+                drawPath(
+                  path = chev,
+                  color = Color.Black.copy(alpha = 0.25f),
+                  style = Stroke(width = 4.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+                drawPath(
+                  path = chev,
+                  color = Color.White,
+                  style = Stroke(width = 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+              }
+            }
+            pos += spacing
+          }
+          distAcc = (distAcc + segLen) % spacing
+        }
+      }
+    }
+
+    // 5. Real extruded 3D OpenStreetMap buildings (painter-sorted back-to-front!)
+    if (is3DMode && showBuildings3D && zoom >= 14 && buildings.isNotEmpty()) {
+      drawBuildings3D(
+        buildings = buildings,
+        proj = proj,
+        centerLat = centerPoint.lat,
+        centerTileX = centerTileX,
+        centerTileY = centerTileY,
+        tilePx = tilePx,
+        zoom = zoom,
+        isSatellite = layerMode == MapLayerMode.SATELLITE,
+      )
+    }
+
+    // 6. Destination beacon pin (3D floating marker with pole & shadow)
+    destination?.let { dest ->
+      val (tx, ty) = WebMercator.latLonToTileFrac(dest.lat, dest.lon, zoom)
+      val gx = ((tx - centerTileX) * tilePx).toFloat()
+      val gy = ((ty - centerTileY) * tilePx).toFloat()
+      val base = proj.projectGround(gx, gy, elevPx = 0f)
+      val top = proj.projectGround(gx, gy, elevPx = if (is3DMode) 44f else 0f)
+      if (base != null && top != null) {
+        if (is3DMode) {
+          drawCircle(color = Color.Black.copy(alpha = 0.35f), radius = 12f, center = Offset(base.x, base.y))
+          drawLine(
+            color = Color.White,
+            start = Offset(base.x, base.y),
+            end = Offset(top.x, top.y),
+            strokeWidth = 5f,
+            cap = StrokeCap.Round,
+          )
+        }
+        drawCircle(color = Color.White, radius = 16f, center = Offset(top.x, top.y))
+        drawCircle(color = Color(0xFF10B981), radius = 11.5f, center = Offset(top.x, top.y))
+        drawCircle(color = Color.White, radius = 4.2f, center = Offset(top.x, top.y))
+      }
+    }
+
+    // 7. Vehicle navigation puck & directional 3D arrow
+    val (vx, vy) = WebMercator.latLonToTileFrac(vehiclePoint.lat, vehiclePoint.lon, zoom)
+    val vgx = ((vx - centerTileX) * tilePx).toFloat()
+    val vgy = ((vy - centerTileY) * tilePx).toFloat()
+    val vCenter = proj.projectGround(vgx, vgy, elevPx = if (is3DMode) 3f else 0f)
+    if (vCenter != null) {
+      // Build arrow corners on ground plane oriented along vehicleHeading
+      val headRad = Math.toRadians(vehicleHeading.toDouble())
+      val fX = sin(headRad).toFloat()
+      val fY = -cos(headRad).toFloat()
+      val rX = cos(headRad).toFloat()
+      val rY = sin(headRad).toFloat()
+      val sizeMul = if (is3DMode) 1.25f else 1.0f
+
+      val tip = proj.projectGround(vgx + fX * 26f * sizeMul, vgy + fY * 26f * sizeMul, elevPx = if (is3DMode) 6f else 0f)
+      val right = proj.projectGround(vgx - fX * 13f * sizeMul + rX * 10.5f * sizeMul, vgy - fY * 13f * sizeMul + rY * 10.5f * sizeMul, elevPx = if (is3DMode) 5f else 0f)
+      val tail = proj.projectGround(vgx - fX * 5.5f * sizeMul, vgy - fY * 5.5f * sizeMul, elevPx = if (is3DMode) 5f else 0f)
+      val left = proj.projectGround(vgx - fX * 13f * sizeMul - rX * 10.5f * sizeMul, vgy - fY * 13f * sizeMul - rY * 10.5f * sizeMul, elevPx = if (is3DMode) 5f else 0f)
+
+      // Subtle airy halo ring under slender arrow dart
+      drawCircle(
+        color = Color(0xFF0EA5E9).copy(alpha = 0.16f),
+        radius = if (is3DMode) 30f else 25f,
+        center = Offset(vCenter.x, vCenter.y),
+      )
+      drawCircle(
+        color = Color.White.copy(alpha = 0.70f),
+        radius = if (is3DMode) 24f else 20f,
+        center = Offset(vCenter.x, vCenter.y),
+        style = Stroke(width = 1.6f),
+      )
+      if (tip != null && right != null && tail != null && left != null) {
+        val leftHalf = Path().apply {
+          moveTo(tip.x, tip.y)
+          lineTo(tail.x, tail.y)
+          lineTo(left.x, left.y)
+          close()
+        }
+        val rightHalf = Path().apply {
+          moveTo(tip.x, tip.y)
+          lineTo(right.x, right.y)
+          lineTo(tail.x, tail.y)
+          close()
+        }
+        val outline = Path().apply {
+          moveTo(tip.x, tip.y)
+          lineTo(right.x, right.y)
+          lineTo(tail.x, tail.y)
+          lineTo(left.x, left.y)
+          close()
+        }
+        drawPath(path = leftHalf, color = Color(0xFF0EA5E9))
+        drawPath(path = rightHalf, color = Color(0xFF0369A1))
+        drawPath(path = outline, color = Color.White, style = Stroke(width = 2.6f, join = StrokeJoin.Round))
+      }
+    }
+  }
+}
+
+private fun DrawScope.drawBuildings3D(
+  buildings: List<BuildingFootprint>,
+  proj: Map3DProjection,
+  centerLat: Double,
+  centerTileX: Double,
+  centerTileY: Double,
+  tilePx: Float,
+  zoom: Int,
+  isSatellite: Boolean,
+) {
+  val metersPerPx = WebMercator.metersPerPixel(centerLat, zoom).toFloat().coerceAtLeast(0.05f)
+  val renderList = ArrayList<RenderBuilding>(buildings.size)
+
+  for (b in buildings) {
+    val (ctx, cty) = WebMercator.latLonToTileFrac(b.centroid.lat, b.centroid.lon, zoom)
+    val cgx = ((ctx - centerTileX) * tilePx).toFloat()
+    val cgy = ((cty - centerTileY) * tilePx).toFloat()
+    val cProj = proj.projectGround(cgx, cgy, elevPx = 0f) ?: continue
+    if (cProj.y < proj.horizonY + 8f || cProj.y > size.height + 120f) continue
+    if (cProj.x < -140f || cProj.x > size.width + 140f) continue
+
+    val elevPx = (b.heightMeters / metersPerPx).coerceIn(4f, 160f)
+    val basePts = ArrayList<Offset>(b.points.size)
+    val roofPts = ArrayList<Offset>(b.points.size)
+    var valid = true
+    for (pt in b.points) {
+      val (tx, ty) = WebMercator.latLonToTileFrac(pt.lat, pt.lon, zoom)
+      val gx = ((tx - centerTileX) * tilePx).toFloat()
+      val gy = ((ty - centerTileY) * tilePx).toFloat()
+      val bp = proj.projectGround(gx, gy, elevPx = 0f)
+      val rp = proj.projectGround(gx, gy, elevPx = elevPx)
+      if (bp == null || rp == null) {
+        valid = false
+        break
+      }
+      basePts.add(Offset(bp.x, bp.y))
+      roofPts.add(Offset(rp.x, rp.y))
+    }
+    if (!valid || basePts.size < 3) continue
+
+    val walls = ArrayList<ProjectedWall>(basePts.size)
+    for (i in basePts.indices) {
+      val j = (i + 1) % basePts.size
+      val b0 = basePts[i]
+      val b1 = basePts[j]
+      val r1 = roofPts[j]
+      val r0 = roofPts[i]
+      val dx = b1.x - b0.x
+      val dy = b1.y - b0.y
+      val len = sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
+      // Directional sun lighting based on wall orientation
+      val light = (0.55f + 0.45f * ((-dy / len) * 0.65f + (dx / len) * 0.75f)).coerceIn(0.45f, 1.0f)
+      val wallDepth = (b0.y + b1.y) * -0.5f
+      walls.add(ProjectedWall(b0.x, b0.y, b1.x, b1.y, r1.x, r1.y, r0.x, r0.y, light, wallDepth))
+    }
+    walls.sortByDescending { it.depth }
+    renderList.add(RenderBuilding(cProj.depth, basePts, roofPts, walls, b.heightMeters))
+  }
+
+  // Painter's algorithm: draw farthest buildings first
+  renderList.sortByDescending { it.depth }
+
+  val wallBaseColor = if (isSatellite) Color(0xFFD6DEE8) else Color(0xFFE7EFF7)
+  val roofBaseColor = if (isSatellite) Color(0xFFEEF4FA) else Color(0xFFF6FAFD)
+  val edgeColor = if (isSatellite) Color(0xFF475569) else Color(0xFF94A3B8)
+
+  val alpha = if (isSatellite) 0.76f else 0.88f
+  for (rb in renderList) {
+    // Tall landmark subtle cool-blue tint
+    val tallMix = ((rb.heightMeters - 12f) / 48f).coerceIn(0f, 1f)
+    for (w in rb.walls) {
+      val p = Path().apply {
+        moveTo(w.x0, w.y0)
+        lineTo(w.x1, w.y1)
+        lineTo(w.x2, w.y2)
+        lineTo(w.x3, w.y3)
+        close()
+      }
+      val r = ((wallBaseColor.red * (1f - tallMix * 0.25f) + 0.12f * tallMix) * w.shade).coerceIn(0f, 1f)
+      val g = ((wallBaseColor.green * (1f - tallMix * 0.12f) + 0.30f * tallMix) * w.shade).coerceIn(0f, 1f)
+      val bl = ((wallBaseColor.blue + 0.10f * tallMix) * w.shade).coerceIn(0f, 1f)
+      drawPath(path = p, color = Color(r, g, bl, alpha))
+    }
+    val roofPath = Path().apply {
+      rb.roofPts.forEachIndexed { idx, pt ->
+        if (idx == 0) moveTo(pt.x, pt.y) else lineTo(pt.x, pt.y)
+      }
+      close()
+    }
+    val rr = (roofBaseColor.red - tallMix * 0.10f).coerceIn(0f, 1f)
+    val rg = (roofBaseColor.green - tallMix * 0.04f).coerceIn(0f, 1f)
+    drawPath(path = roofPath, color = Color(rr, rg, roofBaseColor.blue, alpha.coerceAtLeast(0.84f)))
+    drawPath(path = roofPath, color = edgeColor.copy(alpha = 0.50f), style = Stroke(width = 1.2f))
+  }
+}

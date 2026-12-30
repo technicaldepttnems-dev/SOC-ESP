@@ -128,6 +128,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun connectBleDevice(device: BleDeviceItem) = HudRuntime.connectBleDevice(device)
   fun disconnectActive() = HudRuntime.disconnectBle()
   fun pushHudNow(silent: Boolean = false) = HudRuntime.pushHudNow(silent)
+  fun sendInAppRouteToEsp(
+    maneuver: ManeuverType,
+    distMeters: Int,
+    streetVn: String,
+    etaText: String,
+    remainText: String,
+    miniPathFlatPx: List<Int>,
+    lat: Double? = null,
+    lon: Double? = null,
+    headingDeg: Float = 0f,
+    zoom: Int = 16,
+    sdMapMode: Int = 0,
+  ) = HudRuntime.sendInAppRouteToEsp(
+    maneuver, distMeters, streetVn, etaText, remainText, miniPathFlatPx,
+    lat, lon, headingDeg, zoom, sdMapMode,
+  )
+  fun stopInAppRouteToEsp() = HudRuntime.stopInAppRouteToEsp()
   fun clearPacketLog() = HudRuntime.clearPacketLog()
   fun clearToast() = HudRuntime.clearToast()
 

@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">CYD MapHUD</string>
     <string name="tab_hud">HUD</string>
+    <string name="tab_map">Bản đồ</string>
     <string name="tab_devices">Kết nối</string>
     <string name="tab_firmware">Nạp Code</string>
     <string name="tab_settings">Cài đặt</string>

@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
@@ -50,6 +52,7 @@ import com.example.R
 import com.example.ui.screens.DevicesScreen
 import com.example.ui.screens.FirmwareScreen
 import com.example.ui.screens.HudScreen
+import com.example.ui.screens.MapPreviewScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.CydMapHudTheme
 import com.example.viewmodel.MainViewModel
@@ -62,6 +65,7 @@ private enum class AppDest(
   val testTag: String,
 ) {
   HUD("hud", R.string.tab_hud, Icons.Rounded.Navigation, Icons.Outlined.Navigation, "nav_hud"),
+  MAP("map", R.string.tab_map, Icons.Rounded.Map, Icons.Outlined.Map, "nav_map"),
   DEVICES("devices", R.string.tab_devices, Icons.Rounded.Bluetooth, Icons.Outlined.Bluetooth, "nav_devices"),
   FIRMWARE("firmware", R.string.tab_firmware, Icons.Rounded.Code, Icons.Outlined.Code, "nav_firmware"),
   SETTINGS("settings", R.string.tab_settings, Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings"),
@@ -192,6 +196,9 @@ fun CydMapHudApp(viewModel: MainViewModel) {
                   }
                 },
               )
+            }
+            composable(AppDest.MAP.route) {
+              MapPreviewScreen(viewModel = viewModel)
             }
             composable(AppDest.DEVICES.route) {
               DevicesScreen(viewModel = viewModel)

@@ -1341,6 +1341,91 @@ object HudRuntime {
     sendRawPayload(json, silent = silent)
   }
 
+  /**
+   * Streams in-app Vietnamese route turn-by-turn navigation + compact mini 2D heading-up path
+   * directly to ESP32 over BLE UART while letting GOFA continue owning speed, limits & signs.
+   */
+  fun sendInAppRouteToEsp(
+    maneuver: ManeuverType,
+    distMeters: Int,
+    streetVn: String,
+    etaText: String,
+    remainText: String,
+    miniPathFlatPx: List<Int>,
+    lat: Double? = null,
+    lon: Double? = null,
+    headingDeg: Float = 0f,
+    zoom: Int = 16,
+    sdMapMode: Int = 0, // 0=Off, 1=Sat SD, 2=Street SD, 3=Sim Sat, 4=Sim Street
+  ) {
+    if (!initialized || otaBusy) return
+    val dVal: Int
+    val dUnit: String
+    if (distMeters >= 1000) {
+      dVal = (distMeters / 1000.0).toInt().coerceAtLeast(1)
+      dUnit = "km"
+    } else {
+      dVal = distMeters.coerceAtLeast(0)
+      dUnit = "m"
+    }
+    val cleanVn = java.text.Normalizer.normalize(streetVn.trim(), java.text.Normalizer.Form.NFC).take(36)
+    val ascii = GoogleMapsShareParser.toAsciiHud(cleanVn).take(28)
+    val h = _hudState.value
+    lastSentNavActive = true
+
+    val navJson = JSONObject().apply {
+      put("t", "hud")
+      put("nav", 1)
+      put("m", maneuver.code)
+      put("d", dVal)
+      put("du", dUnit)
+      put("dp", 0.5)
+      put("st", ascii)
+      put("sv", cleanVn)
+      put("eta", etaText)
+      put("rm", remainText)
+      put("th", h.themePreset.code)
+      put("br", h.brightness)
+      put("rt", h.rotation)
+      put("ad", if (h.autoDimLdr) 1 else 0)
+      put("ui", h.layoutMode.code)
+      put("vm", if (h.voiceMuted) 1 else 0)
+      put("tc", if (h.touchEnabled) 1 else 0)
+      put("rb", h.repinavBg.code)
+    }.toString()
+    sendRawPayload(navJson, silent = true)
+
+    if (miniPathFlatPx.size >= 4) {
+      val pathArr = org.json.JSONArray()
+      miniPathFlatPx.take(40).forEach { pathArr.put(it.coerceIn(-44, 44)) }
+      val pathJson = JSONObject().apply {
+        put("t", "mpath")
+        put("p", pathArr)
+      }.toString()
+      sendRawPayload(pathJson, silent = true)
+    }
+
+    if (lat != null && lon != null) {
+      val posJson = JSONObject().apply {
+        put("t", "pos")
+        put("lat", String.format(java.util.Locale.US, "%.6f", lat).toDouble())
+        put("lon", String.format(java.util.Locale.US, "%.6f", lon).toDouble())
+        put("hd", String.format(java.util.Locale.US, "%.1f", headingDeg).toDouble())
+        put("z", zoom.coerceIn(5, 18))
+        put("mm", sdMapMode.coerceIn(0, 4))
+      }.toString()
+      sendRawPayload(posJson, silent = true)
+    }
+  }
+
+  /** Stops in-app route streaming cleanly and clears mini 2D path + SD map mode on ESP32. */
+  fun stopInAppRouteToEsp() {
+    if (!initialized || otaBusy) return
+    sendRawPayload("{\"t\":\"pos\",\"mm\":0}", silent = true)
+    sendRawPayload("{\"t\":\"mpath\",\"p\":[]}", silent = true)
+    sendNavReleasedCommand()
+  }
+
   private fun sendRawPayload(json: String, silent: Boolean) {
     if (!initialized) return
     if (otaBusy) return

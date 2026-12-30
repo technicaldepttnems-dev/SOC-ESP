@@ -440,10 +440,10 @@ public:
         BLEDevice::setCustomGattsHandler(&CommsManager::onCustomGattsEvent);
         BLEDevice::init(BLE_DEVICE_NAME);
         BLEDevice::setMTU(247);
-        // Balanced +3dBm BLE TX power: reliable on scooter cockpit with lower current spikes (anti-brownout)
-        esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, ESP_PWR_LVL_P3);
-        esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_P3);
-        esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_CONN_HDL0, ESP_PWR_LVL_P3);
+        // Max BLE TX power for reliable scooter-cockpit reception
+        esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_DEFAULT, ESP_PWR_LVL_P9);
+        esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_ADV, ESP_PWR_LVL_P9);
+        esp_ble_tx_power_set(ESP_BLE_PWR_TYPE_CONN_HDL0, ESP_PWR_LVL_P9);
 
         bleServer = BLEDevice::createServer();
         bleServer->setCallbacks(new ServerCallbacks(this));
@@ -644,6 +644,8 @@ public:
                     hud->streetVn = "";
                     hud->eta = "--:--";
                     hud->remain = "--";
+                    hud->miniPathCount = 0;
+                    hud->miniPathSeq++;
                     Serial.println("[NAV] APK nav=0 -> GOFA takeover");
                 }
             } else {
@@ -876,6 +878,29 @@ public:
                               hud->speed, (unsigned)hud->speedLimit,
                               (unsigned)hud->rightSignCount, (unsigned)hud->leftCamCount);
             }
+        } else if (strcmp(type, "mpath") == 0 && hud) {
+            JsonArray p = doc["p"].as<JsonArray>();
+            uint8_t n = 0;
+            if (!p.isNull()) {
+                int pairs = min((int)(p.size() / 2), HudData::MAX_MINI_PATH_PTS);
+                for (int i = 0; i < pairs; i++) {
+                    hud->miniPathX[i] = (int8_t)constrain(p[i * 2].as<int>(), -44, 44);
+                    hud->miniPathY[i] = (int8_t)constrain(p[i * 2 + 1].as<int>(), -44, 44);
+                    n++;
+                }
+            }
+            hud->miniPathCount = n;
+            hud->miniPathSeq++;
+            if (n >= 2) {
+                hud->lastApkNavMs = millis();
+            }
+        } else if (strcmp(type, "pos") == 0 && hud) {
+            if (doc["lat"].is<double>() || doc["lat"].is<float>()) hud->gpsLat = doc["lat"].as<double>();
+            if (doc["lon"].is<double>() || doc["lon"].is<float>()) hud->gpsLon = doc["lon"].as<double>();
+            if (doc["lat"].is<double>() || doc["lat"].is<float>()) hud->hasGpsPos = true;
+            if (doc["hd"].is<float>() || doc["hd"].is<int>()) hud->headingDeg = doc["hd"].as<float>();
+            if (doc["z"].is<int>()) hud->sdMapZoom = (uint8_t)constrain((int)doc["z"], 5, 18);
+            if (doc["mm"].is<int>()) hud->sdMapMode = (uint8_t)constrain((int)doc["mm"], 0, 4);
         } else if (strcmp(type, "scr") == 0 && onScreenRequest) {
             onScreenRequest(doc["p"] | "hud");
         } else if (strcmp(type, "ping") == 0) {
