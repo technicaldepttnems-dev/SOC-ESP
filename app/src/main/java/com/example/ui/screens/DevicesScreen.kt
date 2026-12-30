@@ -64,6 +64,7 @@ import com.example.R
 import com.example.model.Esp32Protocol
 import com.example.model.EspConnectionState
 import com.example.ui.components.CockpitCard
+import com.example.ui.components.EspQuickControlsRow
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SignalBars
 import com.example.ui.components.StatusPill
@@ -78,6 +79,7 @@ fun DevicesScreen(viewModel: MainViewModel) {
   val bgRunning by viewModel.bgServiceRunning.collectAsStateWithLifecycle()
   val autoReconnect by viewModel.autoReconnectBle.collectAsStateWithLifecycle()
   val logs by viewModel.packetLog.collectAsStateWithLifecycle()
+  val espMapMode by viewModel.espMapMode.collectAsStateWithLifecycle()
 
   var showAllBle by remember { mutableStateOf(false) }
 
@@ -218,6 +220,15 @@ fun DevicesScreen(viewModel: MainViewModel) {
               modifier = Modifier.testTag("auto_reconnect_ble_switch"),
             )
           }
+          Spacer(Modifier.height(10.dp))
+          EspQuickControlsRow(
+            espMapMode = espMapMode,
+            bleConnected = bleState is EspConnectionState.Connected,
+            onToggleMapRepinav = viewModel::toggleEspMapRepinav,
+            onConfirmResetEsp = viewModel::rebootEsp32,
+            toggleTestTag = "devices_toggle_map_repinav_btn",
+            resetTestTag = "devices_reset_esp_btn",
+          )
         }
       }
 

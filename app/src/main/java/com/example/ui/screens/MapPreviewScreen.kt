@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AltRoute
-import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Layers
@@ -39,7 +38,6 @@ import androidx.compose.material.icons.rounded.SatelliteAlt
 import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tv
-import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -51,7 +49,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -80,8 +77,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.map.BuildingFootprint
-import com.example.map.BuildingRepository
 import com.example.map.DownloadProgress
 import com.example.map.GeoPoint
 import com.example.map.MapLayerMode
@@ -94,10 +89,12 @@ import com.example.map.RouteStep
 import com.example.map.SdMapExporter
 import com.example.map.TileKey
 import com.example.map.WebMercator
+import com.example.model.EspConnectionState
 import com.example.model.GofaIcons
 import com.example.model.GofaSimBadge
 import com.example.model.ManeuverType
 import com.example.ui.components.CockpitCard
+import com.example.ui.components.EspQuickControlsRow
 import com.example.ui.components.GofaVectorSign
 import com.example.ui.components.InteractiveMapCanvas
 import com.example.ui.components.MapSearchCard
@@ -124,29 +121,22 @@ import kotlin.math.sin
 private val DEFAULT_CENTER = GeoPoint(lat = 10.7769, lon = 106.7009)
 private val DEFAULT_DEST = GeoPoint(lat = 10.7721, lon = 106.6983) // Chợ Bến Thành
 
-private enum class MapViewTab(val label: String) {
-  STREET_2D("2D"),
-  SATELLITE("Vệ tinh"),
-  MAP_3D("3D"),
-}
-
 @Composable
 fun MapPreviewScreen(viewModel: MainViewModel) {
   val context = LocalContext.current
   val gps by viewModel.gpsTelemetry.collectAsStateWithLifecycle()
   val hud by viewModel.hudState.collectAsStateWithLifecycle()
+  val bleState by viewModel.bleConnectionState.collectAsStateWithLifecycle()
+  val espMapMode by viewModel.espMapMode.collectAsStateWithLifecycle()
+  val lastNonZeroEspMapMode by viewModel.lastNonZeroEspMapMode.collectAsStateWithLifecycle()
+  val bleConnected = bleState is EspConnectionState.Connected
   val scope = rememberCoroutineScope()
 
-  var viewTab by remember { mutableStateOf(MapViewTab.STREET_2D) }
   var layerMode by remember { mutableStateOf(MapLayerMode.STREET) }
   var headingUp by remember { mutableStateOf(false) }
-  var pitchDeg by remember { mutableFloatStateOf(56f) }
-  var showBuildings3D by remember { mutableStateOf(true) }
   var espOverlayOn by remember { mutableStateOf(true) }
   var zoom by remember { mutableIntStateOf(16) }
   var followVehicle by remember { mutableStateOf(true) }
-
-  val is3DMode = viewTab == MapViewTab.MAP_3D
 
   var offlineStats by remember { mutableStateOf(OfflineCacheStats()) }
   var downloadProgress by remember { mutableStateOf(DownloadProgress()) }
@@ -156,9 +146,6 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   var tileLoadingCount by remember { mutableIntStateOf(0) }
   var tileFailedCount by remember { mutableIntStateOf(0) }
   var tileRetryNonce by remember { mutableIntStateOf(0) }
-
-  var buildings by remember { mutableStateOf<List<BuildingFootprint>>(emptyList()) }
-  var buildingsLoading by remember { mutableStateOf(false) }
 
   LaunchedEffect(Unit) {
     offlineStats = MapTileRepository.getOfflineStats(context)
@@ -216,50 +203,63 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
     }
   }
 
-  // Helper: stream live maneuver, Vietnamese street name, mini 2D path & SD/Sim map position to ESP32 over BLE
-  LaunchedEffect(syncRouteToEsp, activeRoute, sdMapMode) {
+  // Helper: stream smooth low-latency pos ticks + periodic route/turn heartbeats to ESP32 over BLE
+  LaunchedEffect(syncRouteToEsp, activeRoute, sdMapMode, isSimulating) {
     val allowNoRouteSim = (sdMapMode == 3 || sdMapMode == 4)
     if (!syncRouteToEsp || (activeRoute == null && !allowNoRouteSim)) {
       return@LaunchedEffect
     }
+    var tick = 0
     while (syncRouteToEsp && (activeRoute != null || allowNoRouteSim)) {
-      val route = activeRoute
-      val stepInfo = if (route != null) {
-        pickUpcomingStep(route.steps, vehiclePoint, destinationLabel)
+      val sendFull = (tick % 4 == 0)
+      if (sendFull) {
+        val route = activeRoute
+        val stepInfo = if (route != null) {
+          pickUpcomingStep(route.steps, vehiclePoint, destinationLabel)
+        } else {
+          UpcomingStepInfo(ManeuverType.STRAIGHT, 0, destinationLabel ?: "Mô phỏng bản đồ 2D")
+        }
+        val miniPath = if (route != null) {
+          buildEspMiniPath(route.points, vehiclePoint, vehicleHeading)
+        } else {
+          emptyList()
+        }
+        val kmLeft = ((route?.distanceMeters ?: 0.0) / 1000.0)
+        val remainText = when {
+          route == null -> "--"
+          kmLeft >= 1.0 -> String.format(Locale.US, "%.1f km", kmLeft)
+          else -> "${route.distanceMeters.roundToInt()} m"
+        }
+        val etaText = if (route != null) {
+          val minsLeft = (route.durationSeconds / 60.0).roundToInt().coerceAtLeast(1)
+          "${minsLeft}p"
+        } else {
+          "--"
+        }
+        viewModel.sendInAppRouteToEsp(
+          maneuver = stepInfo.maneuver,
+          distMeters = stepInfo.distMeters,
+          streetVn = stepInfo.streetVn,
+          etaText = etaText,
+          remainText = remainText,
+          miniPathFlatPx = miniPath,
+          lat = vehiclePoint.lat,
+          lon = vehiclePoint.lon,
+          headingDeg = vehicleHeading,
+          zoom = zoom,
+          sdMapMode = sdMapMode,
+        )
       } else {
-        UpcomingStepInfo(ManeuverType.STRAIGHT, 0, destinationLabel ?: "Mô phỏng bản đồ 2D")
+        viewModel.sendEspPosOnly(
+          lat = vehiclePoint.lat,
+          lon = vehiclePoint.lon,
+          headingDeg = vehicleHeading,
+          zoom = zoom,
+          sdMapMode = sdMapMode,
+        )
       }
-      val miniPath = if (route != null) {
-        buildEspMiniPath(route.points, vehiclePoint, vehicleHeading)
-      } else {
-        emptyList()
-      }
-      val kmLeft = ((route?.distanceMeters ?: 0.0) / 1000.0)
-      val remainText = when {
-        route == null -> "--"
-        kmLeft >= 1.0 -> String.format(Locale.US, "%.1f km", kmLeft)
-        else -> "${route.distanceMeters.roundToInt()} m"
-      }
-      val etaText = if (route != null) {
-        val minsLeft = (route.durationSeconds / 60.0).roundToInt().coerceAtLeast(1)
-        "${minsLeft}p"
-      } else {
-        "--"
-      }
-      viewModel.sendInAppRouteToEsp(
-        maneuver = stepInfo.maneuver,
-        distMeters = stepInfo.distMeters,
-        streetVn = stepInfo.streetVn,
-        etaText = etaText,
-        remainText = remainText,
-        miniPathFlatPx = miniPath,
-        lat = vehiclePoint.lat,
-        lon = vehiclePoint.lon,
-        headingDeg = vehicleHeading,
-        zoom = zoom,
-        sdMapMode = sdMapMode,
-      )
-      delay(1500L)
+      tick++
+      delay(if (isSimulating) 450L else 850L)
     }
   }
 
@@ -437,24 +437,15 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
     }
   }
 
-  // Load real OSM 3D building footprints when in 3D mode (cached offline on disk)
-  val buildingCell = remember(centerPoint) { BuildingRepository.cellKey(centerPoint) }
-  LaunchedEffect(is3DMode, showBuildings3D, zoom >= 14, buildingCell) {
-    if (!is3DMode || !showBuildings3D || zoom < 14) return@LaunchedEffect
-    buildingsLoading = true
-    buildings = BuildingRepository.fetchBuildingsAround(context, centerPoint)
-    buildingsLoading = false
-  }
-
   // Load visible map tiles asynchronously, center-outward, with live failure/loading feedback
   val centerTileFrac = WebMercator.latLonToTileFrac(centerPoint.lat, centerPoint.lon, zoom)
-  val tileRadiusX = remember(canvasSize.width, headingUp, is3DMode) {
-    val mult = if (is3DMode) 1.55 else if (headingUp) 1.42 else 1.0
+  val tileRadiusX = remember(canvasSize.width, headingUp) {
+    val mult = if (headingUp) 1.42 else 1.0
     val span = canvasSize.width.coerceAtLeast(320) * mult
     ceil(span / (2.0 * WebMercator.TILE_SIZE)).toInt().coerceIn(1, 3) + 1
   }
-  val tileRadiusY = remember(canvasSize.height, headingUp, is3DMode) {
-    val mult = if (is3DMode) 1.55 else if (headingUp) 1.42 else 1.0
+  val tileRadiusY = remember(canvasSize.height, headingUp) {
+    val mult = if (headingUp) 1.42 else 1.0
     val span = canvasSize.height.coerceAtLeast(240) * mult
     ceil(span / (2.0 * WebMercator.TILE_SIZE)).toInt().coerceIn(1, 3) + 1
   }
@@ -471,11 +462,10 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
     val cx = floor(centerTileFrac.first).toInt()
     val cy = floor(centerTileFrac.second).toInt()
     val maxIdx = (1 shl zoom) - 1
-    val extraY = if (is3DMode) 1 else 0
 
     // Sort tiles closest to center first so visible road right under the vehicle pops in immediately
     val keys = ArrayList<Pair<Int, TileKey>>()
-    for (dy in -(tileRadiusY + extraY)..tileRadiusY) {
+    for (dy in -tileRadiusY..tileRadiusY) {
       val ty = cy + dy
       if (ty < 0 || ty > maxIdx) continue
       for (dx in -tileRadiusX..tileRadiusX) {
@@ -539,7 +529,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "Bản đồ 2D / Vệ tinh / 3D",
+              text = "Bản đồ 2D & Vệ tinh",
               style = MaterialTheme.typography.headlineSmall,
               color = MaterialTheme.colorScheme.onBackground,
             )
@@ -627,7 +617,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
         )
       }
 
-      // Interactive 2D / Satellite / 3D Perspective Map Card
+      // Interactive 2D Street / Satellite Map Card
       item {
         val aspectMod = if (espOverlayOn) {
           Modifier.aspectRatio(4f / 3f)
@@ -653,10 +643,10 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             InteractiveMapCanvas(
               modifier = Modifier.fillMaxSize(),
               layerMode = layerMode,
-              is3DMode = is3DMode,
-              pitchDeg = pitchDeg,
+              is3DMode = false,
+              pitchDeg = 0f,
               headingUp = headingUp,
-              showBuildings3D = showBuildings3D,
+              showBuildings3D = false,
               centerPoint = centerPoint,
               vehiclePoint = vehiclePoint,
               vehicleHeading = vehicleHeading,
@@ -664,7 +654,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               destination = destination,
               activeRoute = activeRoute,
               tileBitmaps = tileBitmaps,
-              buildings = buildings,
+              buildings = emptyList(),
               tileRadiusX = tileRadiusX,
               tileRadiusY = tileRadiusY,
               onSizeChanged = { canvasSize = it },
@@ -769,10 +759,10 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 }
               }
 
-              // Top-left: Real GOFA speed limit sign (or '--' badge when GOFA has no limit yet)
+              // Top-left: Real GOFA speed limit sign (large crisp circle, zero outer box)
               if (limitIconId >= 0) {
                 Box(modifier = Modifier.align(Alignment.TopStart).padding(10.dp)) {
-                  GofaVectorSign(id = limitIconId, size = 56.dp)
+                  GofaVectorSign(id = limitIconId, size = 70.dp)
                 }
               } else {
                 Surface(
@@ -885,14 +875,13 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 }
               }
 
-              val modeBadge = if (is3DMode) "3D ${pitchDeg.roundToInt()}°" else layerMode.label
               Surface(
                 shape = RoundedCornerShape(50),
                 color = Color(0xCC0F172A),
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
               ) {
                 Text(
-                  text = "320×240 • $modeBadge • ${if (headingUp) "Xoay theo xe" else "Hướng Bắc"} • Z$zoom",
+                  text = "320×240 • ${layerMode.label} • ${if (headingUp) "Xoay theo xe" else "Hướng Bắc"} • Z$zoom",
                   fontFamily = JetBrainsMonoFont,
                   fontSize = 9.sp,
                   color = Color.White,
@@ -908,11 +897,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
             ) {
               Text(
-                text = when {
-                  layerMode == MapLayerMode.SATELLITE -> "© Esri"
-                  is3DMode && showBuildings3D -> "© Esri / OSM 3D"
-                  else -> "© Esri / CARTO / OSM"
-                },
+                text = if (layerMode == MapLayerMode.SATELLITE) "© Esri" else "© Esri / CARTO / OSM",
                 fontSize = 9.sp,
                 color = Color.White,
                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
@@ -922,97 +907,22 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
         }
       }
 
-      // Layer / 3D Mode & Orientation Switchers
+      // Layer (2D Street / Satellite) & Orientation Switchers
       item {
         CockpitCard {
           SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            MapViewTab.entries.forEachIndexed { idx, tab ->
+            MapLayerMode.entries.forEachIndexed { idx, mode ->
               SegmentedButton(
-                selected = viewTab == tab,
-                onClick = {
-                  viewTab = tab
-                  when (tab) {
-                    MapViewTab.STREET_2D -> layerMode = MapLayerMode.STREET
-                    MapViewTab.SATELLITE -> layerMode = MapLayerMode.SATELLITE
-                    MapViewTab.MAP_3D -> {
-                      headingUp = true
-                      if (zoom < 15) zoom = 16
-                    }
-                  }
-                },
-                shape = SegmentedButtonDefaults.itemShape(idx, MapViewTab.entries.size),
+                selected = layerMode == mode,
+                onClick = { layerMode = mode },
+                shape = SegmentedButtonDefaults.itemShape(idx, MapLayerMode.entries.size),
                 icon = {
-                  val icon = when (tab) {
-                    MapViewTab.STREET_2D -> Icons.Rounded.Layers
-                    MapViewTab.SATELLITE -> Icons.Rounded.SatelliteAlt
-                    MapViewTab.MAP_3D -> Icons.Rounded.ViewInAr
-                  }
+                  val icon = if (mode == MapLayerMode.SATELLITE) Icons.Rounded.SatelliteAlt else Icons.Rounded.Layers
                   Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
                 },
-                modifier = Modifier.heightIn(min = 48.dp).testTag("map_tab_${tab.name.lowercase()}"),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("map_layer_${mode.folder}"),
               ) {
-                Text(tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-              }
-            }
-          }
-
-          // Dedicated 3D Perspective & Real OSM Buildings Controls
-          AnimatedVisibility(visible = is3DMode) {
-            Column(modifier = Modifier.padding(top = 10.dp)) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-              ) {
-                FilterChip(
-                  selected = layerMode == MapLayerMode.STREET,
-                  onClick = { layerMode = MapLayerMode.STREET },
-                  label = { Text("Đường phố", maxLines = 1) },
-                  leadingIcon = { Icon(Icons.Rounded.Layers, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                  modifier = Modifier.heightIn(min = 48.dp).testTag("map3d_base_street"),
-                )
-                FilterChip(
-                  selected = layerMode == MapLayerMode.SATELLITE,
-                  onClick = { layerMode = MapLayerMode.SATELLITE },
-                  label = { Text("Vệ tinh", maxLines = 1) },
-                  leadingIcon = { Icon(Icons.Rounded.SatelliteAlt, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                  modifier = Modifier.heightIn(min = 48.dp).testTag("map3d_base_sat"),
-                )
-                FilterChip(
-                  selected = showBuildings3D,
-                  onClick = { showBuildings3D = !showBuildings3D },
-                  label = {
-                    val bText = when {
-                      !showBuildings3D -> "Tòa nhà"
-                      buildingsLoading -> "Đang tải..."
-                      zoom < 14 -> "Zoom ≥14"
-                      else -> "${buildings.size} nhà"
-                    }
-                    Text(bText, maxLines = 1)
-                  },
-                  leadingIcon = { Icon(Icons.Rounded.Apartment, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                  modifier = Modifier.heightIn(min = 48.dp).testTag("map3d_buildings_toggle"),
-                )
-              }
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-              ) {
-                Text(
-                  text = "Nghiêng ${pitchDeg.roundToInt()}°",
-                  fontFamily = JetBrainsMonoFont,
-                  fontSize = 11.sp,
-                  fontWeight = FontWeight.SemiBold,
-                  color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  modifier = Modifier.width(86.dp),
-                )
-                Slider(
-                  value = pitchDeg,
-                  onValueChange = { pitchDeg = it },
-                  valueRange = 28f..65f,
-                  modifier = Modifier.weight(1f).testTag("map3d_pitch_slider"),
-                )
+                Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
             }
           }
@@ -1204,6 +1114,32 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             }
           }
 
+          Spacer(Modifier.height(8.dp))
+          EspQuickControlsRow(
+            espMapMode = espMapMode,
+            bleConnected = bleConnected,
+            onToggleMapRepinav = {
+              if (espMapMode > 0) {
+                syncRouteToEsp = false
+                viewModel.switchEspDisplayToRepinav()
+              } else {
+                val target = if (sdMapMode > 0) sdMapMode else lastNonZeroEspMapMode
+                sdMapMode = target
+                syncRouteToEsp = true
+                viewModel.switchEspDisplayToMap(
+                  mode = target,
+                  lat = vehiclePoint.lat,
+                  lon = vehiclePoint.lon,
+                  headingDeg = vehicleHeading,
+                  zoom = zoom,
+                )
+              }
+            },
+            onConfirmResetEsp = viewModel::rebootEsp32,
+            toggleTestTag = "map_toggle_map_repinav_btn",
+            resetTestTag = "map_reset_esp_btn",
+          )
+
           AnimatedVisibility(visible = syncRouteToEsp) {
             Column(
               modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -1264,9 +1200,6 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               followVehicle = false
               centerPoint = target
               zoom = if (preset.id == "vn_overview") 6 else 15
-              if (preset.id == "vn_overview" && is3DMode) {
-                viewTab = if (layerMode == MapLayerMode.SATELLITE) MapViewTab.SATELLITE else MapViewTab.STREET_2D
-              }
             }
             downloadJob = scope.launch {
               try {
@@ -1291,13 +1224,11 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
           onClearCache = {
             scope.launch {
               MapTileRepository.clearOfflineCache(context)
-              BuildingRepository.clearCache(context)
               tileBitmaps.clear()
-              buildings = emptyList()
               offlineStats = OfflineCacheStats()
               tileRetryNonce++
               exportSdNote = null
-              downloadNote = "Đã xóa toàn bộ bộ nhớ đệm bản đồ & tòa nhà 3D."
+              downloadNote = "Đã xóa toàn bộ bộ nhớ đệm bản đồ."
             }
           },
           isExportingSd = isExportingSd,

@@ -127,6 +127,12 @@ object HudRuntime {
 
   private val _simulatedPopup = MutableStateFlow<GofaPopupEvent?>(null)
   val simulatedPopup: StateFlow<GofaPopupEvent?> = _simulatedPopup.asStateFlow()
+
+  private val _espMapMode = MutableStateFlow(0) // 0=REPINAV/HUD, 1..4=ESP32 Map mode
+  val espMapMode: StateFlow<Int> = _espMapMode.asStateFlow()
+  private val _lastNonZeroEspMapMode = MutableStateFlow(3) // Default: 3 = Sim Sat 2D
+  val lastNonZeroEspMapMode: StateFlow<Int> = _lastNonZeroEspMapMode.asStateFlow()
+
   private var simLimitIdx = 0
   private var simCamIdx = 0
 
@@ -1406,24 +1412,135 @@ object HudRuntime {
     }
 
     if (lat != null && lon != null) {
+      val mode = sdMapMode.coerceIn(0, 4)
+      _espMapMode.value = mode
+      if (mode > 0) _lastNonZeroEspMapMode.value = mode
       val posJson = JSONObject().apply {
         put("t", "pos")
         put("lat", String.format(java.util.Locale.US, "%.6f", lat).toDouble())
         put("lon", String.format(java.util.Locale.US, "%.6f", lon).toDouble())
         put("hd", String.format(java.util.Locale.US, "%.1f", headingDeg).toDouble())
         put("z", zoom.coerceIn(5, 18))
-        put("mm", sdMapMode.coerceIn(0, 4))
+        put("mm", mode)
       }.toString()
       sendRawPayload(posJson, silent = true)
     }
   }
 
+  /** Streams a tiny GPS/heading-only packet for silky-smooth ESP32 map panning between route updates. */
+  fun sendEspPosOnly(
+    lat: Double,
+    lon: Double,
+    headingDeg: Float,
+    zoom: Int,
+    sdMapMode: Int,
+  ) {
+    if (!initialized || otaBusy) return
+    val mode = sdMapMode.coerceIn(0, 4)
+    _espMapMode.value = mode
+    if (mode > 0) _lastNonZeroEspMapMode.value = mode
+    val posJson = JSONObject().apply {
+      put("t", "pos")
+      put("lat", String.format(java.util.Locale.US, "%.6f", lat).toDouble())
+      put("lon", String.format(java.util.Locale.US, "%.6f", lon).toDouble())
+      put("hd", String.format(java.util.Locale.US, "%.1f", headingDeg).toDouble())
+      put("z", zoom.coerceIn(5, 18))
+      put("mm", mode)
+    }.toString()
+    sendRawPayload(posJson, silent = true)
+  }
+
   /** Stops in-app route streaming cleanly and clears mini 2D path + SD map mode on ESP32. */
   fun stopInAppRouteToEsp() {
     if (!initialized || otaBusy) return
+    _espMapMode.value = 0
     sendRawPayload("{\"t\":\"pos\",\"mm\":0}", silent = true)
     sendRawPayload("{\"t\":\"mpath\",\"p\":[]}", silent = true)
     sendNavReleasedCommand()
+  }
+
+  /** Immediately switches the ESP32 display to REPINAV (keeps any mini path cached). */
+  fun switchEspDisplayToRepinav() {
+    if (!initialized || otaBusy) return
+    _espMapMode.value = 0
+    _hudState.update { it.copy(layoutMode = HudLayoutMode.REPINAV) }
+    val bleConnected = isConnected()
+    sendRawPayload("{\"t\":\"pos\",\"mm\":0}", silent = true)
+    sendRawPayload("{\"t\":\"cfg\",\"ui\":1}", silent = true)
+    _toastMessage.value = if (bleConnected) {
+      "Đã chuyển màn hình ESP32 sang REPINAV"
+    } else {
+      "Chưa kết nối Bluetooth — đã chọn REPINAV"
+    }
+  }
+
+  /** Immediately switches the ESP32 display to Map mode (SD or Simulation). */
+  fun switchEspDisplayToMap(
+    mode: Int = _lastNonZeroEspMapMode.value,
+    lat: Double? = null,
+    lon: Double? = null,
+    headingDeg: Float? = null,
+    zoom: Int = 16,
+  ) {
+    if (!initialized || otaBusy) return
+    val targetMode = mode.coerceIn(1, 4)
+    _lastNonZeroEspMapMode.value = targetMode
+    _espMapMode.value = targetMode
+    val gps = gpsEngine.telemetry.value
+    val useLat = lat ?: gps.latitude ?: 10.7769
+    val useLon = lon ?: gps.longitude ?: 106.7009
+    val useHeading = headingDeg ?: gps.headingDeg
+    val bleConnected = isConnected()
+    val posJson = JSONObject().apply {
+      put("t", "pos")
+      put("lat", String.format(java.util.Locale.US, "%.6f", useLat).toDouble())
+      put("lon", String.format(java.util.Locale.US, "%.6f", useLon).toDouble())
+      put("hd", String.format(java.util.Locale.US, "%.1f", useHeading).toDouble())
+      put("z", zoom.coerceIn(5, 18))
+      put("mm", targetMode)
+    }.toString()
+    sendRawPayload(posJson, silent = true)
+    val label = when (targetMode) {
+      1 -> "Bản đồ Vệ tinh (SD)"
+      2 -> "Bản đồ Đường phố (SD)"
+      3 -> "Bản đồ Mô phỏng Vệ tinh"
+      else -> "Bản đồ Mô phỏng Đường phố"
+    }
+    _toastMessage.value = if (bleConnected) {
+      "Đã chuyển màn hình ESP32 sang $label"
+    } else {
+      "Chưa kết nối Bluetooth — đã chọn $label"
+    }
+  }
+
+  /** One-tap toggle between ESP32 Map mode and REPINAV. */
+  fun toggleEspMapRepinav() {
+    if (_espMapMode.value > 0) {
+      switchEspDisplayToRepinav()
+    } else {
+      switchEspDisplayToMap(_lastNonZeroEspMapMode.value)
+    }
+  }
+
+  /** Requests a clean deferred ESP.restart() over BLE. */
+  fun rebootEsp32() {
+    if (!initialized) return
+    if (otaBusy) {
+      _toastMessage.value = "Đang cập nhật firmware, vui lòng chờ..."
+      return
+    }
+    if (!isConnected()) {
+      _toastMessage.value = "Chưa kết nối Bluetooth với ESP32"
+      return
+    }
+    val cmd = "{\"t\":\"reboot\"}"
+    val ok = bleClient.sendJson(cmd)
+    logPacket("BLE", "TX", cmd, ok)
+    _toastMessage.value = if (ok) {
+      "Đang gửi lệnh khởi động lại ESP32..."
+    } else {
+      "Gửi lệnh Reset thất bại — hãy kiểm tra kết nối BLE"
+    }
   }
 
   private fun sendRawPayload(json: String, silent: Boolean) {

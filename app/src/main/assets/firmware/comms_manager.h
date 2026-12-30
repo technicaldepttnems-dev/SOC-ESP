@@ -62,6 +62,8 @@ public:
     uint16_t otaCharHandle = 0;
     volatile bool requestApOta = false;
     unsigned long apOtaRebootAtMs = 0;
+    volatile bool requestReboot = false;
+    unsigned long rebootAtMs = 0;
 
     static constexpr int DIAG_Q_SIZE = 16;
     struct BleDiagEvent {
@@ -788,6 +790,14 @@ public:
             Serial.println("[AP-OTA] Switching to dedicated Wi-Fi AP OTA mode...");
             requestApOta = true;
             apOtaRebootAtMs = millis() + 350UL;
+        } else if (strcmp(type, "reboot") == 0) {
+            if (bleConnected && txChar) {
+                txChar->setValue("{\"t\":\"ack\",\"rb_ok\":1}");
+                txChar->notify();
+            }
+            Serial.println("[BLE] Reboot requested from app...");
+            requestReboot = true;
+            rebootAtMs = millis() + 250UL;
         } else if (strcmp(type, "gofa_cfg") == 0) {
             if (doc["px"].is<const char*>()) {
                 String px = doc["px"].as<String>();
@@ -881,16 +891,33 @@ public:
         } else if (strcmp(type, "mpath") == 0 && hud) {
             JsonArray p = doc["p"].as<JsonArray>();
             uint8_t n = 0;
+            int8_t newX[HudData::MAX_MINI_PATH_PTS] = {0};
+            int8_t newY[HudData::MAX_MINI_PATH_PTS] = {0};
             if (!p.isNull()) {
                 int pairs = min((int)(p.size() / 2), HudData::MAX_MINI_PATH_PTS);
                 for (int i = 0; i < pairs; i++) {
-                    hud->miniPathX[i] = (int8_t)constrain(p[i * 2].as<int>(), -44, 44);
-                    hud->miniPathY[i] = (int8_t)constrain(p[i * 2 + 1].as<int>(), -44, 44);
+                    newX[i] = (int8_t)constrain(p[i * 2].as<int>(), -44, 44);
+                    newY[i] = (int8_t)constrain(p[i * 2 + 1].as<int>(), -44, 44);
                     n++;
                 }
             }
-            hud->miniPathCount = n;
-            hud->miniPathSeq++;
+            bool changed = (n != hud->miniPathCount);
+            if (!changed) {
+                for (uint8_t i = 0; i < n; i++) {
+                    if (newX[i] != hud->miniPathX[i] || newY[i] != hud->miniPathY[i]) {
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if (changed) {
+                for (uint8_t i = 0; i < n; i++) {
+                    hud->miniPathX[i] = newX[i];
+                    hud->miniPathY[i] = newY[i];
+                }
+                hud->miniPathCount = n;
+                hud->miniPathSeq++;
+            }
             if (n >= 2) {
                 hud->lastApkNavMs = millis();
             }

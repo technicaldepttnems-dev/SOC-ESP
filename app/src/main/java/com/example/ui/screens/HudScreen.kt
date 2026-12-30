@@ -104,6 +104,7 @@ import com.example.model.RepinavBgMode
 import com.example.service.NavigationNotificationHub
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.CydDisplayPreview
+import com.example.ui.components.EspQuickControlsRow
 import com.example.ui.components.GofaAlertPopupOverlay
 import com.example.ui.components.GofaSimulatorCard
 import com.example.ui.components.RepinavHudContent
@@ -130,6 +131,7 @@ fun HudScreen(
   val appSettings by viewModel.settings.collectAsStateWithLifecycle()
   val gofaAutoCycleActive by viewModel.gofaAutoCycleActive.collectAsStateWithLifecycle()
   val simulatedPopup by viewModel.simulatedPopup.collectAsStateWithLifecycle()
+  val espMapMode by viewModel.espMapMode.collectAsStateWithLifecycle()
 
   val bleConnected = bleState is EspConnectionState.Connected
   val wifiConnected = false
@@ -335,6 +337,15 @@ fun HudScreen(
             )
           }
         }
+        Spacer(Modifier.height(8.dp))
+        EspQuickControlsRow(
+          espMapMode = espMapMode,
+          bleConnected = bleConnected,
+          onToggleMapRepinav = viewModel::toggleEspMapRepinav,
+          onConfirmResetEsp = viewModel::rebootEsp32,
+          toggleTestTag = "hud_toggle_map_repinav_btn",
+          resetTestTag = "hud_reset_esp_btn",
+        )
         Spacer(Modifier.height(8.dp))
         Row(
           modifier = Modifier.fillMaxWidth(),

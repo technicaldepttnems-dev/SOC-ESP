@@ -324,6 +324,11 @@ void loop() {
         ESP.restart();
     }
 
+    if (comms.requestReboot && millis() >= comms.rebootAtMs) {
+        delay(60);
+        ESP.restart();
+    }
+
     if (comms.otaInProgress || comms.otaFinishedOk) {
         drawOtaProgressScreen(comms.otaProgressPct, comms.otaFlashedSize,
                               comms.otaTotalSize, comms.otaStatusText, comms.otaFinishedOk);
@@ -362,74 +367,34 @@ void loop() {
         if (touchUi.currentScreen == SCR_HUD) {
             bool wantSdMap = (hudData.sdMapMode > 0 && (hudData.hasGpsPos || hudData.sdMapMode >= 3 || sdMap.usesSimulation(hudData.sdMapMode)));
             if (wantSdMap) {
-                static int32_t lastSdSpd = -1;
-                static uint16_t lastSdLim = 0xFFFF;
-                static int8_t lastSdCam = -2;
-                static uint8_t lastSdMan = 255;
-                static int32_t lastSdDist = -1;
-                static String lastSdStreet = "";
-
-                bool modeSwitched = (lastSdMapModeRendered != hudData.sdMapMode) || modeChanged;
-                bool bgDrawn = sdMap.renderBackground(tft, screenW, screenH, hudData, modeSwitched);
-                int32_t spdInt = (int32_t)roundf(max(0.0f, hudRenderer.smoothSpeed));
-                int8_t cam0 = (hudData.leftCamCount > 0) ? hudData.leftCamIcons[0] : -1;
-                bool hudDirty = bgDrawn || modeSwitched ||
-                    spdInt != lastSdSpd || hudData.speedLimit != lastSdLim ||
-                    cam0 != lastSdCam || hudData.maneuver != lastSdMan ||
-                    hudData.distValue != lastSdDist || hudData.streetVn != lastSdStreet;
-
-                if (hudDirty) {
-                    bool prevSwap = tft.getSwapBytes();
-                    tft.setSwapBytes(true);
-                    if (bgDrawn || modeSwitched || hudData.speedLimit != lastSdLim) {
-                        repinavRenderer.drawSpeedLimitBadge(tft, 36, 36, 26, hudData.speedLimit);
-                    }
-                    if (bgDrawn || modeSwitched || spdInt != lastSdSpd || hudData.speedLimit != lastSdLim) {
-                        uint8_t aLvl = HudUiRenderer::speedAlertLevel(spdInt, hudData.speedLimit);
-                        uint16_t pillBg = (aLvl == 3) ? 0xB8E3 : 0x0947;
-                        tft.fillRoundRect(screenW - 76, 8, 68, 40, 10, pillBg);
-                        tft.drawRoundRect(screenW - 76, 8, 68, 40, 10, 0xFFFF);
-                        char sBuf[12];
-                        snprintf(sBuf, sizeof(sBuf), "%ld", (long)spdInt);
-                        tft.setTextDatum(MC_DATUM);
-                        tft.setTextColor(0xFFFF, pillBg);
-                        tft.drawString(sBuf, screenW - 42, 23, 4);
-                        tft.drawString("km/h", screenW - 42, 41, 1);
-                    }
-                    if ((bgDrawn || modeSwitched || cam0 != lastSdCam) && cam0 >= 0) {
-                        gofaDrawIcon(tft, cam0, 30, screenH - 64, 38, 0x0947);
-                    }
-                    if (hudData.distValue > 0 || hudData.streetVn.length() > 0) {
-                        tft.fillRoundRect(8, screenH - 30, screenW - 16, 24, 8, 0x0947);
-                        tft.fillSmoothCircle(22, screenH - 18, 9, 0x0C49, 0x0947);
-                        repinavRenderer.drawMiniArrow(tft, 22, screenH - 18, 5, hudData.maneuver, 0xFFFF, 0x0C49);
-                        char dBuf[20];
-                        snprintf(dBuf, sizeof(dBuf), "%ld%s", (long)hudData.distValue, hudData.distUnit.c_str());
-                        String barTxt = (hudData.streetVn.length() > 0)
-                            ? (String(dBuf) + " " + hudData.streetVn)
-                            : String(dBuf);
-                        vnDrawText(tft, 36, screenH - 18, 36, screenW - 14, barTxt, 0xFFFF, 0x0947);
-                    }
-                    tft.setSwapBytes(prevSwap);
-                    lastSdSpd = spdInt;
-                    lastSdLim = hudData.speedLimit;
-                    lastSdCam = cam0;
-                    lastSdMan = hudData.maneuver;
-                    lastSdDist = hudData.distValue;
-                    lastSdStreet = hudData.streetVn;
-                    lastSdMapModeRendered = hudData.sdMapMode;
+                if (spr.created()) {
+                    spr.deleteSprite();
+                    curSprW = 0;
+                    curSprH = 0;
+                    sprIs16Bit = false;
                 }
+                bool modeSwitched = (lastSdMapModeRendered != hudData.sdMapMode) || modeChanged;
+                if (modeSwitched) {
+                    sdMap.invalidate();
+                }
+                sdMap.renderFrame(tft, screenW, screenH, hudData, hudRenderer.smoothSpeed, modeSwitched);
+                lastSdMapModeRendered = hudData.sdMapMode;
             } else if (settings.uiStyle == 1) {
                 if (lastSdMapModeRendered != 0) {
                     lastSdMapModeRendered = 0;
-                    repinavRenderer.invalidate();
+                    sdMap.releaseStrip();
                     sdMap.invalidate();
+                    repinavRenderer.invalidate();
                 }
                 if (modeChanged) repinavRenderer.invalidate();
                 repinavRenderer.render(tft, screenW, screenH, hudData,
                                        hudRenderer.smoothSpeed, settings.voiceMuted, settings.repinavBg);
             } else {
-                lastSdMapModeRendered = 0;
+                if (lastSdMapModeRendered != 0) {
+                    lastSdMapModeRendered = 0;
+                    sdMap.releaseStrip();
+                    sdMap.invalidate();
+                }
                 ensureSpriteMatchesScreen(true);
                 if (spr.created() && sprIs16Bit) {
                     hudRenderer.renderHud16(tft, spr, screenW, screenH, hudData,

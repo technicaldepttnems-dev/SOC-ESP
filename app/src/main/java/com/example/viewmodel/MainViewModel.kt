@@ -75,6 +75,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val overspeedSimActive: StateFlow<Boolean> get() = HudRuntime.overspeedSimActive
   val gofaAutoCycleActive: StateFlow<Boolean> get() = HudRuntime.gofaAutoCycleActive
   val simulatedPopup: StateFlow<GofaPopupEvent?> get() = HudRuntime.simulatedPopup
+  val espMapMode: StateFlow<Int> get() = HudRuntime.espMapMode
+  val lastNonZeroEspMapMode: StateFlow<Int> get() = HudRuntime.lastNonZeroEspMapMode
 
   fun startBleOta(uri: Uri, context: Context) = HudRuntime.startBleOta(uri, context)
   fun cancelBleOta() = HudRuntime.cancelBleOta()
@@ -144,7 +146,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     maneuver, distMeters, streetVn, etaText, remainText, miniPathFlatPx,
     lat, lon, headingDeg, zoom, sdMapMode,
   )
+  fun sendEspPosOnly(
+    lat: Double,
+    lon: Double,
+    headingDeg: Float,
+    zoom: Int,
+    sdMapMode: Int,
+  ) = HudRuntime.sendEspPosOnly(lat, lon, headingDeg, zoom, sdMapMode)
   fun stopInAppRouteToEsp() = HudRuntime.stopInAppRouteToEsp()
+  fun switchEspDisplayToRepinav() = HudRuntime.switchEspDisplayToRepinav()
+  fun switchEspDisplayToMap(
+    mode: Int = HudRuntime.lastNonZeroEspMapMode.value,
+    lat: Double? = null,
+    lon: Double? = null,
+    headingDeg: Float? = null,
+    zoom: Int = 16,
+  ) = HudRuntime.switchEspDisplayToMap(mode, lat, lon, headingDeg, zoom)
+  fun toggleEspMapRepinav() = HudRuntime.toggleEspMapRepinav()
+  fun rebootEsp32() = HudRuntime.rebootEsp32()
   fun clearPacketLog() = HudRuntime.clearPacketLog()
   fun clearToast() = HudRuntime.clearToast()
 
