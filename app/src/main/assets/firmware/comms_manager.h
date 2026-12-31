@@ -37,6 +37,7 @@ struct DeviceSettings {
     bool     bleEnabled = true;
     bool     touchEnabled = false;
     uint8_t  repinavBg = 0;    // 0 = White, 1 = Light Cyan, 2 = Dark Cyan
+    uint8_t  vehicleMode = 0;  // 0 = Motorcycle (default, VN TT38/2024), 1 = Car (raw GOFA)
     uint32_t pairPin = 243208;
 };
 
@@ -615,6 +616,7 @@ public:
         doc["vm"] = settings->voiceMuted ? 1 : 0;
         doc["tc"] = settings->touchEnabled ? 1 : 0;
         doc["rb"] = settings->repinavBg;
+        doc["vh"] = settings->vehicleMode;
         String out;
         serializeJson(doc, out);
         txChar->setValue(out.c_str());
@@ -724,6 +726,15 @@ public:
                 uint8_t rb = (uint8_t)constrain((int)doc["rb"], 0, 2);
                 if (settings->repinavBg != rb) { settings->repinavBg = rb; cfgDirty = true; }
             }
+            if (doc["vh"].is<int>()) {
+                uint8_t vh = (uint8_t)constrain((int)doc["vh"], 0, 1);
+                if (settings->vehicleMode != vh) {
+                    settings->vehicleMode = vh;
+                    hud->vehicleMode = vh;
+                    hud->speedLimit = HudData::applyVehicleSpeedLimit(hud->rawSpeedLimit, vh);
+                    cfgDirty = true;
+                }
+            }
             if (cfgDirty && onSettingsChanged) onSettingsChanged();
         } else if (strcmp(type, "cfg") == 0 && settings) {
             if (doc["th"].is<int>()) settings->theme = (uint8_t)constrain((int)doc["th"], 0, 3);
@@ -734,6 +745,12 @@ public:
             if (doc["vm"].is<int>()) settings->voiceMuted = ((int)doc["vm"] == 1);
             if (doc["tc"].is<int>()) settings->touchEnabled = ((int)doc["tc"] == 1);
             if (doc["rb"].is<int>()) settings->repinavBg = (uint8_t)constrain((int)doc["rb"], 0, 2);
+            if (doc["vh"].is<int>() && hud) {
+                uint8_t vh = (uint8_t)constrain((int)doc["vh"], 0, 1);
+                settings->vehicleMode = vh;
+                hud->vehicleMode = vh;
+                hud->speedLimit = HudData::applyVehicleSpeedLimit(hud->rawSpeedLimit, vh);
+            }
             if (onSettingsChanged) onSettingsChanged();
             needNotifyAck = true;
         } else if (strcmp(type, "ota_begin") == 0) {

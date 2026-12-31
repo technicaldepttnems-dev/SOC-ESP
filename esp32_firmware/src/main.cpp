@@ -135,6 +135,7 @@ void saveSettings() {
     prefs.putBool("bleEn", settings.bleEnabled);
     prefs.putBool("touchEn", settings.touchEnabled);
     prefs.putUChar("repinavBg", settings.repinavBg);
+    prefs.putUChar("vehMode", settings.vehicleMode);
     prefs.end();
 }
 
@@ -150,6 +151,8 @@ void loadSettings() {
     settings.bleEnabled = prefs.getBool("bleEn", true);
     settings.touchEnabled = prefs.getBool("touchEn", false);
     settings.repinavBg = constrain((int)prefs.getUChar("repinavBg", 0), 0, 2);
+    settings.vehicleMode = constrain((int)prefs.getUChar("vehMode", 0), 0, 1);
+    hudData.vehicleMode = settings.vehicleMode;
     prefs.end();
 }
 
@@ -293,6 +296,8 @@ void setup() {
             }
             applyRotation(settings.rotation);
             applyBacklight();
+            hudData.vehicleMode = settings.vehicleMode;
+            hudData.speedLimit = HudData::applyVehicleSpeedLimit(hudData.rawSpeedLimit, hudData.vehicleMode);
             repinavRenderer.invalidate();
             lastUiStyle = 255;
             saveSettings();

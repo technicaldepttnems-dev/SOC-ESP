@@ -6,19 +6,25 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.model.VehicleMode
 
 @Composable
 fun EspQuickControlsRow(
@@ -161,6 +168,76 @@ fun EspQuickControlsRow(
           Text("Hủy")
         }
       },
+    )
+  }
+}
+
+@Composable
+fun VehicleModeToggleCard(
+  vehicleMode: VehicleMode,
+  rawSpeedLimit: Int,
+  effectiveSpeedLimit: Int,
+  onSelectMode: (VehicleMode) -> Unit,
+  modifier: Modifier = Modifier,
+  testTagPrefix: String = "vehicle_mode",
+) {
+  val isMoto = vehicleMode == VehicleMode.MOTORCYCLE
+  CockpitCard(
+    borderColor = if (isMoto) {
+      MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
+    } else {
+      MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+    },
+    modifier = modifier,
+  ) {
+    SingleChoiceSegmentedButtonRow(
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      VehicleMode.entries.forEachIndexed { idx, mode ->
+        SegmentedButton(
+          selected = vehicleMode == mode,
+          onClick = { onSelectMode(mode) },
+          shape = SegmentedButtonDefaults.itemShape(
+            index = idx,
+            count = VehicleMode.entries.size,
+          ),
+          icon = {
+            Icon(
+              imageVector = if (mode == VehicleMode.MOTORCYCLE) {
+                Icons.Rounded.TwoWheeler
+              } else {
+                Icons.Rounded.DirectionsCar
+              },
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+          },
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("${testTagPrefix}_${mode.name.lowercase()}"),
+        ) {
+          Text(
+            text = mode.label,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+      }
+    }
+    Spacer(Modifier.height(6.dp))
+    val subtitle = when {
+      isMoto && rawSpeedLimit > 0 && effectiveSpeedLimit != rawSpeedLimit ->
+        "GOFA báo $rawSpeedLimit → giới hạn Xe máy $effectiveSpeedLimit km/h (TT 38/2024)"
+      isMoto ->
+        "Quy định Xe máy VN (TT 38/2024): ≤70 giữ nguyên • 80→60 • ≥90→70 km/h"
+      else ->
+        "Chế độ Ô tô: lấy nguyên tốc độ tối đa như GOFA hiển thị"
+    }
+    Text(
+      text = subtitle,
+      style = MaterialTheme.typography.labelSmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
   }
 }

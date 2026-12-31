@@ -27,6 +27,7 @@ import com.example.model.OtaState
 import com.example.model.PacketLogEntry
 import com.example.model.PinoutRow
 import com.example.model.RoadSignType
+import com.example.model.VehicleMode
 import com.example.runtime.HudRuntime
 import com.example.service.ListenerStatus
 import com.example.ui.components.GofaPopupEvent
@@ -193,4 +194,5 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun updateKeepAwake(enabled: Boolean) = HudRuntime.updateKeepAwake(enabled)
   fun updateAutoSync(enabled: Boolean) = HudRuntime.updateAutoSync(enabled)
   fun updateAutoReadNotifications(enabled: Boolean) = HudRuntime.updateAutoReadNotifications(enabled)
+  fun setVehicleMode(mode: VehicleMode) = HudRuntime.setVehicleMode(mode)
 }

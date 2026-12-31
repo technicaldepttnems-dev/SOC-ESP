@@ -64,7 +64,16 @@ struct HudData {
     float    distProgress = 0.0f; // 0..1
     float    speed = 0.0f;
     String   speedUnit = "km/h";
-    uint16_t speedLimit = 60;     // Max allowed speed (0 = unknown)
+    uint16_t speedLimit = 60;     // Effective max allowed speed (capped for motorcycle mode)
+    uint16_t rawSpeedLimit = 60;  // Unmodified speed limit reported by GOFA (car)
+    uint8_t  vehicleMode = 0;     // 0 = Motorcycle (VN TT 38/2024), 1 = Car (raw GOFA)
+
+    static inline uint16_t applyVehicleSpeedLimit(uint16_t gofaLimit, uint8_t vehMode) {
+        if (gofaLimit == 0 || vehMode == 1) return gofaLimit;
+        if (gofaLimit >= 90) return 70; // Ngoai KDC duong doi / cao toc -> 70 km/h
+        if (gofaLimit >= 80) return 60; // Ngoai KDC 2 chieu / 1 lan -> 60 km/h
+        return gofaLimit;
+    }
     uint8_t  roadSign = 0;        // Non-camera RoadSignCode (0, 3..15)
     int32_t  signDist = 0;        // Distance to road sign in meters (0 = hidden)
     uint8_t  cameraAlert = 0;     // 0=NONE, 1=SPEED_CAM, 2=RED_LIGHT_CAM

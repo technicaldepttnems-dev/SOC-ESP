@@ -36,6 +36,7 @@ import com.example.model.OtaState
 import com.example.model.PacketLogEntry
 import com.example.model.RepinavBgMode
 import com.example.model.RoadSignType
+import com.example.model.VehicleMode
 import com.example.service.HudSyncService
 import com.example.service.RepinavBubble
 import com.example.service.ListenerStatus
@@ -205,8 +206,9 @@ object HudRuntime {
     scope.launch {
       prefsRepo.settingsFlow.collect { stored ->
         _settings.value = stored
-        _hudState.update {
-          it.copy(
+        val vehMode = VehicleMode.fromCode(stored.vehicleModeCode)
+        _hudState.update { cur ->
+          cur.copy(
             speedUnit = if (stored.useMph) "mph" else "km/h",
             distanceUnit = if (stored.useImperialDist) "ft" else "m",
             themePreset = HudThemePreset.fromCode(stored.hudThemeCode),
@@ -217,6 +219,8 @@ object HudRuntime {
             voiceMuted = stored.hudVoiceMuted,
             touchEnabled = stored.hudTouchEnabled,
             repinavBg = RepinavBgMode.fromCode(stored.repinavBgCode),
+            vehicleMode = vehMode,
+            speedLimit = vehMode.applySpeedLimit(cur.rawSpeedLimit),
           )
         }
         voiceSpeaker.setMuted(stored.hudVoiceMuted)
@@ -422,8 +426,10 @@ object HudRuntime {
           val vm = obj.optInt("vm", if (_hudState.value.voiceMuted) 1 else 0) == 1
           val tc = obj.optInt("tc", if (_hudState.value.touchEnabled) 1 else 0) == 1
           val rb = obj.optInt("rb", _hudState.value.repinavBg.code)
-          _hudState.update {
-            it.copy(
+          val vh = obj.optInt("vh", _hudState.value.vehicleMode.code).coerceIn(0, 1)
+          val vehMode = VehicleMode.fromCode(vh)
+          _hudState.update { cur ->
+            cur.copy(
               themePreset = HudThemePreset.fromCode(th),
               brightness = br,
               rotation = rt,
@@ -432,6 +438,8 @@ object HudRuntime {
               voiceMuted = vm,
               touchEnabled = tc,
               repinavBg = RepinavBgMode.fromCode(rb),
+              vehicleMode = vehMode,
+              speedLimit = vehMode.applySpeedLimit(cur.rawSpeedLimit),
             )
           }
           voiceSpeaker.setMuted(vm)
@@ -439,6 +447,7 @@ object HudRuntime {
           prefsRepo.updateHudLayout(ui, vm)
           prefsRepo.updateHudTouchEnabled(tc)
           prefsRepo.updateRepinavBg(rb)
+          prefsRepo.updateVehicleMode(vh)
         }
       }
     }
@@ -542,6 +551,25 @@ object HudRuntime {
     scope.launch { prefsRepo.updateSpeedOffset(band, value) }
   }
 
+  fun setVehicleMode(mode: VehicleMode) {
+    _hudState.update { cur ->
+      cur.copy(
+        vehicleMode = mode,
+        speedLimit = mode.applySpeedLimit(cur.rawSpeedLimit),
+      )
+    }
+    scope.launch { prefsRepo.updateVehicleMode(mode.code) }
+    sendConfigCommand()
+    if (_hudState.value.gofaSimActive) {
+      sendGofaSimCommand()
+    }
+    _toastMessage.value = if (mode == VehicleMode.MOTORCYCLE) {
+      "Chế độ Xe máy: giới hạn tốc độ theo TT 38/2024 (80→60, ≥90→70)"
+    } else {
+      "Chế độ Ô tô: lấy nguyên tốc độ tối đa từ GOFA"
+    }
+  }
+
   /** Gọi khi Gofa được mở lại: chạy lại dịch vụ nền + bong bóng sau khi đã bấm Dừng. */
   fun resumeForGofa(context: Context) {
     init(context)
@@ -629,7 +657,13 @@ object HudRuntime {
   }
 
   fun setSpeedLimit(limit: Int) {
-    _hudState.update { it.copy(speedLimit = limit.coerceIn(0, 200)) }
+    val raw = limit.coerceIn(0, 200)
+    _hudState.update { cur ->
+      cur.copy(
+        rawSpeedLimit = raw,
+        speedLimit = cur.vehicleMode.applySpeedLimit(raw),
+      )
+    }
     pushHudNow(silent = true)
   }
 
@@ -688,19 +722,25 @@ object HudRuntime {
     val limits = listOf(30, 40, 50, 60, 70, 80, 90, 100, 120)
     var nextLimit = limits[simLimitIdx % limits.size]
     simLimitIdx++
-    if (nextLimit == _hudState.value.speedLimit) {
+    if (nextLimit == _hudState.value.rawSpeedLimit) {
       nextLimit = limits[simLimitIdx % limits.size]
       simLimitIdx++
     }
-    val iconId = GofaIcons.speedIcon(nextLimit)
+    val mode = _hudState.value.vehicleMode
+    val effectiveLimit = mode.applySpeedLimit(nextLimit)
+    val iconId = GofaIcons.speedIcon(effectiveLimit)
     customSpeedActive = false
     lastExternalAlertMs = System.currentTimeMillis()
-    _hudState.update { it.copy(speedLimit = nextLimit, gofaSimActive = true) }
+    _hudState.update { it.copy(rawSpeedLimit = nextLimit, speedLimit = effectiveLimit, gofaSimActive = true) }
     if (iconId >= 0) {
       _simulatedPopup.value = GofaPopupEvent(iconId = iconId, distanceMeters = 0)
     }
     sendGofaSimCommand()
-    _toastMessage.value = "Mô phỏng biển tốc độ $nextLimit ${_hudState.value.speedUnit}"
+    _toastMessage.value = if (effectiveLimit != nextLimit) {
+      "Mô phỏng GOFA $nextLimit → Xe máy giới hạn $effectiveLimit ${_hudState.value.speedUnit}"
+    } else {
+      "Mô phỏng biển tốc độ $effectiveLimit ${_hudState.value.speedUnit}"
+    }
   }
 
   fun simulateCameraPopup() {
@@ -737,9 +777,15 @@ object HudRuntime {
   }
 
   fun setSimSpeedLimit(limit: Int) {
-    val l = limit.coerceIn(0, 120)
+    val raw = limit.coerceIn(0, 120)
     customSpeedActive = false
-    _hudState.update { it.copy(speedLimit = l, gofaSimActive = true) }
+    _hudState.update { cur ->
+      cur.copy(
+        rawSpeedLimit = raw,
+        speedLimit = cur.vehicleMode.applySpeedLimit(raw),
+        gofaSimActive = true,
+      )
+    }
     sendGofaSimCommand()
   }
 
@@ -804,7 +850,9 @@ object HudRuntime {
         val lc = listOf(GofaSimBadge(24, 250)) // cam_speed BIG on left
         _hudState.update {
           it.copy(
-            speedValue = 54, speedLimit = 60,
+            speedValue = 54,
+            rawSpeedLimit = 60,
+            speedLimit = it.vehicleMode.applySpeedLimit(60),
             rightSigns = rs, leftCameras = lc,
             signIcon = 3, roadSign = GofaIcons.signType(3), signDistanceMeters = 300,
             camIcon = 24, cameraAlert = RoadSignType.SPEED_CAM, cameraDistanceMeters = 250,
@@ -818,7 +866,9 @@ object HudRuntime {
         val lc = listOf(GofaSimBadge(25, 180)) // cam_redlight
         _hudState.update {
           it.copy(
-            speedValue = 48, speedLimit = 50,
+            speedValue = 48,
+            rawSpeedLimit = 50,
+            speedLimit = it.vehicleMode.applySpeedLimit(50),
             rightSigns = rs, leftCameras = lc,
             signIcon = 9, roadSign = GofaIcons.signType(9), signDistanceMeters = 200,
             camIcon = 25, cameraAlert = RoadSignType.RED_LIGHT_CAM, cameraDistanceMeters = 180,
@@ -832,7 +882,9 @@ object HudRuntime {
         val lc = listOf(GofaSimBadge(24, 200), GofaSimBadge(25, 350)) // cam_speed + cam_redlight
         _hudState.update {
           it.copy(
-            speedValue = 62, speedLimit = 50,
+            speedValue = 62,
+            rawSpeedLimit = 50,
+            speedLimit = it.vehicleMode.applySpeedLimit(50),
             rightSigns = rs, leftCameras = lc,
             signIcon = 2, roadSign = GofaIcons.signType(2), signDistanceMeters = 150,
             camIcon = 24, cameraAlert = RoadSignType.SPEED_CAM, cameraDistanceMeters = 200,
@@ -879,7 +931,8 @@ object HudRuntime {
         _hudState.update {
           it.copy(
             speedValue = st.spd,
-            speedLimit = st.lim,
+            rawSpeedLimit = st.lim,
+            speedLimit = it.vehicleMode.applySpeedLimit(st.lim),
             rightSigns = st.rs,
             leftCameras = st.lc,
             signIcon = r0?.iconId ?: -1,
@@ -1080,6 +1133,7 @@ object HudRuntime {
       var nextCamDist = current.cameraDistanceMeters
       var nextSign = current.roadSign
       var nextSignDist = current.signDistanceMeters
+      var nextRawLimit = current.rawSpeedLimit
       var nextLimit = current.speedLimit
 
       if (bestCam != null) {
@@ -1113,8 +1167,10 @@ object HudRuntime {
 
       if (bestSpeed != null) {
         val (pt, _) = bestSpeed!!
-        if (nextLimit != pt.speedLimit) changed = true
-        nextLimit = pt.speedLimit
+        val eff = current.vehicleMode.applySpeedLimit(pt.speedLimit)
+        if (nextLimit != eff) changed = true
+        nextRawLimit = pt.speedLimit
+        nextLimit = eff
         customSpeedActive = true
       } else if (customSpeedActive && !externalFresh) {
         customSpeedActive = false
@@ -1127,6 +1183,7 @@ object HudRuntime {
         cameraDistanceMeters = nextCamDist,
         roadSign = nextSign,
         signDistanceMeters = nextSignDist,
+        rawSpeedLimit = nextRawLimit,
         speedLimit = nextLimit,
       )
     }
@@ -1303,6 +1360,7 @@ object HudRuntime {
       put("vm", if (h.voiceMuted) 1 else 0)
       put("tc", if (h.touchEnabled) 1 else 0)
       put("rb", h.repinavBg.code)
+      put("vh", h.vehicleMode.code)
     }.toString()
     sendRawPayload(json, silent = true)
   }
@@ -1321,6 +1379,7 @@ object HudRuntime {
       put("vm", if (h.voiceMuted) 1 else 0)
       put("tc", if (h.touchEnabled) 1 else 0)
       put("rb", h.repinavBg.code)
+      put("vh", h.vehicleMode.code)
     }.toString()
     sendRawPayload(json, silent = true)
   }
@@ -1398,6 +1457,7 @@ object HudRuntime {
       put("vm", if (h.voiceMuted) 1 else 0)
       put("tc", if (h.touchEnabled) 1 else 0)
       put("rb", h.repinavBg.code)
+      put("vh", h.vehicleMode.code)
     }.toString()
     sendRawPayload(navJson, silent = true)
 

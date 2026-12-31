@@ -218,6 +218,31 @@ data class GofaSimBadge(
   val distanceMeters: Int = 0,
 )
 
+enum class VehicleMode(val code: Int, val label: String) {
+  MOTORCYCLE(0, "Xe máy"),
+  CAR(1, "Ô tô");
+
+  /**
+   * Quy đổi tốc độ tối đa GOFA (ô tô con) sang quy định xe mô tô / xe máy VN
+   * (Thông tư 38/2024/TT-BGTVT):
+   * - <= 70 km/h: giữ nguyên (30, 40, 50, 60, 70)
+   * - 80 km/h (ngoài KDC, đường 2 chiều / 1 làn): giới hạn 60 km/h
+   * - >= 90 km/h (ngoài KDC đường đôi / cao tốc): giới hạn tối đa 70 km/h
+   */
+  fun applySpeedLimit(gofaLimit: Int): Int {
+    if (gofaLimit <= 0 || this == CAR) return gofaLimit
+    return when {
+      gofaLimit >= 90 -> 70
+      gofaLimit >= 80 -> 60
+      else -> gofaLimit
+    }
+  }
+
+  companion object {
+    fun fromCode(code: Int): VehicleMode = if (code == 1) CAR else MOTORCYCLE
+  }
+}
+
 data class HudState(
   val maneuver: ManeuverType = ManeuverType.STRAIGHT,
   val distanceValue: Int = 0,
@@ -226,6 +251,8 @@ data class HudState(
   val speedValue: Int = 0,
   val speedUnit: String = "km/h",
   val speedLimit: Int = 60,
+  val rawSpeedLimit: Int = 60,
+  val vehicleMode: VehicleMode = VehicleMode.MOTORCYCLE,
   val roadSign: RoadSignType = RoadSignType.NONE,
   val signDistanceMeters: Int = 0,
   val cameraAlert: RoadSignType = RoadSignType.NONE,
@@ -287,6 +314,7 @@ data class HudState(
       put("vm", if (voiceMuted) 1 else 0)
       put("tc", if (touchEnabled) 1 else 0)
       put("rb", repinavBg.code)
+      put("vh", vehicleMode.code)
       put("cl", clockText)
     }.toString()
   }
@@ -314,6 +342,7 @@ data class HudState(
       put("vm", if (voiceMuted) 1 else 0)
       put("tc", if (touchEnabled) 1 else 0)
       put("rb", repinavBg.code)
+      put("vh", vehicleMode.code)
     }.toString()
   }
 }

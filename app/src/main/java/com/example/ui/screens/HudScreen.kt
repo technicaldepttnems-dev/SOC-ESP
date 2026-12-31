@@ -110,6 +110,7 @@ import com.example.ui.components.GofaSimulatorCard
 import com.example.ui.components.RepinavHudContent
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
+import com.example.ui.components.VehicleModeToggleCard
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.SpaceGroteskFont
 import com.example.viewmodel.MainViewModel
@@ -380,6 +381,17 @@ fun HudScreen(
             Text("${hud.rotation * 90}°")
           }
         }
+      }
+
+      // Vehicle Mode (Motorcycle default vs Car)
+      item {
+        VehicleModeToggleCard(
+          vehicleMode = hud.vehicleMode,
+          rawSpeedLimit = hud.rawSpeedLimit,
+          effectiveSpeedLimit = hud.speedLimit,
+          onSelectMode = viewModel::setVehicleMode,
+          testTagPrefix = "hud_vehicle_mode",
+        )
       }
 
       // Live Telemetry Row (Speed / Max Speed Limit / GPS Accuracy)

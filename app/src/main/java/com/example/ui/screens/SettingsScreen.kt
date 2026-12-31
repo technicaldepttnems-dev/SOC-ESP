@@ -42,6 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.BubbleSettingsCard
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.VehicleModeToggleCard
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.viewmodel.MainViewModel
@@ -52,6 +53,7 @@ fun SettingsScreen(
   onDestinationPicked: () -> Unit,
 ) {
   val settings by viewModel.settings.collectAsStateWithLifecycle()
+  val hud by viewModel.hudState.collectAsStateWithLifecycle()
 
   Box(
     modifier = Modifier
@@ -81,6 +83,15 @@ fun SettingsScreen(
         }
       }
 
+      item {
+        VehicleModeToggleCard(
+          vehicleMode = hud.vehicleMode,
+          rawSpeedLimit = hud.rawSpeedLimit,
+          effectiveSpeedLimit = hud.speedLimit,
+          onSelectMode = viewModel::setVehicleMode,
+          testTagPrefix = "settings_vehicle_mode",
+        )
+      }
       item { BubbleSettingsCard() }
       item {
         CockpitCard {

@@ -40,6 +40,7 @@ data class StoredSettings(
   val hudVoiceMuted: Boolean = false,
   val hudTouchEnabled: Boolean = false,
   val repinavBgCode: Int = 0,
+  val vehicleModeCode: Int = 0, // 0 = Xe máy (default), 1 = Ô tô
   val autoReadNotifications: Boolean = true,
   val customAlertsEnabled: Boolean = true,
   val recentDestinations: List<DestinationTarget> = emptyList(),
@@ -67,6 +68,7 @@ class PreferencesRepository(private val context: Context) {
     val HUD_VOICE_MUTED = booleanPreferencesKey("hud_voice_muted")
     val HUD_TOUCH_ENABLED = booleanPreferencesKey("hud_touch_enabled")
     val REPINAV_BG = intPreferencesKey("repinav_bg")
+    val VEHICLE_MODE = intPreferencesKey("vehicle_mode")
     val AUTO_READ_NOTIFS = booleanPreferencesKey("auto_read_notifs")
     val CUSTOM_ALERTS_ENABLED = booleanPreferencesKey("custom_alerts_enabled")
     val RECENT_DESTS = stringPreferencesKey("recent_dests")
@@ -96,6 +98,7 @@ class PreferencesRepository(private val context: Context) {
       hudVoiceMuted = prefs[Keys.HUD_VOICE_MUTED] ?: false,
       hudTouchEnabled = prefs[Keys.HUD_TOUCH_ENABLED] ?: false,
       repinavBgCode = (prefs[Keys.REPINAV_BG] ?: 0).coerceIn(0, 2),
+      vehicleModeCode = (prefs[Keys.VEHICLE_MODE] ?: 0).coerceIn(0, 1),
       autoReadNotifications = prefs[Keys.AUTO_READ_NOTIFS] ?: true,
       customAlertsEnabled = prefs[Keys.CUSTOM_ALERTS_ENABLED] ?: true,
       recentDestinations = decodeDestinations(prefs[Keys.RECENT_DESTS]),
@@ -175,6 +178,12 @@ class PreferencesRepository(private val context: Context) {
   suspend fun updateRepinavBg(code: Int) {
     context.cydDataStore.edit {
       it[Keys.REPINAV_BG] = code.coerceIn(0, 2)
+    }
+  }
+
+  suspend fun updateVehicleMode(code: Int) {
+    context.cydDataStore.edit {
+      it[Keys.VEHICLE_MODE] = code.coerceIn(0, 1)
     }
   }
 

@@ -553,7 +553,10 @@ public:
 
                 if (lastPos1 > 0) {
                     uint16_t lim = speedLimitFromGofaId(lastPos1);
-                    if (lim > 0) hud->speedLimit = lim;
+                    if (lim > 0) {
+                        hud->rawSpeedLimit = lim;
+                        hud->speedLimit = HudData::applyVehicleSpeedLimit(lim, hud->vehicleMode);
+                    }
                 }
                 hud->leftCamCount = 0;
                 hud->rightSignCount = 0;
