@@ -171,6 +171,8 @@ fun InteractiveMapCanvas(
   destination: GeoPoint?,
   activeRoute: RouteResult?,
   tileBitmaps: Map<TileKey, Bitmap>,
+  overlayRoadBitmaps: Map<TileKey, Bitmap> = emptyMap(),
+  overlayLabelBitmaps: Map<TileKey, Bitmap> = emptyMap(),
   buildings: List<BuildingFootprint>,
   tileRadiusX: Int,
   tileRadiusY: Int,
@@ -324,6 +326,10 @@ fun InteractiveMapCanvas(
           val ok = tileMatrix.setPolyToPoly(srcQuad, 0, dstQuad, 0, 4)
           if (ok) {
             nc.drawBitmap(bmp, tileMatrix, tilePaint)
+            if (layerMode == MapLayerMode.SATELLITE) {
+              overlayRoadBitmaps[key]?.let { nc.drawBitmap(it, tileMatrix, tilePaint) }
+              overlayLabelBitmaps[key]?.let { nc.drawBitmap(it, tileMatrix, tilePaint) }
+            }
           }
         }
       }
@@ -344,93 +350,129 @@ fun InteractiveMapCanvas(
       )
     }
 
-    // 4. Route polyline (slightly elevated shadow ribbon in 3D!) + slender directional chevrons
+    // 4. Google Maps-style split route ribbon: silver-grey behind vehicle, electric royal-blue ahead (no chevrons)
+    val (vxRoute, vyRoute) = WebMercator.latLonToTileFrac(vehiclePoint.lat, vehiclePoint.lon, zoom)
+    val vgxRoute = ((vxRoute - centerTileX) * tilePx).toFloat()
+    val vgyRoute = ((vyRoute - centerTileY) * tilePx).toFloat()
+    val vScreenProj = proj.projectGround(vgxRoute, vgyRoute, elevPx = if (is3DMode) 2.5f else 0f)
+
     if (activeRoute != null && activeRoute.points.size >= 2) {
-      val routePath = Path()
-      val shadowPath = Path()
-      val screenPts = ArrayList<Offset>(activeRoute.points.size)
-      var started = false
-      for (pt in activeRoute.points) {
-        val (tx, ty) = WebMercator.latLonToTileFrac(pt.lat, pt.lon, zoom)
-        val gx = ((tx - centerTileX) * tilePx).toFloat()
-        val gy = ((ty - centerTileY) * tilePx).toFloat()
-        val gp = proj.projectGround(gx, gy, elevPx = if (is3DMode) 2.5f else 0f) ?: continue
-        val sp = if (is3DMode) proj.projectGround(gx, gy, elevPx = 0f) else gp
-        screenPts.add(Offset(gp.x, gp.y))
-        if (!started) {
-          routePath.moveTo(gp.x, gp.y)
-          if (sp != null) shadowPath.moveTo(sp.x, sp.y)
-          started = true
-        } else {
-          routePath.lineTo(gp.x, gp.y)
-          if (sp != null) shadowPath.lineTo(sp.x, sp.y)
+      val pts = activeRoute.points
+      // Find closest segment to the vehicle so behind vs. ahead splits accurately under the puck
+      var bestSeg = 0
+      var bestT = 0.0
+      var bestDistSq = Double.MAX_VALUE
+      val cosLat = cos(Math.toRadians(vehiclePoint.lat)).coerceAtLeast(0.1)
+      for (i in 0 until pts.lastIndex) {
+        val a = pts[i]
+        val b = pts[i + 1]
+        val ax = (a.lon - vehiclePoint.lon) * 111_320.0 * cosLat
+        val ay = (a.lat - vehiclePoint.lat) * 111_320.0
+        val bx = (b.lon - vehiclePoint.lon) * 111_320.0 * cosLat
+        val by = (b.lat - vehiclePoint.lat) * 111_320.0
+        val dx = bx - ax
+        val dy = by - ay
+        val lenSq = dx * dx + dy * dy
+        val t = if (lenSq > 0.0) (-(ax * dx + ay * dy) / lenSq).coerceIn(0.0, 1.0) else 0.0
+        val px = ax + t * dx
+        val py = ay + t * dy
+        val dSq = px * px + py * py
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq
+          bestSeg = i
+          bestT = t
         }
       }
-      if (started) {
-        if (is3DMode) {
-          drawPath(
-            path = shadowPath,
-            color = Color.Black.copy(alpha = 0.28f),
-            style = Stroke(width = 14f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-          )
-        }
-        drawPath(
-          path = routePath,
-          color = Color.White.copy(alpha = 0.94f),
-          style = Stroke(width = if (is3DMode) 11.5f else 10.5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-        drawPath(
-          path = routePath,
-          color = if (is3DMode) Color(0xFF00A6FB) else Color(0xFF0284C7),
-          style = Stroke(width = if (is3DMode) 7.5f else 6.8f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
 
-        // Slender crisp white direction chevrons spaced smoothly along the route
-        var distAcc = 24f
-        val spacing = if (is3DMode) 68f else 62f
-        val wing = if (is3DMode) 6.5f else 5.8f
-        for (i in 0 until screenPts.lastIndex) {
-          val p0 = screenPts[i]
-          val p1 = screenPts[i + 1]
-          val dx = p1.x - p0.x
-          val dy = p1.y - p0.y
-          val segLen = sqrt(dx * dx + dy * dy)
-          if (segLen < 6f) continue
-          val ux = dx / segLen
-          val uy = dy / segLen
-          var pos = spacing - distAcc
-          while (pos <= segLen) {
-            if (pos >= 0f) {
-              val cx = p0.x + ux * pos
-              val cy = p0.y + uy * pos
-              if (cx >= -16f && cx <= size.width + 16f && cy >= proj.horizonY && cy <= size.height + 16f) {
-                val tipX = cx + ux * (wing * 0.65f)
-                val tipY = cy + uy * (wing * 0.65f)
-                val lx = cx + (-ux * 0.55f - uy * 0.78f) * wing
-                val ly = cy + (-uy * 0.55f + ux * 0.78f) * wing
-                val rx = cx + (-ux * 0.55f + uy * 0.78f) * wing
-                val ry = cy + (-uy * 0.55f - ux * 0.78f) * wing
-                val chev = Path().apply {
-                  moveTo(lx, ly)
-                  lineTo(tipX, tipY)
-                  lineTo(rx, ry)
-                }
-                drawPath(
-                  path = chev,
-                  color = Color.Black.copy(alpha = 0.25f),
-                  style = Stroke(width = 4.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                )
-                drawPath(
-                  path = chev,
-                  color = Color.White,
-                  style = Stroke(width = 2.4f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                )
-              }
-            }
-            pos += spacing
+      val splitGeo = if (bestDistSq < 60.0 * 60.0) {
+        val a = pts[bestSeg]
+        val b = pts[bestSeg + 1]
+        GeoPoint(
+          lat = a.lat + (b.lat - a.lat) * bestT,
+          lon = a.lon + (b.lon - a.lon) * bestT,
+        )
+      } else {
+        null
+      }
+
+      val traveledPath = Path()
+      val upcomingPath = Path()
+      var traveledStarted = false
+      var upcomingStarted = false
+
+      if (splitGeo != null) {
+        // Traveled portion: 0..bestSeg -> splitGeo
+        for (i in 0..bestSeg) {
+          val (tx, ty) = WebMercator.latLonToTileFrac(pts[i].lat, pts[i].lon, zoom)
+          val gp = proj.projectGround(((tx - centerTileX) * tilePx).toFloat(), ((ty - centerTileY) * tilePx).toFloat(), elevPx = if (is3DMode) 2.5f else 0f) ?: continue
+          if (!traveledStarted) {
+            traveledPath.moveTo(gp.x, gp.y)
+            traveledStarted = true
+          } else {
+            traveledPath.lineTo(gp.x, gp.y)
           }
-          distAcc = (distAcc + segLen) % spacing
         }
+        val (stx, sty) = WebMercator.latLonToTileFrac(splitGeo.lat, splitGeo.lon, zoom)
+        val splitProj = proj.projectGround(((stx - centerTileX) * tilePx).toFloat(), ((sty - centerTileY) * tilePx).toFloat(), elevPx = if (is3DMode) 2.5f else 0f)
+        if (splitProj != null) {
+          if (traveledStarted) traveledPath.lineTo(splitProj.x, splitProj.y)
+          upcomingPath.moveTo(splitProj.x, splitProj.y)
+          upcomingStarted = true
+        }
+        // Upcoming portion: bestSeg+1..lastIndex
+        for (i in (bestSeg + 1)..pts.lastIndex) {
+          val (tx, ty) = WebMercator.latLonToTileFrac(pts[i].lat, pts[i].lon, zoom)
+          val gp = proj.projectGround(((tx - centerTileX) * tilePx).toFloat(), ((ty - centerTileY) * tilePx).toFloat(), elevPx = if (is3DMode) 2.5f else 0f) ?: continue
+          if (!upcomingStarted) {
+            upcomingPath.moveTo(gp.x, gp.y)
+            upcomingStarted = true
+          } else {
+            upcomingPath.lineTo(gp.x, gp.y)
+          }
+        }
+      } else {
+        for (pt in pts) {
+          val (tx, ty) = WebMercator.latLonToTileFrac(pt.lat, pt.lon, zoom)
+          val gp = proj.projectGround(((tx - centerTileX) * tilePx).toFloat(), ((ty - centerTileY) * tilePx).toFloat(), elevPx = if (is3DMode) 2.5f else 0f) ?: continue
+          if (!upcomingStarted) {
+            upcomingPath.moveTo(gp.x, gp.y)
+            upcomingStarted = true
+          } else {
+            upcomingPath.lineTo(gp.x, gp.y)
+          }
+        }
+        // Suppress unused warning
+        if (vScreenProj != null && !upcomingStarted) {
+          upcomingPath.moveTo(vScreenProj.x, vScreenProj.y)
+        }
+      }
+
+      // Draw traveled segment first (muted silver-grey with crisp dark casing)
+      if (traveledStarted) {
+        drawPath(
+          path = traveledPath,
+          color = Color(0xFF334155).copy(alpha = 0.88f),
+          style = Stroke(width = 16f, cap = StrokeCap.Butt, join = StrokeJoin.Round),
+        )
+        drawPath(
+          path = traveledPath,
+          color = Color(0xFFC9CED4),
+          style = Stroke(width = 11.5f, cap = StrokeCap.Butt, join = StrokeJoin.Round),
+        )
+      }
+
+      // Draw upcoming segment boldly on top (electric royal-blue / indigo with dark navy casing)
+      if (upcomingStarted) {
+        drawPath(
+          path = upcomingPath,
+          color = Color(0xFF0F123D),
+          style = Stroke(width = 17f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+        drawPath(
+          path = upcomingPath,
+          color = Color(0xFF3B1DF5),
+          style = Stroke(width = 12f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
       }
     }
 
@@ -472,60 +514,54 @@ fun InteractiveMapCanvas(
       }
     }
 
-    // 7. Vehicle navigation puck & directional 3D arrow
+    // 7. Google Maps-style vehicle puck: solid white circle disc + crisp solid royal-blue dart arrow
     val (vx, vy) = WebMercator.latLonToTileFrac(vehiclePoint.lat, vehiclePoint.lon, zoom)
     val vgx = ((vx - centerTileX) * tilePx).toFloat()
     val vgy = ((vy - centerTileY) * tilePx).toFloat()
     val vCenter = proj.projectGround(vgx, vgy, elevPx = if (is3DMode) 3f else 0f)
     if (vCenter != null) {
-      // Build arrow corners on ground plane oriented along vehicleHeading
+      val puckRadius = if (is3DMode) 28f else 25f
+      // Soft drop shadow beneath the white disc
+      drawCircle(
+        color = Color.Black.copy(alpha = 0.26f),
+        radius = puckRadius + 1.5f,
+        center = Offset(vCenter.x, vCenter.y + 2.5f),
+      )
+      // Solid crisp white circular puck
+      drawCircle(
+        color = Color.White.copy(alpha = 0.96f),
+        radius = puckRadius,
+        center = Offset(vCenter.x, vCenter.y),
+      )
+      drawCircle(
+        color = Color(0xFFD5DCE4),
+        radius = puckRadius,
+        center = Offset(vCenter.x, vCenter.y),
+        style = Stroke(width = 1.2f),
+      )
+
+      // Solid royal-blue navigation arrow dart centered inside the white puck
       val headRad = Math.toRadians(vehicleHeading.toDouble())
       val fX = sin(headRad).toFloat()
       val fY = -cos(headRad).toFloat()
       val rX = cos(headRad).toFloat()
       val rY = sin(headRad).toFloat()
-      val sizeMul = if (is3DMode) 1.25f else 1.0f
+      val arrowScale = if (is3DMode) 1.08f else 1.0f
 
-      val tip = proj.projectGround(vgx + fX * 26f * sizeMul, vgy + fY * 26f * sizeMul, elevPx = if (is3DMode) 6f else 0f)
-      val right = proj.projectGround(vgx - fX * 13f * sizeMul + rX * 10.5f * sizeMul, vgy - fY * 13f * sizeMul + rY * 10.5f * sizeMul, elevPx = if (is3DMode) 5f else 0f)
-      val tail = proj.projectGround(vgx - fX * 5.5f * sizeMul, vgy - fY * 5.5f * sizeMul, elevPx = if (is3DMode) 5f else 0f)
-      val left = proj.projectGround(vgx - fX * 13f * sizeMul - rX * 10.5f * sizeMul, vgy - fY * 13f * sizeMul - rY * 10.5f * sizeMul, elevPx = if (is3DMode) 5f else 0f)
+      val tip = proj.projectGround(vgx + fX * 16.5f * arrowScale, vgy + fY * 16.5f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
+      val right = proj.projectGround(vgx - fX * 11.5f * arrowScale + rX * 11.5f * arrowScale, vgy - fY * 11.5f * arrowScale + rY * 11.5f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
+      val tail = proj.projectGround(vgx - fX * 6.0f * arrowScale, vgy - fY * 6.0f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
+      val left = proj.projectGround(vgx - fX * 11.5f * arrowScale - rX * 11.5f * arrowScale, vgy - fY * 11.5f * arrowScale - rY * 11.5f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
 
-      // Subtle airy halo ring under slender arrow dart
-      drawCircle(
-        color = Color(0xFF0EA5E9).copy(alpha = 0.16f),
-        radius = if (is3DMode) 30f else 25f,
-        center = Offset(vCenter.x, vCenter.y),
-      )
-      drawCircle(
-        color = Color.White.copy(alpha = 0.70f),
-        radius = if (is3DMode) 24f else 20f,
-        center = Offset(vCenter.x, vCenter.y),
-        style = Stroke(width = 1.6f),
-      )
       if (tip != null && right != null && tail != null && left != null) {
-        val leftHalf = Path().apply {
-          moveTo(tip.x, tip.y)
-          lineTo(tail.x, tail.y)
-          lineTo(left.x, left.y)
-          close()
-        }
-        val rightHalf = Path().apply {
-          moveTo(tip.x, tip.y)
-          lineTo(right.x, right.y)
-          lineTo(tail.x, tail.y)
-          close()
-        }
-        val outline = Path().apply {
+        val dart = Path().apply {
           moveTo(tip.x, tip.y)
           lineTo(right.x, right.y)
           lineTo(tail.x, tail.y)
           lineTo(left.x, left.y)
           close()
         }
-        drawPath(path = leftHalf, color = Color(0xFF0EA5E9))
-        drawPath(path = rightHalf, color = Color(0xFF0369A1))
-        drawPath(path = outline, color = Color.White, style = Stroke(width = 2.6f, join = StrokeJoin.Round))
+        drawPath(path = dart, color = Color(0xFF165DFC))
       }
     }
   }

@@ -55,6 +55,7 @@ public:
     int32_t  lastDist    = -1;
     String   lastDistU   = "";
     String   lastStreet  = "";
+    String   lastEta     = "";
     unsigned long lastDrawMs = 0;
 
     // Strip double-buffer (allocated lazily only in map mode, freed when leaving!)
@@ -73,6 +74,7 @@ public:
         lastMan = 255;
         lastDist = -1;
         lastStreet = "";
+        lastEta = "";
         lastHeadInt = -999;
     }
 
@@ -334,65 +336,73 @@ public:
         g.setSwapBytes(false);
     }
 
-    static void drawThinChevronInBand(TFT_eSprite& g, int cx, int cy,
-                                      float dx, float dy, float wingLen,
-                                      uint16_t shadowCol, uint16_t fgCol) {
-        float backX = -dx, backY = -dy;
-        float sideX = -dy, sideY = dx;
-        int tx = cx + (int)roundf(dx * (wingLen * 0.65f));
-        int ty = cy + (int)roundf(dy * (wingLen * 0.65f));
-        int lx = cx + (int)roundf((backX * 0.55f + sideX * 0.74f) * wingLen);
-        int ly = cy + (int)roundf((backY * 0.55f + sideY * 0.74f) * wingLen);
-        int rx = cx + (int)roundf((backX * 0.55f - sideX * 0.74f) * wingLen);
-        int ry = cy + (int)roundf((backY * 0.55f - sideY * 0.74f) * wingLen);
-        g.drawLine(lx, ly + 1, tx, ty + 1, shadowCol);
-        g.drawLine(rx, ry + 1, tx, ty + 1, shadowCol);
-        g.drawLine(lx, ly, tx, ty, fgCol);
-        g.drawLine(rx, ry, tx, ty, fgCol);
+    static void drawThickSegInBand(TFT_eSprite& g, int x0, int y0, int x1, int y1,
+                                   int halfW, uint16_t col, int bh) {
+        if ((y0 < -halfW - 2 && y1 < -halfW - 2) || (y0 > bh + halfW + 2 && y1 > bh + halfW + 2)) return;
+        float dx = (float)(x1 - x0);
+        float dy = (float)(y1 - y0);
+        float len = sqrtf(dx * dx + dy * dy);
+        if (len < 0.5f) {
+            g.fillCircle(x0, y0, halfW, col);
+            return;
+        }
+        float nx = -dy / len;
+        float ny = dx / len;
+        int steps = halfW * 2;
+        for (int s = -steps; s <= steps; s++) {
+            float off = (float)s * 0.5f;
+            int ox = (int)roundf(nx * off);
+            int oy = (int)roundf(ny * off);
+            g.drawLine(x0 + ox, y0 + oy, x1 + ox, y1 + oy, col);
+        }
+        g.fillCircle(x0, y0, halfW, col);
+        g.fillCircle(x1, y1, halfW, col);
     }
 
+    // Google Maps-style split route ribbon: silver-grey behind vehicle, electric indigo-blue ahead (no chevrons!)
     static void drawRouteInBand(TFT_eSprite& g, int bandY, int bh,
-                                const int* pxPts, const int* pyPts, int count) {
+                                const int* pxPts, const int* pyPts, int count,
+                                int midX, int midY) {
         if (count < 2) return;
-        // White slim casing + vivid sky-blue core (3-4px total -> keeps underlying roads legible!)
-        for (int pass = 0; pass < 2; pass++) {
-            uint16_t col = (pass == 0) ? 0xFFFF : 0x04DF;
-            for (int i = 0; i < count - 1; i++) {
-                int y0 = pyPts[i] - bandY;
-                int y1 = pyPts[i + 1] - bandY;
-                if ((y0 < -4 && y1 < -4) || (y0 > bh + 4 && y1 > bh + 4)) continue;
-                int x0 = pxPts[i], x1 = pxPts[i + 1];
-                g.drawLine(x0, y0, x1, y1, col);
-                if (pass == 0) {
-                    g.drawLine(x0 - 1, y0, x1 - 1, y1, col);
-                    g.drawLine(x0 + 1, y0, x1 + 1, y1, col);
-                    g.drawLine(x0, y0 - 1, x1, y1 - 1, col);
-                    g.drawLine(x0, y0 + 1, x1, y1 + 1, col);
-                }
+
+        // Locate point closest to the vehicle center (0,0 anchor projected to midX, midY)
+        int splitIdx = 0;
+        int bestDistSq = 0x7FFFFFFF;
+        for (int i = 0; i < count; i++) {
+            int dx = pxPts[i] - midX;
+            int dy = pyPts[i] - midY;
+            int dSq = dx * dx + dy * dy;
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq;
+                splitIdx = i;
+            }
+        }
+        // Only split traveled/upcoming when the anchor is actually close to the puck
+        if (bestDistSq > 16 * 16) {
+            splitIdx = 0;
+        }
+
+        // 1. Traveled segment (behind vehicle): dark grey casing + silver-grey core
+        if (splitIdx > 0) {
+            for (int i = 0; i < splitIdx; i++) {
+                drawThickSegInBand(g, pxPts[i], pyPts[i] - bandY, pxPts[i + 1], pyPts[i + 1] - bandY, 5, 0x320A, bh);
+            }
+            for (int i = 0; i < splitIdx; i++) {
+                drawThickSegInBand(g, pxPts[i], pyPts[i] - bandY, pxPts[i + 1], pyPts[i + 1] - bandY, 3, 0xCE7A, bh);
             }
         }
 
-        // Slender white direction chevrons pointing forward along the route
-        float acc = 12.0f;
-        for (int i = 0; i < count - 1; i++) {
-            float sx = (float)(pxPts[i + 1] - pxPts[i]);
-            float sy = (float)(pyPts[i + 1] - pyPts[i]);
-            float segLen = sqrtf(sx * sx + sy * sy);
-            if (segLen < 4.0f) continue;
-            float dx = sx / segLen;
-            float dy = sy / segLen;
-            acc += segLen;
-            if (acc >= 26.0f) {
-                int mx = (pxPts[i] + pxPts[i + 1]) / 2;
-                int my = (pyPts[i] + pyPts[i + 1]) / 2 - bandY;
-                if (my >= -8 && my <= bh + 8) {
-                    drawThinChevronInBand(g, mx, my, dx, dy, 5.5f, 0x01C7, 0xFFFF);
-                }
-                acc = 0.0f;
+        // 2. Upcoming segment (ahead of vehicle): dark navy casing + bold electric royal-blue core
+        if (splitIdx < count - 1) {
+            for (int i = splitIdx; i < count - 1; i++) {
+                drawThickSegInBand(g, pxPts[i], pyPts[i] - bandY, pxPts[i + 1], pyPts[i + 1] - bandY, 5, 0x0887, bh);
+            }
+            for (int i = splitIdx; i < count - 1; i++) {
+                drawThickSegInBand(g, pxPts[i], pyPts[i] - bandY, pxPts[i + 1], pyPts[i + 1] - bandY, 3, 0x38FE, bh);
             }
         }
 
-        // Small emerald destination marker
+        // Small emerald destination dot
         int ex = pxPts[count - 1];
         int ey = pyPts[count - 1] - bandY;
         if (ey >= -6 && ey <= bh + 6) {
@@ -401,29 +411,31 @@ public:
         }
     }
 
+    // Google Maps-style vehicle puck: solid white circle disc + crisp solid royal-blue dart arrow
     static void drawThinVehicleArrowInBand(TFT_eSprite& g, int midX, int midY, int bandY, float headingDeg) {
         int localY = midY - bandY;
-        if (localY < -18 || localY > g.height() + 18) return;
+        if (localY < -20 || localY > g.height() + 20) return;
 
+        // Subtle drop shadow + solid white circular puck + delicate hairline border
+        g.fillCircle(midX, localY + 1, 15, 0x2125);
+        g.fillCircle(midX, localY, 14, 0xFFFF);
+        g.drawCircle(midX, localY, 14, 0xD6FC);
+
+        // Solid royal-blue navigation dart centered inside the puck
         float hr = headingDeg * 0.0174532925f;
         float fx = sinf(hr), fy = -cosf(hr);
         float rx = cosf(hr), ry = sinf(hr);
-        int tipX   = midX + (int)roundf(fx * 13.0f);
-        int tipY   = localY + (int)roundf(fy * 13.0f);
-        int lX     = midX + (int)roundf(-fx * 7.5f - rx * 6.0f);
-        int lY     = localY + (int)roundf(-fy * 7.5f - ry * 6.0f);
-        int rX     = midX + (int)roundf(-fx * 7.5f + rx * 6.0f);
-        int rY     = localY + (int)roundf(-fy * 7.5f + ry * 6.0f);
-        int notchX = midX + (int)roundf(-fx * 3.0f);
-        int notchY = localY + (int)roundf(-fy * 3.0f);
+        int tipX   = midX + (int)roundf(fx * 9.5f);
+        int tipY   = localY + (int)roundf(fy * 9.5f);
+        int lX     = midX + (int)roundf(-fx * 6.5f - rx * 6.5f);
+        int lY     = localY + (int)roundf(-fy * 6.5f - ry * 6.5f);
+        int rX     = midX + (int)roundf(-fx * 6.5f + rx * 6.5f);
+        int rY     = localY + (int)roundf(-fy * 6.5f + ry * 6.5f);
+        int notchX = midX + (int)roundf(-fx * 3.5f);
+        int notchY = localY + (int)roundf(-fy * 3.5f);
 
-        g.drawCircle(midX, localY, 15, 0x04DF);
-        g.fillTriangle(tipX, tipY, lX, lY, notchX, notchY, 0x04BF);
-        g.fillTriangle(tipX, tipY, rX, rY, notchX, notchY, 0x0379);
-        g.drawLine(tipX, tipY, lX, lY, 0xFFFF);
-        g.drawLine(tipX, tipY, rX, rY, 0xFFFF);
-        g.drawLine(lX, lY, notchX, notchY, 0xFFFF);
-        g.drawLine(rX, rY, notchX, notchY, 0xFFFF);
+        g.fillTriangle(tipX, tipY, lX, lY, notchX, notchY, 0x12FF);
+        g.fillTriangle(tipX, tipY, rX, rY, notchX, notchY, 0x12FF);
     }
 
     // Transparent circular GOFA icon blitted directly inside strip (ZERO white box, strictly hugs circular rim!)
@@ -504,27 +516,138 @@ public:
         }
     }
 
+    // Detects Vietnamese highway/provincial route codes (DT601, ĐT601, QL1A, CT01, TL768, AH1)
+    static bool parseRoadShield(const String& raw, char* out, size_t outCap) {
+        if (raw.length() < 3 || outCap < 6) return false;
+        const char* s = raw.c_str();
+        size_t len = raw.length();
+        // Normalize UTF-8 Đ (0xC4 0x90) / đ (0xC4 0x91) to 'D' into small ASCII buffer
+        char norm[48];
+        size_t ni = 0;
+        for (size_t i = 0; i < len && ni < sizeof(norm) - 1; ) {
+            uint8_t c = (uint8_t)s[i];
+            if (c == 0xC4 && i + 1 < len && ((uint8_t)s[i + 1] == 0x90 || (uint8_t)s[i + 1] == 0x91)) {
+                norm[ni++] = 'D';
+                i += 2;
+            } else if (c < 128) {
+                norm[ni++] = (char)toupper(c);
+                i++;
+            } else {
+                norm[ni++] = ' ';
+                i++;
+            }
+        }
+        norm[ni] = '\0';
+
+        const char* prefixes[] = { "DT", "QL", "CT", "TL", "AH" };
+        for (size_t i = 0; i + 2 < ni; i++) {
+            if (i > 0 && isalnum((unsigned char)norm[i - 1])) continue;
+            bool matchPfx = false;
+            for (int p = 0; p < 5; p++) {
+                if (norm[i] == prefixes[p][0] && norm[i + 1] == prefixes[p][1]) {
+                    matchPfx = true;
+                    break;
+                }
+            }
+            if (!matchPfx) continue;
+            size_t j = i + 2;
+            while (j < ni && (norm[j] == ' ' || norm[j] == '-')) j++;
+            if (j >= ni || !isdigit((unsigned char)norm[j])) continue;
+            size_t oi = 0;
+            out[oi++] = norm[i];
+            out[oi++] = norm[i + 1];
+            int digits = 0;
+            while (j < ni && isdigit((unsigned char)norm[j]) && digits < 3 && oi < outCap - 2) {
+                out[oi++] = norm[j++];
+                digits++;
+            }
+            if (j < ni && isalpha((unsigned char)norm[j]) && oi < outCap - 1) {
+                out[oi++] = norm[j++];
+            }
+            if (j < ni && isalnum((unsigned char)norm[j])) continue;
+            out[oi] = '\0';
+            return true;
+        }
+        return false;
+    }
+
+    static void formatGoogleDist(int32_t distValue, const String& distUnit, char* out, size_t outCap) {
+        if (distValue <= 0) {
+            snprintf(out, outCap, "--");
+            return;
+        }
+        if (distUnit == "km" || distUnit == "KM") {
+            snprintf(out, outCap, "%ld km", (long)distValue);
+        } else if (distValue >= 1000) {
+            int32_t whole = distValue / 1000;
+            int32_t frac = (distValue % 1000) / 100;
+            if (whole >= 10) snprintf(out, outCap, "%ld km", (long)whole);
+            else snprintf(out, outCap, "%ld,%ld km", (long)whole, (long)frac);
+        } else {
+            snprintf(out, outCap, "%ld m", (long)distValue);
+        }
+    }
+
+    // Crisp bold Google Maps white turn arrow with filled triangular arrowhead
     static void drawThinTurnArrowInBand(TFT_eSprite& g, int cx, int cy, int r, uint8_t m, uint16_t col) {
-        auto tl = [&](int x0, int y0, int x1, int y1) {
-            g.drawLine(x0, y0, x1, y1, col);
-            g.drawLine(x0 + 1, y0, x1 + 1, y1, col);
+        auto seg = [&](int x0, int y0, int x1, int y1) {
+            drawThickSegInBand(g, x0, y0, x1, y1, 1, col, g.height());
         };
-        auto head = [&](int tx, int ty, float angDeg) {
-            float a1 = (angDeg + 148.0f) * DEG_TO_RAD;
-            float a2 = (angDeg - 148.0f) * DEG_TO_RAD;
-            g.drawLine(tx, ty, tx + (int)roundf(cosf(a1) * 5.0f), ty + (int)roundf(sinf(a1) * 5.0f), col);
-            g.drawLine(tx, ty, tx + (int)roundf(cosf(a2) * 5.0f), ty + (int)roundf(sinf(a2) * 5.0f), col);
+        auto triHead = [&](int tx, int ty, float angDeg, float hLen, float halfW) {
+            float rad = angDeg * DEG_TO_RAD;
+            float fx = cosf(rad), fy = sinf(rad);
+            float bx = tx - fx * hLen, by = ty - fy * hLen;
+            float rx = -fy * halfW, ry = fx * halfW;
+            g.fillTriangle(tx, ty,
+                           (int)roundf(bx + rx), (int)roundf(by + ry),
+                           (int)roundf(bx - rx), (int)roundf(by - ry), col);
         };
         switch (m) {
-            case 0: tl(cx, cy + r, cx, cy - r + 2); head(cx, cy - r, -90); break;
-            case 1: tl(cx + 2, cy + r, cx + 2, cy); tl(cx + 2, cy, cx - r + 2, cy - r + 2); head(cx - r + 1, cy - r + 1, -135); break;
-            case 2: tl(cx + 2, cy + r, cx + 2, cy - 2); tl(cx + 2, cy - 2, cx - r + 3, cy - 2); head(cx - r, cy - 2, 180); break;
-            case 3: tl(cx + 2, cy + r, cx + 2, cy - 3); tl(cx + 2, cy - 3, cx - r + 2, cy + 3); head(cx - r + 1, cy + 4, 135); break;
-            case 4: tl(cx - 2, cy + r, cx - 2, cy); tl(cx - 2, cy, cx + r - 2, cy - r + 2); head(cx + r - 1, cy - r + 1, -45); break;
-            case 5: tl(cx - 2, cy + r, cx - 2, cy - 2); tl(cx - 2, cy - 2, cx + r - 3, cy - 2); head(cx + r, cy - 2, 0); break;
-            case 6: tl(cx - 2, cy + r, cx - 2, cy - 3); tl(cx - 2, cy - 3, cx + r - 2, cy + 3); head(cx + r - 1, cy + 4, 45); break;
-            case 7: tl(cx + 2, cy + r, cx + 2, cy - 2); tl(cx + 2, cy - 2, cx - 2, cy - 2); tl(cx - 2, cy - 2, cx - 2, cy + 3); head(cx - 2, cy + r - 1, 90); break;
-            default: tl(cx, cy + r, cx, cy - r + 2); head(cx, cy - r, -90); break;
+            case 0: // STRAIGHT
+                seg(cx, cy + r, cx, cy - r + 4);
+                triHead(cx, cy - r - 1, -90, 6.0f, 4.8f);
+                break;
+            case 1: // SLIGHT_LEFT
+                seg(cx + 2, cy + r, cx + 2, cy + 1);
+                seg(cx + 2, cy + 1, cx - r + 4, cy - r + 4);
+                triHead(cx - r, cy - r, -135, 6.0f, 4.8f);
+                break;
+            case 2: // LEFT
+                seg(cx + 4, cy + r, cx + 4, cy - 3);
+                seg(cx + 4, cy - 3, cx - r + 5, cy - 3);
+                triHead(cx - r - 1, cy - 3, 180, 6.0f, 4.8f);
+                break;
+            case 3: // SHARP_LEFT
+                seg(cx + 4, cy + r, cx + 4, cy - 4);
+                seg(cx + 4, cy - 4, cx - r + 3, cy + 3);
+                triHead(cx - r, cy + 6, 135, 6.0f, 4.8f);
+                break;
+            case 4: // SLIGHT_RIGHT
+                seg(cx - 2, cy + r, cx - 2, cy + 1);
+                seg(cx - 2, cy + 1, cx + r - 4, cy - r + 4);
+                triHead(cx + r, cy - r, -45, 6.0f, 4.8f);
+                break;
+            case 5: // RIGHT (exact Google Maps bold curved-corner arrow)
+                seg(cx - 4, cy + r, cx - 4, cy - 2);
+                seg(cx - 4, cy - 2, cx - 2, cy - 4);
+                seg(cx - 2, cy - 4, cx + r - 4, cy - 4);
+                triHead(cx + r + 1, cy - 4, 0, 6.0f, 4.8f);
+                break;
+            case 6: // SHARP_RIGHT
+                seg(cx - 4, cy + r, cx - 4, cy - 4);
+                seg(cx - 4, cy - 4, cx + r - 3, cy + 3);
+                triHead(cx + r, cy + 6, 45, 6.0f, 4.8f);
+                break;
+            case 7: // UTURN
+                seg(cx + 4, cy + r, cx + 4, cy - 3);
+                seg(cx + 4, cy - 3, cx - 4, cy - 3);
+                seg(cx - 4, cy - 3, cx - 4, cy + 4);
+                triHead(cx - 4, cy + r, 90, 5.5f, 4.5f);
+                break;
+            default:
+                seg(cx, cy + r, cx, cy - r + 4);
+                triHead(cx, cy - r - 1, -90, 6.0f, 4.8f);
+                break;
         }
     }
 
@@ -570,14 +693,15 @@ public:
         bool topDirty = (spdInt != lastSpd || data.speedLimit != lastLim);
         bool camDirty = (cam0 != lastCam0);
         bool botDirty = (data.maneuver != lastMan || data.distValue != lastDist ||
-                         data.distUnit != lastDistU || data.streetVn != lastStreet);
+                         data.distUnit != lastDistU || data.streetVn != lastStreet ||
+                         data.eta != lastEta);
 
         if (!mapDirty && !topDirty && !camDirty && !botDirty) return false;
         if (!ensureStrip(tft, w)) return false;
 
         TFT_eSprite& g = *stripPtr;
         int midX = w / 2;
-        int midY = (h * 56) / 100;
+        int midY = (h * 52) / 100;
         int leftWorldPx = cxTile * TILE_PX + vehPxInTileX - midX;
         int topWorldPx  = cyTile * TILE_PX + vehPxInTileY - midY;
         int rightWorldPx = leftWorldPx + w - 1;
@@ -609,13 +733,19 @@ public:
         char spdBuf[12];
         snprintf(spdBuf, sizeof(spdBuf), "%ld", (long)spdInt);
         int limIconId = gofaSpeedIcon(data.speedLimit);
-        bool hasBar = (data.distValue > 0 || data.streetVn.length() > 0);
-        String barTxt;
-        if (hasBar) {
-            char dBuf[20];
-            snprintf(dBuf, sizeof(dBuf), "%ld%s", (long)data.distValue, data.distUnit.c_str());
-            barTxt = (data.streetVn.length() > 0) ? (String(dBuf) + " " + data.streetVn) : String(dBuf);
-        }
+
+        bool hasBar = (data.distValue > 0 || data.streetVn.length() > 0 || data.eta.length() > 0);
+        char distBuf[20];
+        formatGoogleDist(data.distValue, data.distUnit, distBuf, sizeof(distBuf));
+        char shieldBuf[12];
+        bool isShield = parseRoadShield(data.streetVn, shieldBuf, sizeof(shieldBuf));
+        const char* etaTxt = (data.eta.length() > 0) ? data.eta.c_str() : "--:--";
+        const int barH = 46;
+        const int barTopY = h - barH;
+        const uint16_t tealBg = 0x034D;
+        const uint16_t tealLine = 0x0C10;
+        const uint16_t shieldBlue = 0x2B7A;
+        const uint16_t etaCol = 0xBEFB;
 
         bool prevSwap = tft.getSwapBytes();
         tft.setSwapBytes(false);
@@ -626,8 +756,8 @@ public:
             // If map didn't move, ONLY repaint strips containing the changed widget!
             if (!mapDirty) {
                 bool bandTouchesTop = (bandY < 82) && topDirty;
-                bool bandTouchesCam = (bandY + bh > h - 88 && bandY < h - 40) && camDirty;
-                bool bandTouchesBot = (bandY + bh > h - 34) && botDirty;
+                bool bandTouchesCam = (bandY + bh > h - 98 && bandY < barTopY - 2) && camDirty;
+                bool bandTouchesBot = (bandY + bh > barTopY - 2) && botDirty;
                 if (!bandTouchesTop && !bandTouchesCam && !bandTouchesBot) continue;
             }
 
@@ -641,9 +771,9 @@ public:
                               satStyle, anyTileDrawn);
             }
 
-            // 2. Draw slender route + white V-chevrons + slender vehicle dart
+            // 2. Draw Google Maps-style split route ribbon + white puck with royal-blue arrow dart
             if (pathCount >= 2) {
-                drawRouteInBand(g, bandY, bh, pxPts, pyPts, pathCount);
+                drawRouteInBand(g, bandY, bh, pxPts, pyPts, pathCount, midX, midY);
             }
             drawThinVehicleArrowInBand(g, midX, midY, bandY, dispHeading);
 
@@ -686,19 +816,41 @@ public:
                 g.drawString("km/h", w - 41, py + 32, 1);
             }
 
-            // Bottom-left transparent GOFA camera alert
-            if (cam0 >= 0 && bandY + bh > h - 88 && bandY < h - 40) {
-                drawGofaIconInBand(g, cam0, 30, h - 64, bandY, 38);
+            // Bottom-left transparent GOFA camera alert positioned above Google Maps bar
+            if (cam0 >= 0 && bandY + bh > h - 98 && bandY < barTopY - 2) {
+                drawGofaIconInBand(g, cam0, 28, barTopY - 26, bandY, 38);
             }
 
-            // Bottom Vietnamese turn bar with slender arrow
-            if (hasBar && bandY + bh > h - 34) {
-                int by = h - 30 - bandY;
-                g.fillRoundRect(8, by, w - 16, 24, 8, 0x0947);
-                g.drawRoundRect(8, by, w - 16, 24, 8, 0x22AC);
-                g.fillCircle(22, by + 12, 9, 0x0C49);
-                drawThinTurnArrowInBand(g, 22, by + 12, 5, data.maneuver, 0xFFFF);
-                drawVnTextInBand(g, 36, h - 14, bandY, 36, w - 14, barTxt, 0xFFFF, 0x0947);
+            // Bottom full-width Google Maps deep-teal navigation bar
+            if (hasBar && bandY + bh > barTopY) {
+                int by = barTopY - bandY;
+                int localFillTop = max(0, by);
+                g.fillRect(0, localFillTop, w, bh - localFillTop, tealBg);
+                if (by >= 0 && by < bh) {
+                    g.drawFastHLine(0, by, w, tealLine);
+                }
+
+                // Left column: bold white turn arrow + Vietnamese distance underneath
+                drawThinTurnArrowInBand(g, 28, by + 16, 8, data.maneuver, 0xFFFF);
+                g.setTextDatum(MC_DATUM);
+                g.setTextColor(0xFFFF);
+                g.drawString(distBuf, 28, by + 35, 2);
+
+                // Right column: blue rounded highway shield OR bold white street name + ETA clock below
+                if (isShield) {
+                    int sw = max(48, (int)strlen(shieldBuf) * 10 + 18);
+                    g.fillRoundRect(62, by + 5, sw, 20, 4, shieldBlue);
+                    g.drawRoundRect(62, by + 5, sw, 20, 4, 0xFFFF);
+                    g.setTextDatum(MC_DATUM);
+                    g.setTextColor(0xFFFF);
+                    g.drawString(shieldBuf, 62 + sw / 2, by + 15, 2);
+                } else if (data.streetVn.length() > 0) {
+                    drawVnTextInBand(g, 62, barTopY + 19, bandY, 62, w - 8, data.streetVn, 0xFFFF, tealBg);
+                }
+
+                g.setTextDatum(ML_DATUM);
+                g.setTextColor(etaCol);
+                g.drawString(etaTxt, 62, by + 35, 2);
             }
 
             // 4. Atomic tear-free strip push to ILI9341!
@@ -731,6 +883,7 @@ public:
         lastDist = data.distValue;
         lastDistU = data.distUnit;
         lastStreet = data.streetVn;
+        lastEta = data.eta;
         lastDrawMs = now;
         return true;
     }

@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.map.DownloadProgress
 import com.example.map.GeoPoint
+import com.example.map.HybridOverlayType
 import com.example.map.MapLayerMode
 import com.example.map.MapSearchRepository
 import com.example.map.MapTileRepository
@@ -96,12 +97,14 @@ import com.example.model.ManeuverType
 import com.example.ui.components.CockpitCard
 import com.example.ui.components.EspQuickControlsRow
 import com.example.ui.components.GofaVectorSign
+import com.example.ui.components.GoogleMapsNavBar
 import com.example.ui.components.InteractiveMapCanvas
 import com.example.ui.components.MapSearchCard
 import com.example.ui.components.OfflineMapManagerCard
 import com.example.ui.components.RouteStepsList
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
+import com.example.ui.components.formatArrivalClock
 import com.example.ui.components.formatGofaDistance
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.SpaceGroteskFont
@@ -178,6 +181,8 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
 
   var canvasSize by remember { mutableStateOf(IntSize(640, 480)) }
   val tileBitmaps = remember { mutableStateMapOf<TileKey, Bitmap>() }
+  val overlayRoadBitmaps = remember { mutableStateMapOf<TileKey, Bitmap>() }
+  val overlayLabelBitmaps = remember { mutableStateMapOf<TileKey, Bitmap>() }
   var syncRouteToEsp by remember { mutableStateOf(false) }
   var sdMapMode by remember { mutableIntStateOf(3) } // 0=Off, 1=Sat SD, 2=Street SD, 3=Sim Sat, 4=Sim Street
   var isExportingSd by remember { mutableStateOf(false) }
@@ -231,10 +236,9 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
           else -> "${route.distanceMeters.roundToInt()} m"
         }
         val etaText = if (route != null) {
-          val minsLeft = (route.durationSeconds / 60.0).roundToInt().coerceAtLeast(1)
-          "${minsLeft}p"
+          formatArrivalClock(route.durationSeconds)
         } else {
-          "--"
+          "--:--"
         }
         viewModel.sendInAppRouteToEsp(
           maneuver = stepInfo.maneuver,
@@ -501,6 +505,36 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
         tileLoadingCount = pending
       }
     }
+
+    // Load transparent hybrid roads & white street labels over Satellite mode (best-effort, non-blocking)
+    if (layerMode == MapLayerMode.SATELLITE) {
+      for ((_, key) in keys) {
+        if (!overlayRoadBitmaps.containsKey(key)) {
+          val cachedRoad = MapTileRepository.getCachedOverlay(HybridOverlayType.ROADS, key.z, key.x, key.y)
+          if (cachedRoad != null) {
+            overlayRoadBitmaps[key] = cachedRoad
+          } else {
+            launch {
+              MapTileRepository.fetchOverlayTile(context, HybridOverlayType.ROADS, key.z, key.x, key.y)?.let {
+                overlayRoadBitmaps[key] = it
+              }
+            }
+          }
+        }
+        if (!overlayLabelBitmaps.containsKey(key)) {
+          val cachedLbl = MapTileRepository.getCachedOverlay(HybridOverlayType.LABELS, key.z, key.x, key.y)
+          if (cachedLbl != null) {
+            overlayLabelBitmaps[key] = cachedLbl
+          } else {
+            launch {
+              MapTileRepository.fetchOverlayTile(context, HybridOverlayType.LABELS, key.z, key.x, key.y)?.let {
+                overlayLabelBitmaps[key] = it
+              }
+            }
+          }
+        }
+      }
+    }
   }
 
   val est5 = remember(centerPoint.lat, zoom) { WebMercator.estimateOfflineRgb565(centerPoint.lat, zoom, 5) }
@@ -654,6 +688,8 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               destination = destination,
               activeRoute = activeRoute,
               tileBitmaps = tileBitmaps,
+              overlayRoadBitmaps = overlayRoadBitmaps,
+              overlayLabelBitmaps = overlayLabelBitmaps,
               buildings = emptyList(),
               tileRadiusX = tileRadiusX,
               tileRadiusY = tileRadiusY,
@@ -815,10 +851,10 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 }
               }
 
-              // Bottom-left: Live GOFA camera alerts (up to 2) with exact distances
+              // Bottom-left: Live GOFA camera alerts (up to 2) positioned cleanly above Google Maps bar
               if (liveCameras.isNotEmpty()) {
                 Column(
-                  modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = 34.dp),
+                  modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = 64.dp),
                   verticalArrangement = Arrangement.spacedBy(6.dp),
                   horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -848,7 +884,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               // Right-center: Live GOFA road signs (up to 3) with exact distances
               if (liveSigns.isNotEmpty()) {
                 Column(
-                  modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp, top = 26.dp),
+                  modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp, top = 12.dp, bottom = 52.dp),
                   verticalArrangement = Arrangement.spacedBy(6.dp),
                   horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -875,29 +911,47 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 }
               }
 
-              Surface(
-                shape = RoundedCornerShape(50),
-                color = Color(0xCC0F172A),
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
-              ) {
-                Text(
-                  text = "320×240 • ${layerMode.label} • ${if (headingUp) "Xoay theo xe" else "Hướng Bắc"} • Z$zoom",
-                  fontFamily = JetBrainsMonoFont,
-                  fontSize = 9.sp,
-                  color = Color.White,
-                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                )
+              // Google Maps-style deep teal bottom navigation bar
+              val upcomingStep = remember(activeRoute, vehiclePoint, destinationLabel, hud.maneuver, hud.distanceValue, hud.distanceUnit, hud.streetLabel) {
+                val r = activeRoute
+                if (r != null) {
+                  pickUpcomingStep(r.steps, vehiclePoint, destinationLabel)
+                } else {
+                  val hudMeters = if (hud.distanceUnit.equals("km", ignoreCase = true)) {
+                    hud.distanceValue * 1000
+                  } else {
+                    hud.distanceValue
+                  }
+                  UpcomingStepInfo(
+                    maneuver = hud.maneuver,
+                    distMeters = hudMeters,
+                    streetVn = hud.streetLabel,
+                  )
+                }
               }
+              val barEtaText = remember(activeRoute, hud.etaText) {
+                val r = activeRoute
+                if (r != null) formatArrivalClock(r.durationSeconds) else hud.etaText
+              }
+              GoogleMapsNavBar(
+                maneuver = upcomingStep.maneuver,
+                distanceMeters = upcomingStep.distMeters,
+                streetText = upcomingStep.streetVn,
+                etaClockText = barEtaText,
+                modifier = Modifier.align(Alignment.BottomCenter),
+              )
             }
 
-            // Attribution chip
+            // Attribution chip (placed above teal bar when HUD overlay is visible)
             Surface(
               shape = RoundedCornerShape(6.dp),
               color = Color.Black.copy(alpha = 0.52f),
-              modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
+              modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 6.dp, bottom = if (espOverlayOn) 60.dp else 6.dp),
             ) {
               Text(
-                text = if (layerMode == MapLayerMode.SATELLITE) "© Esri" else "© Esri / CARTO / OSM",
+                text = if (layerMode == MapLayerMode.SATELLITE) "© Esri / CARTO" else "© Esri / CARTO / OSM",
                 fontSize = 9.sp,
                 color = Color.White,
                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
@@ -1225,6 +1279,8 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             scope.launch {
               MapTileRepository.clearOfflineCache(context)
               tileBitmaps.clear()
+              overlayRoadBitmaps.clear()
+              overlayLabelBitmaps.clear()
               offlineStats = OfflineCacheStats()
               tileRetryNonce++
               exportSdNote = null
@@ -1339,8 +1395,9 @@ private fun osrmToManeuver(type: String, modifier: String): ManeuverType = when 
 }
 
 /**
- * Projects up to 18 upcoming route points (~240 m ahead) into heading-up screen offsets
- * inside -40..+40 px for the ESP32 REPINAV mini 2D route line.
+ * Projects trailing route points behind the vehicle (for the silver-grey traveled ribbon),
+ * the vehicle anchor (0, 0), and upcoming route points ahead (for the royal-blue ribbon)
+ * into heading-up screen offsets inside -48..+48 px for the ESP32 Google Maps-style renderer.
  */
 private fun buildEspMiniPath(
   routePoints: List<GeoPoint>,
@@ -1363,28 +1420,52 @@ private fun buildEspMiniPath(
   val cosLat = cos(Math.toRadians(vehicle.lat)).coerceAtLeast(0.1)
   val scale = 0.22 // 200 m ≈ 44 px ahead
 
-  val out = ArrayList<Int>(36)
-  // Always anchor path start at the vehicle position (0, 0)
-  out.add(0)
-  out.add(0)
-  var lastX = 0
-  var lastY = 0
-  for (i in nearestIdx..routePoints.lastIndex) {
+  val out = ArrayList<Int>(40)
+  var lastX = Int.MIN_VALUE
+  var lastY = Int.MIN_VALUE
+
+  // Include up to 5 trailing points behind the vehicle so ESP32 draws the grey traveled ribbon
+  val startBackIdx = (nearestIdx - 5).coerceAtLeast(0)
+  for (i in startBackIdx until nearestIdx) {
     val pt = routePoints[i]
     val eastM = (pt.lon - vehicle.lon) * 111_320.0 * cosLat
     val northM = (pt.lat - vehicle.lat) * 111_320.0
-    // Rotate world (east, north) into vehicle heading-up (screen right, screen down)
     val forwardM = eastM * sinH + northM * cosH
     val rightM = eastM * cosH - northM * sinH
-    if (forwardM < -12.0 && out.size >= 4) continue
-    val px = (rightM * scale).roundToInt().coerceIn(-42, 42)
-    val py = (-forwardM * scale).roundToInt().coerceIn(-42, 42)
+    if (forwardM < -140.0 || forwardM > 4.0) continue
+    val px = (rightM * scale).roundToInt().coerceIn(-48, 48)
+    val py = (-forwardM * scale).roundToInt().coerceIn(-48, 48)
     if (px == lastX && py == lastY) continue
     out.add(px)
     out.add(py)
     lastX = px
     lastY = py
-    if (out.size >= 36 || forwardM > 220.0) break
+    if (out.size >= 10) break
+  }
+
+  // Always anchor vehicle position at (0, 0) so ESP32 splits traveled vs upcoming cleanly
+  if (!(lastX == 0 && lastY == 0)) {
+    out.add(0)
+    out.add(0)
+    lastX = 0
+    lastY = 0
+  }
+
+  for (i in nearestIdx..routePoints.lastIndex) {
+    val pt = routePoints[i]
+    val eastM = (pt.lon - vehicle.lon) * 111_320.0 * cosLat
+    val northM = (pt.lat - vehicle.lat) * 111_320.0
+    val forwardM = eastM * sinH + northM * cosH
+    val rightM = eastM * cosH - northM * sinH
+    if (forwardM < -6.0) continue
+    val px = (rightM * scale).roundToInt().coerceIn(-48, 48)
+    val py = (-forwardM * scale).roundToInt().coerceIn(-48, 48)
+    if (px == lastX && py == lastY) continue
+    out.add(px)
+    out.add(py)
+    lastX = px
+    lastY = py
+    if (out.size >= 40 || forwardM > 220.0) break
   }
   return out
 }

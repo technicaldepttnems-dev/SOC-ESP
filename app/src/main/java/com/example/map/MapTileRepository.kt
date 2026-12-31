@@ -31,6 +31,11 @@ enum class MapLayerMode(val label: String, val folder: String) {
   SATELLITE("Vệ tinh", "sat"),
 }
 
+enum class HybridOverlayType(val folder: String) {
+  ROADS("hybrid_roads"),
+  LABELS("hybrid_labels"),
+}
+
 data class GeoPoint(val lat: Double, val lon: Double)
 
 data class GeoBounds(val minLat: Double, val minLon: Double, val maxLat: Double, val maxLon: Double)
@@ -262,11 +267,20 @@ object MapTileRepository {
   private val fetchSemaphore = Semaphore(6)
 
   private val cache = object : LruCache<TileKey, Bitmap>(160) {}
+  private val overlayCache = object : LruCache<String, Bitmap>(180) {}
 
   private fun tileFile(context: Context, key: TileKey): File =
     File(context.filesDir, "offline_tiles/${key.layer.folder}/${key.z}/${key.x}/${key.y}.png")
 
+  private fun overlayFile(context: Context, type: HybridOverlayType, z: Int, x: Int, y: Int): File =
+    File(context.filesDir, "overlay_tiles/${type.folder}/$z/$x/$y.png")
+
   fun getCached(key: TileKey): Bitmap? = synchronized(cache) { cache.get(key) }
+
+  fun getCachedOverlay(type: HybridOverlayType, z: Int, x: Int, y: Int): Bitmap? {
+    val id = "${type.folder}/$z/$x/$y"
+    return synchronized(overlayCache) { overlayCache.get(id) }
+  }
 
   /**
    * Ordered fallback URLs per layer.
@@ -356,6 +370,70 @@ object MapTileRepository {
     }
   }
 
+  private fun overlayUrls(type: HybridOverlayType, z: Int, x: Int, y: Int): List<String> = when (type) {
+    HybridOverlayType.ROADS -> listOf(
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/$z/$y/$x",
+    )
+    HybridOverlayType.LABELS -> listOf(
+      "https://basemaps.cartocdn.com/rastertiles/dark_only_labels/$z/$x/$y.png",
+      "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/$z/$y/$x",
+    )
+  }
+
+  /** Fetches transparent hybrid road/label overlay tiles for satellite mode (never mixed into SD export). */
+  suspend fun fetchOverlayTile(
+    context: Context,
+    type: HybridOverlayType,
+    z: Int,
+    x: Int,
+    y: Int,
+  ): Bitmap? = withContext(Dispatchers.IO) {
+    val maxIndex = (1 shl z) - 1
+    if (y < 0 || y > maxIndex) return@withContext null
+    val wx = ((x % (maxIndex + 1)) + (maxIndex + 1)) % (maxIndex + 1)
+    val id = "${type.folder}/$z/$wx/$y"
+    synchronized(overlayCache) { overlayCache.get(id) }?.let { return@withContext it }
+
+    val disk = overlayFile(context, type, z, wx, y)
+    if (disk.exists() && disk.length() > 80L) {
+      val bmp = runCatching { BitmapFactory.decodeFile(disk.absolutePath) }.getOrNull()
+      if (bmp != null) {
+        synchronized(overlayCache) { overlayCache.put(id, bmp) }
+        return@withContext bmp
+      }
+      runCatching { disk.delete() }
+    }
+
+    fetchSemaphore.withPermit {
+      synchronized(overlayCache) { overlayCache.get(id) }?.let { return@withPermit it }
+      for (url in overlayUrls(type, z, wx, y)) {
+        val pair = runCatching {
+          val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "CYDMapHUD/2.5 (Android Hybrid Overlay)")
+            .header("Accept", "image/png,image/*;q=0.9,*/*;q=0.8")
+            .build()
+          client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching null
+            val bytes = resp.body?.bytes() ?: return@runCatching null
+            if (!isLikelyImage(resp.header("Content-Type"), bytes)) return@runCatching null
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return@runCatching null
+            bytes to bmp
+          }
+        }.getOrNull()
+        if (pair != null) {
+          runCatching {
+            disk.parentFile?.mkdirs()
+            disk.writeBytes(pair.first)
+          }
+          synchronized(overlayCache) { overlayCache.put(id, pair.second) }
+          return@withPermit pair.second
+        }
+      }
+      null
+    }
+  }
+
   /** Downloads a bounded tile set politely into persistent offline disk storage. */
   suspend fun downloadRegion(
     context: Context,
@@ -434,8 +512,11 @@ object MapTileRepository {
 
   suspend fun clearOfflineCache(context: Context) = withContext(Dispatchers.IO) {
     synchronized(cache) { cache.evictAll() }
+    synchronized(overlayCache) { overlayCache.evictAll() }
     val root = File(context.filesDir, "offline_tiles")
     if (root.exists()) root.deleteRecursively()
+    val overlayRoot = File(context.filesDir, "overlay_tiles")
+    if (overlayRoot.exists()) overlayRoot.deleteRecursively()
   }
 
   /** Free public OSRM driving route API with turn-by-turn steps — stays inside APK (never sent to ESP32). */
