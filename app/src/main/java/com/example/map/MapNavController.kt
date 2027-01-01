@@ -84,6 +84,7 @@ class MapNavController(
   ) -> Unit,
   private val onPushBleRoads: (List<Int>) -> Unit,
   private val onPushBleLabels: (List<EspRoadLabel>) -> Unit = {},
+  private val onPushBleWidePath: (List<Int>) -> Unit = {},
   private val onStopBleRoute: () -> Unit,
 ) {
   private val _state = MutableStateFlow(MapNavState())
@@ -587,8 +588,17 @@ class MapNavController(
     }
   }
 
+  private var lastRoadsSent: List<Int> = emptyList()
+  private var lastLabelsSent: List<EspRoadLabel> = emptyList()
+  private var lastWidePathSent: List<Int> = emptyList()
+  private var lastBgMapPushMs: Long = 0L
+
   private fun ensureBleStreamRunning() {
     bleStreamJob?.cancel()
+    lastRoadsSent = emptyList()
+    lastLabelsSent = emptyList()
+    lastWidePathSent = emptyList()
+    lastBgMapPushMs = 0L
     bleStreamJob = scope.launch {
       while (_state.value.syncRouteToEsp) {
         val cur = _state.value
@@ -614,17 +624,28 @@ class MapNavController(
             cur.vehicleHeading,
             prog.turnProgress,
           )
+          val widePath = buildEspWideMiniPath(ir.points, cur.vehiclePoint, cur.vehicleHeading)
+          if (widePath.size >= 4 && widePath != lastWidePathSent) {
+            lastWidePathSent = widePath
+            onPushBleWidePath(widePath)
+          }
           val roads = cachedRoads
-          if (roads.isNotEmpty()) {
+          val nowMs = System.currentTimeMillis()
+          if (roads.isNotEmpty() && nowMs - lastBgMapPushMs >= 1100L) {
+            lastBgMapPushMs = nowMs
             val nearRoads = buildEspNearbyRoads(roads, cur.vehiclePoint, cur.vehicleHeading)
-            if (nearRoads.size >= 5) {
+            if (nearRoads.size >= 5 && nearRoads != lastRoadsSent) {
+              lastRoadsSent = nearRoads
               onPushBleRoads(nearRoads)
             }
             val nearLabels = buildEspNearbyLabels(roads, cur.vehiclePoint, cur.vehicleHeading)
-            onPushBleLabels(nearLabels)
+            if (nearLabels != lastLabelsSent) {
+              lastLabelsSent = nearLabels
+              onPushBleLabels(nearLabels)
+            }
           }
         }
-        delay(if (cur.isSimulating) 420L else 900L)
+        delay(if (cur.isSimulating) 500L else 900L)
       }
     }
   }

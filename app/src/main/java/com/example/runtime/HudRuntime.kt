@@ -264,6 +264,7 @@ object HudRuntime {
       },
       onPushBleRoads = { roads -> sendMapRoadsToEsp(roads) },
       onPushBleLabels = { labels -> sendMapLabelsToEsp(labels) },
+      onPushBleWidePath = { widePath -> sendWidePathToEsp(widePath) },
       onStopBleRoute = { stopInAppRouteToEsp() },
     )
     initialized = true
@@ -1720,20 +1721,42 @@ object HudRuntime {
     setHudLayoutMode(mode)
   }
 
-  /** Streams up to 20 nearest OSM vector road segments (meters / 4) relative to vehicle over pure BLE. */
+  /** Streams up to 20 wide-area route points (`mpathz`, 60 m/unit) for ESP32 Map 2D Z12 mode. */
+  fun sendWidePathToEsp(wideFlat: List<Int>) {
+    if (!initialized || otaBusy || wideFlat.size < 4) return
+    val pairs = (wideFlat.size / 2).coerceAtMost(20)
+    val arr = org.json.JSONArray()
+    var splitIdx = 0
+    for (i in 0 until pairs) {
+      val px = wideFlat[i * 2].coerceIn(-120, 120)
+      val py = wideFlat[i * 2 + 1].coerceIn(-120, 120)
+      arr.put(px)
+      arr.put(py)
+      if (px == 0 && py == 0) splitIdx = i
+    }
+    val json = JSONObject().apply {
+      put("t", "mpathz")
+      put("s", 60)
+      put("si", splitIdx)
+      put("p", arr)
+    }.toString()
+    sendRawPayload(json, silent = true)
+  }
+
+  /** Streams up to 20 nearest arterial OSM road segments (meters / 50) relative to vehicle over pure BLE. */
   fun sendMapRoadsToEsp(roadsFlat: List<Int>) {
     if (!initialized || otaBusy || roadsFlat.size < 5) return
     val arr = org.json.JSONArray()
     roadsFlat.take(20 * 5).forEach { arr.put(it) }
     val json = JSONObject().apply {
       put("t", "mroad")
-      put("s", 4)
+      put("s", 50)
       put("r", arr)
     }.toString()
     sendRawPayload(json, silent = true)
   }
 
-  /** Streams up to 7 nearby Vietnamese street name labels (meters / 4) for ESP32 2D light map. */
+  /** Streams up to 7 nearby major Vietnamese street name labels (meters / 50) for ESP32 2D Z12 light map. */
   fun sendMapLabelsToEsp(labels: List<com.example.map.EspRoadLabel>) {
     if (!initialized || otaBusy) return
     val arr = org.json.JSONArray()
@@ -1747,7 +1770,7 @@ object HudRuntime {
     }
     val json = JSONObject().apply {
       put("t", "mlbl")
-      put("s", 4)
+      put("s", 50)
       put("l", arr)
     }.toString()
     sendRawPayload(json, silent = true)

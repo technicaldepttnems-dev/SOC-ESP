@@ -34,32 +34,70 @@ static inline void gofaDrawIcon(TFT_eSPI& tft, int id, int cx, int cy, int d, ui
     }
 }
 
-// Flicker-free sprite version: draws 2x2 supersampled 16-bit GOFA icon straight into a TFT_eSprite
+// Flicker-free fast sprite icon drawer: early strip reject, clamped bounds, zero-division LUTs.
+// Uses 2x2 supersampling for small icons (d < 40) and crisp fast 1x LUT for large icons (d >= 40, src=96px).
 static inline void gofaDrawIconSprite(TFT_eSprite& spr, int id, int cx, int cy, int d, uint16_t bg = 0xFFFF) {
-    if (id < 0 || id >= GOFA_ICON_COUNT) return;
-    const uint8_t* pix = GOFA_PIX[id];
+    if (id < 0 || id >= GOFA_ICON_COUNT || d <= 0) return;
     int sprW = spr.width();
     int sprH = spr.height();
     int left = cx - d / 2;
     int top = cy - d / 2;
-    for (int y = 0; y < d; y++) {
-        int dy = top + y;
-        if (dy < 0 || dy >= sprH) continue;
-        for (int x = 0; x < d; x++) {
-            int dx = left + x;
-            if (dx < 0 || dx >= sprW) continue;
-            int r = 0, g = 0, b = 0, solid = 0;
-            for (int s = 0; s < 4; s++) {
-                int sx = ((x * 4 + 1 + (s & 1) * 2) * GOFA_ICON_SRC) / (d * 4);
-                int sy = ((y * 4 + 1 + (s >> 1) * 2) * GOFA_ICON_SRC) / (d * 4);
-                int k = sy * GOFA_ICON_SRC + sx;
+    int yStart = (top < 0) ? -top : 0;
+    int yEnd = (top + d > sprH) ? (sprH - top) : d;
+    if (yStart >= yEnd) return;
+    int xStart = (left < 0) ? -left : 0;
+    int xEnd = (left + d > sprW) ? (sprW - left) : d;
+    if (xStart >= xEnd) return;
+
+    const uint8_t* pix = GOFA_PIX[id];
+    const uint16_t* pal = GOFA_PAL[id];
+
+    if (d >= 40) {
+        // Fast zero-division 1x lookup (96px source -> 40..96px destination stays razor sharp & 4x faster!)
+        uint8_t sxLut[128];
+        int maxD = (d < 128) ? d : 128;
+        for (int x = xStart; x < xEnd && x < maxD; x++) {
+            sxLut[x] = (uint8_t)((x * GOFA_ICON_SRC + GOFA_ICON_SRC / 2) / d);
+            if (sxLut[x] >= GOFA_ICON_SRC) sxLut[x] = GOFA_ICON_SRC - 1;
+        }
+        for (int y = yStart; y < yEnd; y++) {
+            int sy = (y * GOFA_ICON_SRC + GOFA_ICON_SRC / 2) / d;
+            if (sy >= GOFA_ICON_SRC) sy = GOFA_ICON_SRC - 1;
+            int rowBase = sy * GOFA_ICON_SRC;
+            int dy = top + y;
+            for (int x = xStart; x < xEnd && x < maxD; x++) {
+                int k = rowBase + sxLut[x];
                 uint8_t v = pgm_read_byte(&pix[k >> 1]);
                 v = (k & 1) ? (v & 0x0F) : (v >> 4);
-                uint16_t c = v ? pgm_read_word(&GOFA_PAL[id][v]) : bg;
+                if (v) spr.drawPixel(left + x, dy, pgm_read_word(&pal[v]));
+            }
+        }
+        return;
+    }
+
+    // Small icon (< 40px): fast 2x2 supersampling using precomputed LUTs (zero divisions in inner loop)
+    uint8_t sx0[40], sx1[40];
+    int d4 = d * 4;
+    for (int x = xStart; x < xEnd; x++) {
+        sx0[x] = (uint8_t)(((x * 4 + 1) * GOFA_ICON_SRC) / d4);
+        sx1[x] = (uint8_t)(((x * 4 + 3) * GOFA_ICON_SRC) / d4);
+    }
+    for (int y = yStart; y < yEnd; y++) {
+        int row0 = (((y * 4 + 1) * GOFA_ICON_SRC) / d4) * GOFA_ICON_SRC;
+        int row1 = (((y * 4 + 3) * GOFA_ICON_SRC) / d4) * GOFA_ICON_SRC;
+        int dy = top + y;
+        for (int x = xStart; x < xEnd; x++) {
+            int ks[4] = { row0 + sx0[x], row0 + sx1[x], row1 + sx0[x], row1 + sx1[x] };
+            int r = 0, g = 0, b = 0, solid = 0;
+            for (int s = 0; s < 4; s++) {
+                int k = ks[s];
+                uint8_t v = pgm_read_byte(&pix[k >> 1]);
+                v = (k & 1) ? (v & 0x0F) : (v >> 4);
+                uint16_t c = v ? pgm_read_word(&pal[v]) : bg;
                 if (v) solid++;
                 r += c >> 11; g += (c >> 5) & 0x3F; b += c & 0x1F;
             }
-            if (solid) spr.drawPixel(dx, dy, ((r / 4) << 11) | ((g / 4) << 5) | (b / 4));
+            if (solid) spr.drawPixel(left + x, dy, ((r >> 2) << 11) | ((g >> 2) << 5) | (b >> 2));
         }
     }
 }

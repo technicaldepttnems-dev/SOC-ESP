@@ -104,6 +104,13 @@ struct HudData {
     uint8_t  miniPathCount = 0;
     uint8_t  miniPathSplit = 0;   // index of vehicle (0,0): <split = passed (grey), >=split = ahead (active)
     uint32_t miniPathSeq = 0;
+    // Wide-area route polyline for ESP32 Map 2D Z12 (meters / miniPathZScale, separate from REPINAV mpath)
+    int8_t   miniPathZX[MAX_MINI_PATH_PTS] = {0};
+    int8_t   miniPathZY[MAX_MINI_PATH_PTS] = {0};
+    uint8_t  miniPathZCount = 0;
+    uint8_t  miniPathZSplit = 0;
+    float    miniPathZScale = 60.0f;
+    uint32_t miniPathZSeq = 0;
     static constexpr int MAX_MAP_ROADS = 20;
     struct MapRoadSeg {
         int8_t  x0; // meters / mapRoadScale relative to vehicle (+right)
@@ -114,7 +121,7 @@ struct HudData {
     };
     MapRoadSeg mapRoads[MAX_MAP_ROADS] = {};
     uint8_t    mapRoadCount = 0;
-    float      mapRoadScale = 2.0f;
+    float      mapRoadScale = 50.0f;
     uint32_t   mapRoadSeq = 0;
     static constexpr int MAX_MAP_LABELS = 8;
     struct MapRoadLabel {
@@ -124,7 +131,7 @@ struct HudData {
     };
     MapRoadLabel mapLabels[MAX_MAP_LABELS] = {};
     uint8_t      mapLabelCount = 0;
-    float        mapLabelScale = 4.0f;
+    float        mapLabelScale = 50.0f;
     uint32_t     mapLabelSeq = 0;
     double   gpsLat = 0.0;
     double   gpsLon = 0.0;

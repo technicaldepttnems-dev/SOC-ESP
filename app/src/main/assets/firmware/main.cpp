@@ -59,6 +59,10 @@ uint8_t lastClassicTheme = 255;
 int lastPwm = -1;
 uint8_t lastUiStyle = 255;
 UiScreen lastUiScreen = SCR_HUD;
+uint8_t appliedRotation = 255;
+volatile bool pendingSettingsApply = false;
+volatile bool pendingScreenChange = false;
+volatile uint8_t pendingScreenIsSettings = 0;
 bool otaScreenShown = false;
 int lastOtaPct = -1;
 String lastOtaText = "";
@@ -187,38 +191,50 @@ void ensureSpriteMatchesScreen(bool wantCard16) {
 
 void ensureMapSprite16() {
     int targetW = screenW;
-    int targetH = (screenW > screenH) ? 68 : 80; // ~43-46 KB in true 16-bit RGB565!
-    if (spr.created() && curSprW == targetW && curSprH == targetH && sprIs16Bit) {
+    int idealH = (screenW > screenH) ? 68 : 80; // ~43-46 KB in true 16-bit RGB565
+    // Reuse existing 16-bit strip for this width (prevents malloc thrashing on fallback heights!)
+    if (spr.created() && sprIs16Bit && curSprW == targetW && curSprH >= 20 && curSprH <= idealH) {
         return;
     }
     if (spr.created()) {
         spr.deleteSprite();
-    }
-    spr.setColorDepth(16);
-    void* ptr = spr.createSprite(targetW, targetH);
-    if (ptr != nullptr) {
-        curSprW = targetW;
-        curSprH = targetH;
-        sprIs16Bit = true;
-    } else {
-        spr.setColorDepth(8);
-        void* fb = spr.createSprite(screenW, screenH);
-        curSprW = (fb != nullptr) ? screenW : 0;
-        curSprH = (fb != nullptr) ? screenH : 0;
+        curSprW = 0;
+        curSprH = 0;
         sprIs16Bit = false;
-        Serial.printf("[TFT] Map 16-bit strip fallback to 8-bit, free heap=%u\n", ESP.getFreeHeap());
     }
+    // Progressive smaller 16-bit strips (NEVER fall back to a larger 76.8KB 8-bit buffer!)
+    const int candidates[3] = { idealH, (idealH / 2), 20 };
+    spr.setColorDepth(16);
+    for (int i = 0; i < 3; i++) {
+        int ch = candidates[i];
+        void* ptr = spr.createSprite(targetW, ch);
+        if (ptr != nullptr) {
+            curSprW = targetW;
+            curSprH = ch;
+            sprIs16Bit = true;
+            if (i > 0) {
+                Serial.printf("[TFT] Map 16-bit strip fallback %dx%d, heap=%u\n", targetW, ch, ESP.getFreeHeap());
+            }
+            return;
+        }
+    }
+    Serial.printf("[TFT] Map strip alloc failed, free heap=%u\n", ESP.getFreeHeap());
 }
 
 void applyRotation(uint8_t rot) {
-    settings.rotation = rot & 3;
-    tft.setRotation(settings.rotation);
-    ts.setRotation(settings.rotation);
-    screenW = tft.width();
-    screenH = tft.height();
+    uint8_t nextRot = rot & 3;
+    settings.rotation = nextRot;
+    if (appliedRotation != nextRot) {
+        tft.setRotation(nextRot);
+        ts.setRotation(nextRot);
+        appliedRotation = nextRot;
+        screenW = tft.width();
+        screenH = tft.height();
+    }
+    // Keep existing sprite untouched when on REPINAV (uiStyle == 1) to avoid Map<->REPINAV heap churn!
     if (touchUi.currentScreen == SCR_HUD && settings.uiStyle == 2) {
         ensureMapSprite16();
-    } else {
+    } else if (touchUi.currentScreen != SCR_HUD || settings.uiStyle == 0) {
         ensureSpriteMatchesScreen(settings.uiStyle == 0 && touchUi.currentScreen == SCR_HUD);
     }
     repinavRenderer.invalidate();
@@ -314,27 +330,16 @@ void setup() {
     hudData.distUnit = "m";
     hudData.clockText = "00:00";
 
+    // BLE callbacks run on Core 0: ONLY set volatile flags! All TFT/sprite/NVS ops execute safely on Core 1.
     comms.begin(
         &settings,
         &hudData,
         []() {
-            if (!settings.touchEnabled && touchUi.currentScreen != SCR_HUD) {
-                touchUi.currentScreen = SCR_HUD;
-            }
-            applyRotation(settings.rotation);
-            applyBacklight();
-            hudData.vehicleMode = settings.vehicleMode;
-            hudData.speedLimit = HudData::applyVehicleSpeedLimit(hudData.rawSpeedLimit, hudData.vehicleMode);
-            repinavRenderer.invalidate();
-            mapHudRenderer.invalidate();
-            lastUiStyle = 255;
-            saveSettings();
+            pendingSettingsApply = true;
         },
         [](const String& page) {
-            touchUi.currentScreen = (page == "settings") ? SCR_SETTINGS : SCR_HUD;
-            repinavRenderer.invalidate();
-            mapHudRenderer.invalidate();
-            lastUiStyle = 255;
+            pendingScreenIsSettings = (page == "settings") ? 1 : 0;
+            pendingScreenChange = true;
         }
     );
 
@@ -375,10 +380,35 @@ void loop() {
         repinavRenderer.invalidate();
     }
 
+    if (pendingScreenChange) {
+        pendingScreenChange = false;
+        touchUi.currentScreen = pendingScreenIsSettings ? SCR_SETTINGS : SCR_HUD;
+        repinavRenderer.invalidate();
+        hudRenderer.invalidateClassic();
+        mapHudRenderer.invalidate();
+        lastUiStyle = 255;
+    }
+
+    if (pendingSettingsApply) {
+        pendingSettingsApply = false;
+        if (!settings.touchEnabled && touchUi.currentScreen != SCR_HUD) {
+            touchUi.currentScreen = SCR_HUD;
+        }
+        hudData.vehicleMode = settings.vehicleMode;
+        hudData.speedLimit = HudData::applyVehicleSpeedLimit(hudData.rawSpeedLimit, hudData.vehicleMode);
+        applyRotation(settings.rotation);
+        applyBacklight();
+        repinavRenderer.invalidate();
+        hudRenderer.invalidateClassic();
+        mapHudRenderer.invalidate();
+        lastUiStyle = 255;
+        saveSettings();
+    }
+
     handleTouchInput();
 
     unsigned long now = millis();
-    if (now - lastFrameMs >= 33) { // ~30 FPS smooth HUD
+    if (now - lastFrameMs >= 33) { // ~30 FPS loop; Map 2D self-paces cleanly
         float dt = (now - lastFrameMs) / 1000.0f;
         lastFrameMs = now;
 
@@ -402,9 +432,20 @@ void loop() {
 
         if (touchUi.currentScreen == SCR_HUD) {
             if (settings.uiStyle == 2) {
-                ensureMapSprite16();
-                if (modeChanged) mapHudRenderer.invalidate();
-                mapHudRenderer.render(tft, spr, screenW, screenH, hudData, hudRenderer.smoothSpeed);
+                tft.setSwapBytes(false);
+                if (modeChanged) {
+                    ensureMapSprite16();
+                    tft.fillScreen(MapHudUiRenderer::COL_BG);
+                    mapHudRenderer.invalidate();
+                } else if (!spr.created() || !sprIs16Bit || curSprW != screenW) {
+                    ensureMapSprite16();
+                    mapHudRenderer.invalidate();
+                }
+                if (spr.created()) {
+                    mapHudRenderer.render(tft, spr, screenW, screenH, hudData, hudRenderer.smoothSpeed);
+                } else {
+                    mapHudRenderer.drawBottomTurnPill(tft, screenW, screenH, 34, hudData);
+                }
             } else if (settings.uiStyle == 1) {
                 if (modeChanged) repinavRenderer.invalidate();
                 repinavRenderer.render(tft, screenW, screenH, hudData,

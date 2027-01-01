@@ -651,6 +651,9 @@ public:
                     hud->miniPathCount = 0;
                     hud->miniPathSplit = 0;
                     hud->miniPathSeq++;
+                    hud->miniPathZCount = 0;
+                    hud->miniPathZSplit = 0;
+                    hud->miniPathZSeq++;
                     Serial.println("[NAV] APK nav=0 -> GOFA takeover");
                 }
             } else {
@@ -951,10 +954,51 @@ public:
             if (n >= 2) {
                 hud->lastApkNavMs = millis();
             }
+        } else if (strcmp(type, "mpathz") == 0 && hud) {
+            JsonArray p = doc["p"].as<JsonArray>();
+            float sc = doc["s"] | 60.0f;
+            hud->miniPathZScale = constrain(sc, 1.0f, 200.0f);
+            uint8_t n = 0;
+            int8_t newX[HudData::MAX_MINI_PATH_PTS] = {0};
+            int8_t newY[HudData::MAX_MINI_PATH_PTS] = {0};
+            if (!p.isNull()) {
+                int pairs = min((int)(p.size() / 2), HudData::MAX_MINI_PATH_PTS);
+                for (int i = 0; i < pairs; i++) {
+                    newX[i] = (int8_t)constrain(p[i * 2].as<int>(), -120, 120);
+                    newY[i] = (int8_t)constrain(p[i * 2 + 1].as<int>(), -120, 120);
+                    n++;
+                }
+            }
+            int splitIdx = doc["si"] | -1;
+            if (splitIdx < 0) {
+                splitIdx = 0;
+                for (uint8_t i = 0; i < n; i++) {
+                    if (newX[i] == 0 && newY[i] == 0) { splitIdx = i; break; }
+                }
+            }
+            if (splitIdx >= (int)n) splitIdx = (n > 0) ? (int)(n - 1) : 0;
+            bool changed = (n != hud->miniPathZCount) || ((uint8_t)splitIdx != hud->miniPathZSplit);
+            if (!changed) {
+                for (uint8_t i = 0; i < n; i++) {
+                    if (newX[i] != hud->miniPathZX[i] || newY[i] != hud->miniPathZY[i]) {
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            if (changed) {
+                for (uint8_t i = 0; i < n; i++) {
+                    hud->miniPathZX[i] = newX[i];
+                    hud->miniPathZY[i] = newY[i];
+                }
+                hud->miniPathZCount = n;
+                hud->miniPathZSplit = (uint8_t)splitIdx;
+                hud->miniPathZSeq++;
+            }
         } else if (strcmp(type, "mroad") == 0 && hud) {
             JsonArray r = doc["r"].as<JsonArray>();
             float sc = doc["s"] | 2.0f;
-            hud->mapRoadScale = constrain(sc, 1.0f, 10.0f);
+            hud->mapRoadScale = constrain(sc, 1.0f, 100.0f);
             uint8_t n = 0;
             if (!r.isNull()) {
                 int segs = min((int)(r.size() / 5), HudData::MAX_MAP_ROADS);
@@ -971,8 +1015,8 @@ public:
             hud->mapRoadSeq++;
         } else if (strcmp(type, "mlbl") == 0 && hud) {
             JsonArray l = doc["l"].as<JsonArray>();
-            float sc = doc["s"] | 4.0f;
-            hud->mapLabelScale = constrain(sc, 1.0f, 12.0f);
+            float sc = doc["s"] | 50.0f;
+            hud->mapLabelScale = constrain(sc, 1.0f, 100.0f);
             uint8_t n = 0;
             if (!l.isNull()) {
                 int cnt = min((int)l.size(), HudData::MAX_MAP_LABELS);

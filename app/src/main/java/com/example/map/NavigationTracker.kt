@@ -398,8 +398,107 @@ fun buildEspMiniPath(
 }
 
 /**
- * Extracts up to 20 nearest vector road segments around the vehicle in heading-up local coordinates
- * (units = meters / 4, clamped -120..120) so zoomed-out ESP32 Map 2D mode renders surrounding OSM streets.
+ * Projects a wide-area view of the active route (-3.5 km behind .. +6.5 km ahead) into
+ * ESP32 Map 2D Z12 coordinates (`mpathz`, scale = 60 m/unit, clamped -120..120, max 20 pts).
+ * Kept separate from [buildEspMiniPath] so REPINAV's tight mini-map stays unchanged.
+ */
+fun buildEspWideMiniPath(
+  routePoints: List<GeoPoint>,
+  vehicle: GeoPoint,
+  headingDeg: Float,
+): List<Int> {
+  if (routePoints.size < 2) return emptyList()
+  var nearestIdx = 0
+  var nearestDist = Double.MAX_VALUE
+  routePoints.forEachIndexed { idx, pt ->
+    val d = WebMercator.haversineMeters(vehicle, pt)
+    if (d < nearestDist) {
+      nearestDist = d
+      nearestIdx = idx
+    }
+  }
+  val headRad = Math.toRadians(headingDeg.toDouble())
+  val cosH = cos(headRad)
+  val sinH = kotlin.math.sin(headRad)
+  val cosLat = cos(Math.toRadians(vehicle.lat)).coerceAtLeast(0.1)
+  val scale = 1.0 / 60.0 // 60 m/unit -> ±7.2 km range
+
+  // Collect rear points inside -3500m..0m, then subsample evenly up to 7 points
+  val rearRaw = ArrayList<Pair<Int, Int>>(32)
+  var lastRX = Int.MIN_VALUE
+  var lastRY = Int.MIN_VALUE
+  for (i in 0 until nearestIdx) {
+    val pt = routePoints[i]
+    val eastM = (pt.lon - vehicle.lon) * 111_320.0 * cosLat
+    val northM = (pt.lat - vehicle.lat) * 111_320.0
+    val forwardM = eastM * sinH + northM * cosH
+    val rightM = eastM * cosH - northM * sinH
+    if (forwardM < -3500.0 || forwardM > 40.0) continue
+    if (abs(rightM) > 7200.0) continue
+    val px = (rightM * scale).roundToInt().coerceIn(-120, 120)
+    val py = (-forwardM * scale).roundToInt().coerceIn(-120, 120)
+    if (lastRX != Int.MIN_VALUE && abs(px - lastRX) + abs(py - lastRY) < 2) continue
+    rearRaw.add(px to py)
+    lastRX = px
+    lastRY = py
+  }
+
+  val out = ArrayList<Int>(40)
+  var lastX = Int.MIN_VALUE
+  var lastY = Int.MIN_VALUE
+
+  val maxRearPts = 7
+  if (rearRaw.size <= maxRearPts) {
+    for ((px, py) in rearRaw) {
+      out.add(px)
+      out.add(py)
+      lastX = px
+      lastY = py
+    }
+  } else {
+    val step = (rearRaw.size - 1).toDouble() / (maxRearPts - 1).toDouble()
+    for (k in 0 until maxRearPts) {
+      val (px, py) = rearRaw[(k * step).roundToInt().coerceIn(0, rearRaw.lastIndex)]
+      if (px == lastX && py == lastY) continue
+      out.add(px)
+      out.add(py)
+      lastX = px
+      lastY = py
+    }
+  }
+
+  // Exact (0,0) split point where grey passed route meets vivid blue upcoming route
+  if (!(lastX == 0 && lastY == 0)) {
+    out.add(0)
+    out.add(0)
+    lastX = 0
+    lastY = 0
+  }
+
+  for (i in nearestIdx..routePoints.lastIndex) {
+    val pt = routePoints[i]
+    val eastM = (pt.lon - vehicle.lon) * 111_320.0 * cosLat
+    val northM = (pt.lat - vehicle.lat) * 111_320.0
+    val forwardM = eastM * sinH + northM * cosH
+    val rightM = eastM * cosH - northM * sinH
+    if (forwardM < -40.0) continue
+    val px = (rightM * scale).roundToInt().coerceIn(-120, 120)
+    val py = (-forwardM * scale).roundToInt().coerceIn(-120, 120)
+    val isLast = (i == routePoints.lastIndex)
+    if (!isLast && abs(px - lastX) + abs(py - lastY) < 2) continue
+    if (px == lastX && py == lastY) continue
+    out.add(px)
+    out.add(py)
+    lastX = px
+    lastY = py
+    if (out.size >= 40 || forwardM > 6500.0) break
+  }
+  return out
+}
+
+/**
+ * Extracts up to 20 nearest arterial vector road segments around the vehicle in heading-up
+ * local coordinates (units = meters / 50, clamped -120..120 -> ±6 km) for ESP32 Map 2D Z12 mode.
  */
 fun buildEspNearbyRoads(
   roads: List<VectorRoad>,
@@ -422,9 +521,8 @@ fun buildEspNearbyRoads(
       VectorRoadClass.PRIMARY -> 1
       VectorRoadClass.SECONDARY -> 2
       VectorRoadClass.LOCAL -> 3
-      VectorRoadClass.SERVICE -> 4
+      VectorRoadClass.SERVICE -> continue // skip tiny service alleys at Z12
     }
-    if (clsCode == 4 && candidates.size > 48) continue
     val pts = road.points
     for (i in 0 until pts.lastIndex) {
       val a = pts[i]
@@ -439,20 +537,26 @@ fun buildEspNearbyRoads(
       val bFwd = bE * sinH + bN * cosH
       val bRgt = bE * cosH - bN * sinH
 
-      // Wide zoomed-out coverage (-130m .. +380m ahead, ±280m laterally) matching ESP32 2D scale
-      if (maxOf(aFwd, bFwd) < -130.0 || minOf(aFwd, bFwd) > 380.0) continue
-      if (maxOf(aRgt, bRgt) < -280.0 || minOf(aRgt, bRgt) > 280.0) continue
+      // True Z12 coverage (-2.5 km .. +6.0 km ahead, ±6.0 km laterally)
+      if (maxOf(aFwd, bFwd) < -2500.0 || minOf(aFwd, bFwd) > 6000.0) continue
+      if (maxOf(aRgt, bRgt) < -6000.0 || minOf(aRgt, bRgt) > 6000.0) continue
       val lenSq = (bRgt - aRgt) * (bRgt - aRgt) + (bFwd - aFwd) * (bFwd - aFwd)
-      if (lenSq < 144.0) continue // skip tiny <12m fragments
+      if (lenSq < 14_400.0) continue // skip short <120m fragments at Z12
 
       val midR = (aRgt + bRgt) * 0.5
       val midF = (aFwd + bFwd) * 0.5
-      val dist = sqrt(midR * midR + (midF - 90.0) * (midF - 90.0))
-      val score = dist + clsCode * 38.0
-      val x0 = (aRgt * 0.25).roundToInt().coerceIn(-120, 120)
-      val y0 = (aFwd * 0.25).roundToInt().coerceIn(-120, 120)
-      val x1 = (bRgt * 0.25).roundToInt().coerceIn(-120, 120)
-      val y1 = (bFwd * 0.25).roundToInt().coerceIn(-120, 120)
+      val dist = sqrt(midR * midR + (midF - 1400.0) * (midF - 1400.0))
+      val clsPenalty = when (clsCode) {
+        0 -> 0.0
+        1 -> 450.0
+        2 -> 1100.0
+        else -> 2600.0
+      }
+      val score = dist + clsPenalty - (sqrt(lenSq) * 0.4).coerceAtMost(800.0)
+      val x0 = (aRgt * 0.02).roundToInt().coerceIn(-120, 120)
+      val y0 = (aFwd * 0.02).roundToInt().coerceIn(-120, 120)
+      val x1 = (bRgt * 0.02).roundToInt().coerceIn(-120, 120)
+      val y1 = (bFwd * 0.02).roundToInt().coerceIn(-120, 120)
       if (x0 == x1 && y0 == y1) continue
       candidates.add(ScoredSeg(score, x0, y0, x1, y1, clsCode))
     }
@@ -470,7 +574,7 @@ fun buildEspNearbyRoads(
   return out
 }
 
-/** Compact heading-up street name label for ESP32 2D light map (`mlbl` BLE packet, scale = 4 m/unit). */
+/** Compact heading-up street name label for ESP32 2D light map (`mlbl` BLE packet, scale = 50 m/unit). */
 data class EspRoadLabel(
   val x: Int,
   val y: Int,
@@ -478,8 +582,8 @@ data class EspRoadLabel(
 )
 
 /**
- * Picks up to [maxLabels] distinct, well-spaced nearby Vietnamese street names around the vehicle
- * so the ESP32 2D map displays neighboring street names clearly without overlapping.
+ * Picks up to [maxLabels] distinct, well-spaced major Vietnamese street names around the vehicle
+ * so the ESP32 2D Z12 map displays arterial street names cleanly without overlapping.
  */
 fun buildEspNearbyLabels(
   roads: List<VectorRoad>,
@@ -501,10 +605,10 @@ fun buildEspNearbyLabels(
     if (cleanName.length < 2 || cleanName.length > 24) continue
     val clsBias = when (road.roadClass) {
       VectorRoadClass.MOTORWAY -> 0.0
-      VectorRoadClass.PRIMARY -> 15.0
-      VectorRoadClass.SECONDARY -> 35.0
-      VectorRoadClass.LOCAL -> 65.0
-      VectorRoadClass.SERVICE -> 140.0
+      VectorRoadClass.PRIMARY -> 400.0
+      VectorRoadClass.SECONDARY -> 1000.0
+      VectorRoadClass.LOCAL -> 2400.0
+      VectorRoadClass.SERVICE -> continue
     }
     var bestLenSq = 0.0
     var bestR = 0.0
@@ -525,7 +629,7 @@ fun buildEspNearbyLabels(
 
       val midR = (aRgt + bRgt) * 0.5
       val midF = (aFwd + bFwd) * 0.5
-      if (midF < -95.0 || midF > 320.0 || midR < -240.0 || midR > 240.0) continue
+      if (midF < -2200.0 || midF > 5200.0 || midR < -5500.0 || midR > 5500.0) continue
       val lenSq = (bRgt - aRgt) * (bRgt - aRgt) + (bFwd - aFwd) * (bFwd - aFwd)
       if (lenSq > bestLenSq) {
         bestLenSq = lenSq
@@ -533,8 +637,8 @@ fun buildEspNearbyLabels(
         bestF = midF
       }
     }
-    if (bestLenSq < 400.0) continue // skip short <20m snippets
-    val dist = sqrt(bestR * bestR + (bestF - 90.0) * (bestF - 90.0))
+    if (bestLenSq < 40_000.0) continue // skip short <200m snippets at Z12
+    val dist = sqrt(bestR * bestR + (bestF - 1400.0) * (bestF - 1400.0))
     candidates.add(ScoredLabel(dist + clsBias, bestR, bestF, cleanName))
   }
 
@@ -546,7 +650,7 @@ fun buildEspNearbyLabels(
     val tooClose = picked.any { prev ->
       val dr = prev.rgtM - c.rgtM
       val df = prev.fwdM - c.fwdM
-      dr * dr + df * df < 72.0 * 72.0
+      dr * dr + df * df < 1400.0 * 1400.0
     }
     if (tooClose) continue
     picked.add(c)
@@ -555,8 +659,8 @@ fun buildEspNearbyLabels(
 
   return picked.map {
     EspRoadLabel(
-      x = (it.rgtM * 0.25).roundToInt().coerceIn(-120, 120),
-      y = (it.fwdM * 0.25).roundToInt().coerceIn(-120, 120),
+      x = (it.rgtM * 0.02).roundToInt().coerceIn(-120, 120),
+      y = (it.fwdM * 0.02).roundToInt().coerceIn(-120, 120),
       name = it.name,
     )
   }
