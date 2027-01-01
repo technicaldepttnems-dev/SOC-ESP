@@ -45,7 +45,7 @@ data class StoredSettings(
   val wifiMapSsid: String = "",
   val wifiMapPassword: String = "",
   val wifiMapEspIp: String = "",
-  val wifiMapLayer: Int = 0, // 0 = 2D Street, 1 = Satellite
+  val wifiMapLayer: Int = 1, // 0 = 2D Street, 1 = Satellite (default for Wi-Fi Live)
   val wifiMapZoom: Int = 16,
   val autoReadNotifications: Boolean = true,
   val customAlertsEnabled: Boolean = true,
@@ -115,7 +115,7 @@ class PreferencesRepository(private val context: Context) {
       wifiMapSsid = prefs[Keys.WMAP_SSID] ?: "",
       wifiMapPassword = prefs[Keys.WMAP_PASSWORD] ?: "",
       wifiMapEspIp = prefs[Keys.WMAP_ESP_IP] ?: "",
-      wifiMapLayer = (prefs[Keys.WMAP_LAYER] ?: 0).coerceIn(0, 1),
+      wifiMapLayer = (prefs[Keys.WMAP_LAYER] ?: 1).coerceIn(0, 1),
       wifiMapZoom = (prefs[Keys.WMAP_ZOOM] ?: 16).coerceIn(5, 18),
       autoReadNotifications = prefs[Keys.AUTO_READ_NOTIFS] ?: true,
       customAlertsEnabled = prefs[Keys.CUSTOM_ALERTS_ENABLED] ?: true,

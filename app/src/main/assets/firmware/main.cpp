@@ -51,6 +51,9 @@ WifiMapStream wifiMap;
 bool apOtaMode = false;
 uint8_t lastSdMapModeRendered = 0;
 bool lastBleConnForWifiNotify = false;
+unsigned long bleConnectedAtMs = 0;
+unsigned long bootBtnDownMs = 0;
+bool bootBtnRescueDone = false;
 
 unsigned long lastFrameMs = 0;
 unsigned long lastTouchMs = 0;
@@ -149,7 +152,7 @@ void loadSettings() {
     // Default REPINAV orientation = 90 deg (Landscape 320x240)
     settings.rotation = prefs.getUChar("rot", 1);
     settings.autoDim = prefs.getBool("autoDim", false);
-    settings.uiStyle = prefs.getUChar("uiStyle", 1);
+    settings.uiStyle = 1; // Always default to REPINAV on power-on
     settings.voiceMuted = prefs.getBool("voiceMute", false);
     settings.bleEnabled = prefs.getBool("bleEn", true);
     settings.touchEnabled = prefs.getBool("touchEn", false);
@@ -244,6 +247,7 @@ void handleTouchInput() {
 
 void setup() {
     Serial.begin(115200);
+    pinMode(0, INPUT_PULLUP); // CYD BOOT button (hold 2.5s to force Wi-Fi OFF / BLE rescue)
     pinMode(LED_R_PIN, OUTPUT);
     pinMode(LED_G_PIN, OUTPUT);
     pinMode(LED_B_PIN, OUTPUT);
@@ -335,19 +339,11 @@ void setup() {
     };
 
     wifiMap.loadConfig(prefs);
-    if (wifiMap.enabled && wifiMap.ssid.length() > 0) {
-        if (spr.created()) {
-            spr.deleteSprite();
-            curSprW = 0;
-            curSprH = 0;
-            sprIs16Bit = false;
-        }
-        wifiMap.beginIfEnabled();
-        hudData.sdMapMode = 5;
-    }
+    // Always default to REPINAV with Wi-Fi OFF on boot for sealed motorbike reliability
+    hudData.sdMapMode = 0;
 
     lastFrameMs = millis();
-    Serial.printf("[CYD MapHUD v2.5 BLE+WiFiMap] Ready! Free heap=%u\n", ESP.getFreeHeap());
+    Serial.printf("[CYD MapHUD v2.7 REPINAV-Default+WiFiSat] Ready! Free heap=%u\n", ESP.getFreeHeap());
 }
 
 void loop() {
@@ -356,8 +352,36 @@ void loop() {
         return;
     }
 
+    // Emergency rescue: hold BOOT (GPIO 0) for 2.5s to disable Wi-Fi & restore pure BLE HUD
+    if (digitalRead(0) == LOW) {
+        if (bootBtnDownMs == 0) {
+            bootBtnDownMs = millis();
+            bootBtnRescueDone = false;
+        } else if (!bootBtnRescueDone && millis() - bootBtnDownMs >= 2500UL) {
+            bootBtnRescueDone = true;
+            if (wifiMap.enabled || hudData.sdMapMode == 5) {
+                wifiMap.stop(prefs, true);
+                hudData.sdMapMode = 0;
+                lastSdMapModeRendered = 0;
+                repinavRenderer.invalidate();
+                lastUiStyle = 255;
+                Serial.println("[RESCUE] BOOT held 2.5s -> Wi-Fi disabled, pure BLE restored");
+            }
+        }
+    } else {
+        bootBtnDownMs = 0;
+        bootBtnRescueDone = false;
+    }
+
     comms.tick();
     wifiMap.loop();
+    // If Wi-Fi timed out and powered itself OFF to protect BLE, cleanly return to REPINAV
+    if (!wifiMap.enabled && hudData.sdMapMode == 5 && wifiMap.lastErr == "timeout") {
+        hudData.sdMapMode = 0;
+        lastSdMapModeRendered = 0;
+        repinavRenderer.invalidate();
+        lastUiStyle = 255;
+    }
     // Draw received JPEG frames immediately (don't wait for the 33ms HUD timer!)
     if (wifiMap.hasNewFrame && hudData.sdMapMode == 5 && touchUi.currentScreen == SCR_HUD &&
         !comms.otaInProgress && !comms.otaFinishedOk) {
@@ -372,11 +396,16 @@ void loop() {
     }
     if (comms.bleConnected && !lastBleConnForWifiNotify) {
         lastBleConnForWifiNotify = true;
+        bleConnectedAtMs = millis();
+        // Let phone complete MTU exchange, service discovery & CCCD subscribe before notifying!
+        wifiMap.deferForBleHandshake(2500UL);
         wifiMap.bleNotifyDirty = true;
     } else if (!comms.bleConnected) {
         lastBleConnForWifiNotify = false;
+        bleConnectedAtMs = 0;
     }
-    if (wifiMap.bleNotifyDirty && comms.bleConnected) {
+    if (wifiMap.bleNotifyDirty && comms.bleConnected &&
+        bleConnectedAtMs > 0 && (millis() - bleConnectedAtMs >= 3000UL)) {
         wifiMap.bleNotifyDirty = false;
         comms.notifyWifiMap(wifiMap.buildBleNotifyJson());
     }

@@ -283,21 +283,41 @@ object MapTileRepository {
   }
 
   /**
-   * Ordered fallback URLs per layer.
-   * Note: tile.openstreetmap.org aggressively returns HTTP 403/429 to mobile clients without
-   * heavy throttling, so Esri World Street Map & CARTO Voyager serve as fast, reliable primary
-   * 2D street providers with OSM as fallback.
+   * Ordered key-free fallback URLs per layer.
+   * CARTO rastertiles were removed because basemaps.cartocdn.com now serves an
+   * HTTP 200 "API KEY REQUIRED" placeholder PNG without a paid key.
    */
   private fun tileUrls(key: TileKey): List<String> = when (key.layer) {
     MapLayerMode.STREET -> listOf(
-      "https://basemaps.cartocdn.com/rastertiles/voyager/${key.z}/${key.x}/${key.y}.png",
       "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${key.z}/${key.y}/${key.x}",
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${key.z}/${key.y}/${key.x}",
       "https://tile.openstreetmap.org/${key.z}/${key.x}/${key.y}.png",
     )
     MapLayerMode.SATELLITE -> listOf(
       "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${key.z}/${key.y}/${key.x}",
       "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${key.z}/${key.y}/${key.x}",
     )
+  }
+
+  @Volatile
+  private var cartoPurgeChecked = false
+
+  /** One-time cleanup of old cached CARTO "API KEY REQUIRED" tiles left from previous builds. */
+  fun purgeStaleCartoCacheIfNeeded(context: Context) {
+    if (cartoPurgeChecked) return
+    synchronized(this) {
+      if (cartoPurgeChecked) return
+      cartoPurgeChecked = true
+      val marker = File(context.filesDir, ".carto_purged_v1")
+      if (marker.exists()) return
+      runCatching {
+        File(context.filesDir, "offline_tiles/${MapLayerMode.STREET.folder}").deleteRecursively()
+        File(context.filesDir, "overlay_tiles/${HybridOverlayType.LABELS.folder}").deleteRecursively()
+        synchronized(cache) { cache.evictAll() }
+        synchronized(overlayCache) { overlayCache.evictAll() }
+        marker.writeText("ok")
+      }
+    }
   }
 
   private fun normalizeKey(key: TileKey): TileKey? {
@@ -342,6 +362,7 @@ object MapTileRepository {
 
   /** Memory cache -> persistent offline disk cache -> remote HTTP with fallback (validated before saving). */
   suspend fun fetchTile(context: Context, key: TileKey): Bitmap? = withContext(Dispatchers.IO) {
+    purgeStaleCartoCacheIfNeeded(context)
     val norm = normalizeKey(key) ?: return@withContext null
     getCached(norm)?.let { return@withContext it }
 
@@ -375,7 +396,6 @@ object MapTileRepository {
       "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/$z/$y/$x",
     )
     HybridOverlayType.LABELS -> listOf(
-      "https://basemaps.cartocdn.com/rastertiles/dark_only_labels/$z/$x/$y.png",
       "https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/$z/$y/$x",
     )
   }
@@ -388,6 +408,7 @@ object MapTileRepository {
     x: Int,
     y: Int,
   ): Bitmap? = withContext(Dispatchers.IO) {
+    purgeStaleCartoCacheIfNeeded(context)
     val maxIndex = (1 shl z) - 1
     if (y < 0 || y > maxIndex) return@withContext null
     val wx = ((x % (maxIndex + 1)) + (maxIndex + 1)) % (maxIndex + 1)

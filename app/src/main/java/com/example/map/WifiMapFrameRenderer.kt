@@ -37,7 +37,7 @@ class WifiMapFrameRenderer {
   companion object {
     const val FRAME_W = 320
     const val FRAME_H = 240
-    const val MAX_ESP_JPEG_BYTES = 26_000 // Comfortably fits ESP32 single 28KB buffer
+    const val MAX_ESP_JPEG_BYTES = 22_000 // Comfortably fits ESP32 BLE-safe 24KB buffer
     private const val NAV_BAR_H = 44f
   }
 
@@ -200,15 +200,15 @@ class WifiMapFrameRenderer {
     }
     drawGoogleMapsBottomBar(man, distMeters, street, eta)
 
-    // 8. Compress cleanly to compact JPEG under ESP32 single 28KB buffer cap
-    var quality = if (layerMode == MapLayerMode.SATELLITE) 56 else 68
+    // 8. Compress cleanly to compact JPEG under ESP32 BLE-safe 24KB buffer cap
+    var quality = if (layerMode == MapLayerMode.SATELLITE) 52 else 64
     var bytes: ByteArray
     do {
       outStream.reset()
       bitmap.compress(Bitmap.CompressFormat.JPEG, quality, outStream)
       bytes = outStream.toByteArray()
       quality -= 8
-    } while (bytes.size > MAX_ESP_JPEG_BYTES && quality >= 30)
+    } while (bytes.size > MAX_ESP_JPEG_BYTES && quality >= 26)
     return bytes
   }
 

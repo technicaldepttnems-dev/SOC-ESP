@@ -161,6 +161,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   var tileRetryNonce by remember { mutableIntStateOf(0) }
 
   LaunchedEffect(Unit) {
+    MapTileRepository.purgeStaleCartoCacheIfNeeded(context)
     offlineStats = MapTileRepository.getOfflineStats(context)
   }
 
@@ -195,10 +196,10 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   val overlayLabelBitmaps = remember { mutableStateMapOf<TileKey, Bitmap>() }
   var syncRouteToEsp by remember { mutableStateOf(false) }
   var sdMapMode by remember {
-    mutableIntStateOf(if (appSettings.wifiMapEnabled || espMapMode == 5) 5 else 3)
-  } // 0=Off, 1=Sat SD, 2=Street SD, 3=Sim Sat, 4=Sim Street, 5=Wi-Fi Live
-  LaunchedEffect(appSettings.wifiMapEnabled, espMapMode) {
-    if (appSettings.wifiMapEnabled && espMapMode == 5 && sdMapMode != 5) {
+    mutableIntStateOf(if (espMapMode == 5) 5 else 0)
+  } // 0=REPINAV (default), 1=Sat SD, 2=Street SD, 3=Sim Sat, 4=Sim Street, 5=Wi-Fi Live Satellite
+  LaunchedEffect(espMapMode) {
+    if (espMapMode == 5 && sdMapMode != 5) {
       sdMapMode = 5
     }
   }
@@ -984,7 +985,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 .padding(end = 6.dp, bottom = if (espOverlayOn) 60.dp else 6.dp),
             ) {
               Text(
-                text = if (layerMode == MapLayerMode.SATELLITE) "© Esri / CARTO" else "© Esri / CARTO / OSM",
+                text = if (layerMode == MapLayerMode.SATELLITE) "© Esri" else "© Esri / OSM",
                 fontSize = 9.sp,
                 color = Color.White,
                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
@@ -1254,14 +1255,21 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                     selected = sdMapMode == mode,
                     onClick = {
                       sdMapMode = mode
-                      if (mode == 5 && appSettings.wifiMapEnabled) {
-                        viewModel.switchEspDisplayToMap(
-                          mode = 5,
-                          lat = vehiclePoint.lat,
-                          lon = vehiclePoint.lon,
-                          headingDeg = vehicleHeading,
-                          zoom = zoom,
-                        )
+                      if (mode == 5) {
+                        layerMode = MapLayerMode.SATELLITE
+                        viewModel.setWifiMapView(1, zoom)
+                        viewModel.setSharedWifiMapRoute(activeRoute, destinationLabel, headingUp)
+                        if (appSettings.wifiMapSsid.isNotBlank()) {
+                          viewModel.configureWifiMap(true, appSettings.wifiMapSsid, appSettings.wifiMapPassword)
+                        } else {
+                          viewModel.switchEspDisplayToMap(
+                            mode = 5,
+                            lat = vehiclePoint.lat,
+                            lon = vehiclePoint.lon,
+                            headingDeg = vehicleHeading,
+                            zoom = zoom,
+                          )
+                        }
                       }
                     },
                     label = { Text(lbl, maxLines = 1, fontSize = 11.sp) },
@@ -1270,7 +1278,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 }
               }
               Text(
-                text = "Khuyên dùng Wi-Fi Live (không cần thẻ SD, ảnh bản đồ thật từ điện thoại).",
+                text = "Mặc định ESP32 là REPINAV. Bấm Wi-Fi Live để chuyển sang bản đồ vệ tinh không cần thẻ SD.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -1302,8 +1310,11 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
           onSaveAndToggle = { en, ssid, pw ->
             if (en) {
               sdMapMode = 5
-              viewModel.setWifiMapView(if (layerMode == MapLayerMode.SATELLITE) 1 else 0, zoom)
+              layerMode = MapLayerMode.SATELLITE
+              viewModel.setWifiMapView(1, zoom)
               viewModel.setSharedWifiMapRoute(activeRoute, destinationLabel, headingUp)
+            } else if (sdMapMode == 5) {
+              sdMapMode = 0
             }
             viewModel.configureWifiMap(en, ssid, pw)
           },

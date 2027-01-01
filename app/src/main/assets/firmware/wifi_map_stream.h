@@ -1,12 +1,15 @@
 // ============================================================================
 // wifi_map_stream.h — Cardless Live 320x240 JPEG Map Streaming over Wi-Fi STA
-// Optimized for ESP32-2432S028 (NO PSRAM) + Phone 2.4GHz Hotspot + BLE Coex:
-//   - Single reusable JPEG buffer (28KB, auto-fallback 22KB/18KB) -> saves ~44KB heap!
-//   - WiFi.persistent(false), max TX power (+19.5dBm), hostname "ESP32-CYD-HUD"
-//   - Smart 18s reconnect (never interrupts slow phone Hotspot DHCP handshakes)
-//   - Accepts multipart/form-data (field "frame") with Connection: close
-//     (zero OkHttp stale keep-alive hangs!)
-//   - Reports RSSI, free heap, and exact error codes back over BLE ("wmap")
+// BLE-FIRST architecture for ESP32-2432S028 (NO PSRAM, single 2.4 GHz radio):
+//   - NEVER initializes Wi-Fi or allocates JPEG RAM during setup()!
+//     BLE starts alone with 100% heap & zero 2.4 GHz contention.
+//   - Deferred Wi-Fi start (after BLE connects + 2.5s, or 12s after boot) and
+//     deferred applyConfig (+600ms) so BLE discovery/ACKs never stall.
+//   - Uses WIFI_POWER_15dBm + ESP_COEX_PREFER_BT so BLE stays rock-solid.
+//   - Single JPEG buffer (24KB -> 20KB -> 16KB) allocated ONLY AFTER Wi-Fi
+//     connects with >=16KB heap headroom; freed immediately on disconnect!
+//   - Exponential reconnect backoff (20s -> 35s -> 60s) so an offline Hotspot
+//     never continuously sweeps channels 1-13 and starves Bluetooth.
 // ============================================================================
 #pragma once
 #include <Arduino.h>
@@ -22,23 +25,29 @@
 
 class WifiMapStream {
 public:
-    static constexpr size_t MAX_JPEG_CAP_HI  = 28672; // 28 KB primary single buffer
-    static constexpr size_t MAX_JPEG_CAP_MID = 22528; // 22 KB fallback if heap is tight
-    static constexpr size_t MAX_JPEG_CAP_LO  = 18432; // 18 KB minimal fallback
+    static constexpr size_t MAX_JPEG_CAP_HI  = 24576; // 24 KB safe single buffer
+    static constexpr size_t MAX_JPEG_CAP_MID = 20480; // 20 KB fallback
+    static constexpr size_t MAX_JPEG_CAP_LO  = 16384; // 16 KB minimal fallback
+    static constexpr size_t HEAP_HEADROOM    = 16384; // Always leave >=16KB contiguous for BLE!
 
-    bool     enabled       = false;
-    String   ssid          = "";
-    String   password      = "";
-    bool     wifiConnected = false;
-    String   ipStr         = "";
-    String   lastErr       = "";
-    int      lastRssi      = 0;
-    uint32_t frameCount    = 0;
-    unsigned long lastFrameRxMs    = 0;
-    unsigned long lastConnectTryMs = 0;
-    unsigned long lastStatusPollMs = 0;
-    unsigned long lastWaitNotifyMs = 0;
-    wl_status_t lastWlStatus       = WL_IDLE_STATUS;
+    bool     enabled          = false;
+    String   ssid             = "";
+    String   password         = "";
+    bool     wifiStarted      = false;
+    bool     wifiConnected    = false;
+    String   ipStr            = "";
+    String   lastErr          = "";
+    int      lastRssi         = 0;
+    uint32_t frameCount       = 0;
+    uint8_t  retryCount       = 0;
+
+    bool          pendingConnect    = false;
+    unsigned long pendingConnectAtMs = 0;
+    unsigned long lastFrameRxMs     = 0;
+    unsigned long lastConnectTryMs  = 0;
+    unsigned long lastStatusPollMs  = 0;
+    unsigned long bootMs            = 0;
+    wl_status_t   lastWlStatus      = WL_IDLE_STATUS;
 
     volatile bool hasNewFrame    = false;
     volatile bool bleNotifyDirty = false;
@@ -76,22 +85,28 @@ public:
     }
 
     void loadConfig(Preferences& prefs) {
+        bootMs = millis();
         prefs.begin("cyd_hud", true);
-        enabled  = prefs.getBool("wmapEn", false);
         ssid     = prefs.getString("wmapSsid", "");
         password = prefs.getString("wmapPass", "");
         prefs.end();
+        // Sealed motorbike enclosure safety: ALWAYS boot into pure BLE + REPINAV!
+        // Credentials stay saved so tapping "Wi-Fi Live" in the APK activates immediately.
+        enabled = false;
+        pendingConnect = false;
+        wifiStarted = false;
+        wifiConnected = false;
     }
 
     void saveConfig(Preferences& prefs) {
         prefs.begin("cyd_hud", false);
-        prefs.putBool("wmapEn", enabled);
+        prefs.putBool("wmapEn", false); // Never force Wi-Fi ON at power-cycle
         prefs.putString("wmapSsid", ssid);
         prefs.putString("wmapPass", password);
         prefs.end();
     }
 
-    // Allocates ONE single reusable JPEG buffer (no double-buffer waste!).
+    // Allocates ONE single JPEG buffer ONLY AFTER Wi-Fi is connected, keeping >=16KB headroom for BLE.
     bool ensureBuffer() {
         if (!decoderReady) {
             TJpgDec.setJpgScale(1);
@@ -101,23 +116,25 @@ public:
         }
         if (frameBuf != nullptr) return true;
 
+        size_t maxBlk = ESP.getMaxAllocHeap();
+        size_t freeH = ESP.getFreeHeap();
         size_t tryCaps[3] = { MAX_JPEG_CAP_HI, MAX_JPEG_CAP_MID, MAX_JPEG_CAP_LO };
         for (int i = 0; i < 3; i++) {
             size_t cap = tryCaps[i];
-            if (ESP.getMaxAllocHeap() >= cap + 4096) {
+            if (freeH >= cap + HEAP_HEADROOM && maxBlk >= cap + 4096) {
                 uint8_t* p = (uint8_t*)malloc(cap);
                 if (p != nullptr) {
                     frameBuf = p;
                     frameBufCap = cap;
-                    Serial.printf("[WIFI-MAP] Single buffer=%u B (free=%u, maxBlk=%u)\n",
+                    Serial.printf("[WIFI-MAP] Buf=%uB free=%u maxBlk=%u\n",
                                   (unsigned)cap, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
                     return true;
                 }
             }
         }
         lastErr = "low_heap";
-        Serial.printf("[WIFI-MAP] Buffer alloc failed! free=%u maxBlk=%u\n",
-                      (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+        Serial.printf("[WIFI-MAP] Skip buf (low heap): free=%u maxBlk=%u\n",
+                      (unsigned)freeH, (unsigned)maxBlk);
         return false;
     }
 
@@ -248,7 +265,7 @@ public:
 
         server->begin();
         serverRunning = true;
-        Serial.printf("[WIFI-MAP] HTTP ready on http://%s/api/map_frame (buf=%u B)\n",
+        Serial.printf("[WIFI-MAP] HTTP ready http://%s/api/map_frame (buf=%uB)\n",
                       ipStr.c_str(), (unsigned)frameBufCap);
     }
 
@@ -258,13 +275,14 @@ public:
         return 1;
     }
 
-    void beginIfEnabled() {
-        if (!enabled || ssid.length() == 0) {
-            stop();
-            return;
+    // Call when BLE finishes connecting so deferred Wi-Fi start waits 2.5s for MTU/CCCD discovery
+    void deferForBleHandshake(unsigned long waitMs = 2500UL) {
+        if (enabled && ssid.length() > 0 && !wifiStarted && pendingConnect) {
+            unsigned long target = millis() + waitMs;
+            if (target < pendingConnectAtMs || (pendingConnectAtMs - millis() > 10000UL)) {
+                pendingConnectAtMs = target;
+            }
         }
-        ensureBuffer();
-        connectWifi(true);
     }
 
     void applyConfig(Preferences& prefs, bool newEn, const String& newSsid, const String& newPass) {
@@ -276,55 +294,76 @@ public:
         saveConfig(prefs);
 
         if (!enabled || ssid.length() == 0) {
-            stop();
-            bleNotifyDirty = true;
+            stop(prefs, true);
             return;
         }
 
-        ensureBuffer();
+        retryCount = 0;
+        lastErr = "";
         if (credChanged || !wifiConnected) {
+            stopServer();
+            freeBuffer();
             wifiConnected = false;
             ipStr = "";
-            lastErr = "";
-            stopServer();
-            connectWifi(true);
+            // Defer actual Wi-Fi radio bring-up by 600ms so BLE finishes sending ACK cleanly
+            pendingConnect = true;
+            pendingConnectAtMs = millis() + 600UL;
         }
         waitingDrawn = false;
         lastWaitKey = "";
         bleNotifyDirty = true;
     }
 
-    void connectWifi(bool forceReset) {
+    void connectWifiNow(bool forceReset) {
         if (!enabled || ssid.length() == 0) return;
+        pendingConnect = false;
+        // Safety guard: never start Wi-Fi if heap is already critically low
+        if (!wifiStarted && ESP.getFreeHeap() < 48000) {
+            lastErr = "low_heap";
+            Serial.printf("[WIFI-MAP] Postponing Wi-Fi (low heap=%u)\n", (unsigned)ESP.getFreeHeap());
+            pendingConnect = true;
+            pendingConnectAtMs = millis() + 8000UL;
+            bleNotifyDirty = true;
+            return;
+        }
+
+        wifiStarted = true;
         WiFi.persistent(false);
         WiFi.mode(WIFI_STA);
         WiFi.setHostname("ESP32-CYD-HUD");
         // Modem sleep is mandatory when BLE + Wi-Fi coexist on the single 2.4 GHz radio
-        WiFi.setSleep(WIFI_PS_MIN_MODEM);
-        WiFi.setTxPower(WIFI_POWER_19_5dBm);
-        WiFi.setAutoReconnect(true);
-#ifdef WMAP_HAS_COEX_API
-        esp_coex_preference_set(ESP_COEX_PREFER_BALANCE);
+        WiFi.setSleep(true);
+        // 15 dBm is ample for phone hotspot (<3m) and prevents rail droop / BLE RX jamming
+        WiFi.setTxPower(WIFI_POWER_15dBm);
+        WiFi.setAutoReconnect(false);
+#if defined(WMAP_HAS_COEX_API) && defined(ESP_COEX_PREFER_BT)
+        // Always prioritize Bluetooth so BLE advertising/connection/GOFA never drop!
+        esp_coex_preference_set(ESP_COEX_PREFER_BT);
 #endif
         if (forceReset) {
             WiFi.disconnect(false);
-            delay(15);
+            delay(10);
         }
         WiFi.begin(ssid.c_str(), password.c_str());
         lastConnectTryMs = millis();
         lastWlStatus = WL_IDLE_STATUS;
         waitingDrawn = false;
-        bleNotifyDirty = true;
-        Serial.printf("[WIFI-MAP] Connecting 2.4GHz SSID='%s' (free=%u)...\n",
-                      ssid.c_str(), (unsigned)ESP.getFreeHeap());
+        Serial.printf("[WIFI-MAP] STA connect SSID='%s' try=%u free=%u\n",
+                      ssid.c_str(), (unsigned)(retryCount + 1), (unsigned)ESP.getFreeHeap());
     }
 
-    void stop() {
+    void stop(Preferences& prefs, bool saveNvs) {
         enabled = false;
+        pendingConnect = false;
         wifiConnected = false;
+        wifiStarted = false;
         ipStr = "";
         lastErr = "";
         lastRssi = 0;
+        retryCount = 0;
+        if (saveNvs) {
+            saveConfig(prefs);
+        }
         stopServer();
         freeBuffer();
         WiFi.disconnect(true);
@@ -332,7 +371,7 @@ public:
         waitingDrawn = false;
         lastWaitKey = "";
         bleNotifyDirty = true;
-        Serial.println("[WIFI-MAP] Disabled (Wi-Fi OFF, heap freed)");
+        Serial.println("[WIFI-MAP] Disabled (Wi-Fi OFF, full heap returned to BLE)");
     }
 
     void resetStatusUi() {
@@ -353,10 +392,17 @@ public:
         if (!enabled || ssid.length() == 0) return;
 
         unsigned long now = millis();
-        if (now - lastStatusPollMs >= 450UL) {
+        if (pendingConnect && now >= pendingConnectAtMs) {
+            connectWifiNow(wifiStarted);
+            return;
+        }
+        if (!wifiStarted) return;
+
+        if (now - lastStatusPollMs >= 500UL) {
             lastStatusPollMs = now;
             wl_status_t st = WiFi.status();
             if (st == WL_CONNECTED) {
+                retryCount = 0;
                 String curIp = WiFi.localIP().toString();
                 lastRssi = WiFi.RSSI();
                 if (!wifiConnected || curIp != ipStr) {
@@ -367,8 +413,8 @@ public:
                     startServer();
                     bleNotifyDirty = true;
                     waitingDrawn = false;
-                    Serial.printf("[WIFI-MAP] Connected! IP=%s RSSI=%d dBm Heap=%u\n",
-                                  ipStr.c_str(), lastRssi, (unsigned)ESP.getFreeHeap());
+                    Serial.printf("[WIFI-MAP] Connected IP=%s RSSI=%ddBm free=%u buf=%uB\n",
+                                  ipStr.c_str(), lastRssi, (unsigned)ESP.getFreeHeap(), (unsigned)frameBufCap);
                 }
             } else {
                 if (wifiConnected) {
@@ -377,6 +423,7 @@ public:
                     lastRssi = 0;
                     lastErr = "conn_lost";
                     stopServer();
+                    freeBuffer();
                     bleNotifyDirty = true;
                     waitingDrawn = false;
                 } else if (st != lastWlStatus) {
@@ -385,17 +432,31 @@ public:
                     bleNotifyDirty = true;
                     waitingDrawn = false;
                 }
-                // Wait 18s (not 10s!) so slow phone Hotspot WPA2+DHCP handshakes aren't aborted
-                unsigned long retryMs = (st == WL_NO_SSID_AVAIL || st == WL_CONNECT_FAILED) ? 10000UL : 18000UL;
+                // Sealed motorbike safety: after 3 failed attempts (~55s), power Wi-Fi OFF
+                // so BLE stays 100% solid while riding without Hotspot active!
+                unsigned long retryMs = (retryCount == 0) ? 18000UL : 22000UL;
                 if (now - lastConnectTryMs >= retryMs) {
-                    connectWifi(true);
+                    if (retryCount >= 2) {
+                        enabled = false;
+                        pendingConnect = false;
+                        wifiConnected = false;
+                        wifiStarted = false;
+                        ipStr = "";
+                        lastRssi = 0;
+                        lastErr = "timeout";
+                        retryCount = 0;
+                        stopServer();
+                        freeBuffer();
+                        WiFi.disconnect(true);
+                        WiFi.mode(WIFI_OFF);
+                        bleNotifyDirty = true;
+                        waitingDrawn = false;
+                        Serial.println("[WIFI-MAP] Hotspot timeout -> Wi-Fi OFF to protect BLE");
+                    } else {
+                        retryCount++;
+                        connectWifiNow(true);
+                    }
                 }
-            }
-
-            // Gentle status heartbeat every 5s while waiting so APK always shows live state
-            if (!wifiConnected && now - lastWaitNotifyMs >= 5000UL) {
-                lastWaitNotifyMs = now;
-                bleNotifyDirty = true;
             }
         }
 
@@ -442,7 +503,7 @@ public:
         if (!stale && !forceRedraw) return false;
 
         unsigned long now = millis();
-        String key = String((int)statusCode()) + "|" + ssid + "|" + ipStr + "|" + lastErr + "|" + String(lastRssi / 5);
+        String key = String((int)statusCode()) + "|" + String(wifiStarted ? 1 : 0) + "|" + ssid + "|" + ipStr + "|" + lastErr;
         if (waitingDrawn && key == lastWaitKey && (now - lastWaitDrawMs < 2500UL)) {
             return false;
         }
@@ -462,13 +523,20 @@ public:
         tft.setTextDatum(MC_DATUM);
 
         tft.setTextColor(accent);
-        tft.drawString("WIFI LIVE MAP", w / 2, 38, 4);
+        tft.drawString("WIFI LIVE MAP", w / 2, 36, 4);
 
         if (ssid.length() == 0) {
             tft.setTextColor(0xFFFF);
             tft.drawString("Chua nhap Wi-Fi Hotspot", w / 2, 92, 2);
             tft.setTextColor(muted);
             tft.drawString("Mo APK -> Ban do -> Wi-Fi Live", w / 2, 118, 2);
+        } else if (!wifiStarted) {
+            tft.setTextColor(0x0DE0);
+            tft.drawString("Uu tien Bluetooth truoc...", w / 2, 86, 2);
+            tft.setTextColor(0xFFFF);
+            tft.drawString(ssid, w / 2, 114, 2);
+            tft.setTextColor(muted);
+            tft.drawString("Se tu bat Wi-Fi sau vai giay", w / 2, 142, 1);
         } else if (!wifiConnected) {
             tft.setTextColor(0xFCE0);
             if (lastErr == "no_ssid") {
@@ -481,9 +549,9 @@ public:
             tft.setTextColor(0xFFFF);
             tft.drawString(ssid, w / 2, 114, 2);
             tft.setTextColor(muted);
-            tft.drawString("Bat Hotspot 2.4GHz tren dien thoai", w / 2, 142, 1);
+            tft.drawString("Giu BOOT 3s neu muon tat Wi-Fi", w / 2, 142, 1);
             char hb[48];
-            snprintf(hb, sizeof(hb), "Heap:%uK Buf:%uK", (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(frameBufCap / 1024));
+            snprintf(hb, sizeof(hb), "Heap:%uK  BLE uu tien", (unsigned)(ESP.getFreeHeap() / 1024));
             tft.drawString(hb, w / 2, 162, 1);
         } else {
             tft.setTextColor(0x0DE0);

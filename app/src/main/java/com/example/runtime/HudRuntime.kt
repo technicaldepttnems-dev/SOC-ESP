@@ -135,9 +135,9 @@ object HudRuntime {
   private val _simulatedPopup = MutableStateFlow<GofaPopupEvent?>(null)
   val simulatedPopup: StateFlow<GofaPopupEvent?> = _simulatedPopup.asStateFlow()
 
-  private val _espMapMode = MutableStateFlow(0) // 0=REPINAV/HUD, 1..4=SD/Sim Map, 5=Wi-Fi Live Map
+  private val _espMapMode = MutableStateFlow(0) // 0=REPINAV (default), 1..4=SD/Sim Map, 5=Wi-Fi Live Satellite
   val espMapMode: StateFlow<Int> = _espMapMode.asStateFlow()
-  private val _lastNonZeroEspMapMode = MutableStateFlow(3) // Default: 3 = Sim Sat 2D
+  private val _lastNonZeroEspMapMode = MutableStateFlow(5) // Default map mode: 5 = Wi-Fi Live Satellite
   val lastNonZeroEspMapMode: StateFlow<Int> = _lastNonZeroEspMapMode.asStateFlow()
 
   private val wifiMapClient = EspWifiMapClient()
@@ -262,9 +262,7 @@ object HudRuntime {
         if (stored.wifiMapEspIp.isNotBlank() && _wifiMapEspIp.value.isBlank()) {
           _wifiMapEspIp.value = stored.wifiMapEspIp
         }
-        if (stored.wifiMapEnabled && wifiMapStreamJob?.isActive != true) {
-          _espMapMode.value = 5
-          _lastNonZeroEspMapMode.value = 5
+        if (stored.wifiMapEnabled && _espMapMode.value == 5 && wifiMapStreamJob?.isActive != true) {
           startWifiMapStreamLoop()
         } else if (!stored.wifiMapEnabled && wifiMapStreamJob?.isActive == true) {
           stopWifiMapStreamLoop()
@@ -1617,8 +1615,11 @@ object HudRuntime {
     val targetMode = mode.coerceIn(1, 5)
     _lastNonZeroEspMapMode.value = targetMode
     _espMapMode.value = targetMode
-    if (targetMode == 5 && _settings.value.wifiMapEnabled) {
-      startWifiMapStreamLoop()
+    if (targetMode == 5) {
+      scope.launch { prefsRepo.updateWifiMapView(1, zoom) } // Always default Wi-Fi Live to Satellite
+      if (_settings.value.wifiMapEnabled) {
+        startWifiMapStreamLoop()
+      }
     }
     val gps = gpsEngine.telemetry.value
     val useLat = lat ?: gps.latitude ?: 10.7769
@@ -1652,7 +1653,8 @@ object HudRuntime {
     "no_ssid" -> "ESP32 không thấy mạng 2.4 GHz này — kiểm tra Hotspot đang bật & băng tần 2.4 GHz"
     "auth_fail" -> "Sai mật khẩu Wi-Fi Hotspot — hãy kiểm tra lại mật khẩu"
     "conn_lost" -> "Mất sóng Wi-Fi Hotspot — đang tự nối lại..."
-    "low_heap" -> "ESP32 thiếu RAM để chứa ảnh JPEG — thử khởi động lại ESP32"
+    "timeout" -> "Không thấy Hotspot — ESP32 đã tự tắt Wi-Fi & quay về REPINAV để giữ Bluetooth ổn định"
+    "low_heap" -> "ESP32 thiếu RAM để chứa ảnh JPEG — hãy tắt/bật nguồn ESP32"
     "too_large" -> "Khung ảnh hơi lớn hơn bộ đệm ESP32 — đang tự giảm chất lượng"
     "decode_err" -> "ESP32 giải mã ảnh bị lỗi — khung tiếp theo sẽ tự cập nhật"
     else -> code
@@ -1704,6 +1706,7 @@ object HudRuntime {
     val cleanSsid = ssid.trim()
     scope.launch {
       prefsRepo.updateWifiMapConfig(enabled, cleanSsid, password)
+      if (enabled) prefsRepo.updateWifiMapView(1, _settings.value.wifiMapZoom) // Satellite when activating Wi-Fi Live
     }
     val payload = JSONObject().apply {
       put("t", "wmap_cfg")
