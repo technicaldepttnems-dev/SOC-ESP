@@ -139,6 +139,9 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   val wifiMapFramesSent by viewModel.wifiMapFramesSent.collectAsStateWithLifecycle()
   val wifiMapLastKb by viewModel.wifiMapLastKb.collectAsStateWithLifecycle()
   val wifiMapLastError by viewModel.wifiMapLastError.collectAsStateWithLifecycle()
+  val wifiMapRssiDbm by viewModel.wifiMapRssiDbm.collectAsStateWithLifecycle()
+  val wifiMapHeapKb by viewModel.wifiMapHeapKb.collectAsStateWithLifecycle()
+  val wifiMapFwAckReceived by viewModel.wifiMapFwAckReceived.collectAsStateWithLifecycle()
   val bleConnected = bleState is EspConnectionState.Connected
   val scope = rememberCoroutineScope()
 
@@ -191,7 +194,14 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   val overlayRoadBitmaps = remember { mutableStateMapOf<TileKey, Bitmap>() }
   val overlayLabelBitmaps = remember { mutableStateMapOf<TileKey, Bitmap>() }
   var syncRouteToEsp by remember { mutableStateOf(false) }
-  var sdMapMode by remember { mutableIntStateOf(3) } // 0=Off, 1=Sat SD, 2=Street SD, 3=Sim Sat, 4=Sim Street
+  var sdMapMode by remember {
+    mutableIntStateOf(if (appSettings.wifiMapEnabled || espMapMode == 5) 5 else 3)
+  } // 0=Off, 1=Sat SD, 2=Street SD, 3=Sim Sat, 4=Sim Street, 5=Wi-Fi Live
+  LaunchedEffect(appSettings.wifiMapEnabled, espMapMode) {
+    if (appSettings.wifiMapEnabled && espMapMode == 5 && sdMapMode != 5) {
+      sdMapMode = 5
+    }
+  }
   var isExportingSd by remember { mutableStateOf(false) }
   var exportSdNote by remember { mutableStateOf<String?>(null) }
 
@@ -1239,17 +1249,28 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
               ) {
-                listOf(3 to "Mô phỏng Vệ tinh", 4 to "Mô phỏng Đường phố").forEach { (mode, lbl) ->
+                listOf(3 to "Mô phỏng Vệ tinh", 4 to "Mô phỏng Đường phố", 5 to "Wi-Fi Live").forEach { (mode, lbl) ->
                   FilterChip(
                     selected = sdMapMode == mode,
-                    onClick = { sdMapMode = mode },
+                    onClick = {
+                      sdMapMode = mode
+                      if (mode == 5 && appSettings.wifiMapEnabled) {
+                        viewModel.switchEspDisplayToMap(
+                          mode = 5,
+                          lat = vehiclePoint.lat,
+                          lon = vehiclePoint.lon,
+                          headingDeg = vehicleHeading,
+                          zoom = zoom,
+                        )
+                      }
+                    },
                     label = { Text(lbl, maxLines = 1, fontSize = 11.sp) },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("esp_sd_mode_$mode"),
                   )
                 }
               }
               Text(
-                text = "Chưa có thẻ SD? Chọn Mô phỏng Vệ tinh / Đường phố để xem thử ngay trên ESP32.",
+                text = "Khuyên dùng Wi-Fi Live (không cần thẻ SD, ảnh bản đồ thật từ điện thoại).",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -1273,6 +1294,9 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
           espIp = wifiMapEspIp,
           framesSent = wifiMapFramesSent,
           lastKb = wifiMapLastKb,
+          rssiDbm = wifiMapRssiDbm,
+          heapKb = wifiMapHeapKb,
+          fwAckReceived = wifiMapFwAckReceived,
           lastError = wifiMapLastError,
           bleConnected = bleConnected,
           onSaveAndToggle = { en, ssid, pw ->
@@ -1283,6 +1307,8 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             }
             viewModel.configureWifiMap(en, ssid, pw)
           },
+          onRefreshStatus = viewModel::refreshWifiMapStatus,
+          onSetManualIp = viewModel::setWifiMapManualIp,
         )
       }
 

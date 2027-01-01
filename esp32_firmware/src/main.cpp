@@ -312,21 +312,39 @@ void setup() {
         }
     );
 
-    wifiMap.loadConfig(prefs);
-    if (wifiMap.enabled && wifiMap.ssid.length() > 0) {
-        wifiMap.beginIfEnabled();
-        hudData.sdMapMode = 5;
-    }
-
     comms.onWifiMapConfig = [](bool en, const String& s, const String& p) {
-        wifiMap.applyConfig(prefs, en, s, p);
+        if (en && spr.created()) {
+            spr.deleteSprite();
+            curSprW = 0;
+            curSprH = 0;
+            sprIs16Bit = false;
+        }
         if (en) {
+            sdMap.releaseStrip();
+            sdMap.invalidate();
             hudData.sdMapMode = 5;
         } else if (hudData.sdMapMode == 5) {
             hudData.sdMapMode = 0;
         }
+        wifiMap.applyConfig(prefs, en, s, p);
         lastUiStyle = 255;
     };
+
+    comms.onWifiMapStatusRequest = []() {
+        wifiMap.bleNotifyDirty = true;
+    };
+
+    wifiMap.loadConfig(prefs);
+    if (wifiMap.enabled && wifiMap.ssid.length() > 0) {
+        if (spr.created()) {
+            spr.deleteSprite();
+            curSprW = 0;
+            curSprH = 0;
+            sprIs16Bit = false;
+        }
+        wifiMap.beginIfEnabled();
+        hudData.sdMapMode = 5;
+    }
 
     lastFrameMs = millis();
     Serial.printf("[CYD MapHUD v2.5 BLE+WiFiMap] Ready! Free heap=%u\n", ESP.getFreeHeap());
@@ -340,6 +358,18 @@ void loop() {
 
     comms.tick();
     wifiMap.loop();
+    // Draw received JPEG frames immediately (don't wait for the 33ms HUD timer!)
+    if (wifiMap.hasNewFrame && hudData.sdMapMode == 5 && touchUi.currentScreen == SCR_HUD &&
+        !comms.otaInProgress && !comms.otaFinishedOk) {
+        if (spr.created()) {
+            spr.deleteSprite();
+            curSprW = 0;
+            curSprH = 0;
+            sprIs16Bit = false;
+        }
+        wifiMap.renderPending(tft, screenW, screenH, false);
+        lastSdMapModeRendered = 5;
+    }
     if (comms.bleConnected && !lastBleConnForWifiNotify) {
         lastBleConnForWifiNotify = true;
         wifiMap.bleNotifyDirty = true;

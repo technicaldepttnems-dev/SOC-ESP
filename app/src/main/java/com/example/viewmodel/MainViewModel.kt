@@ -83,6 +83,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val wifiMapFramesSent: StateFlow<Int> get() = HudRuntime.wifiMapFramesSent
   val wifiMapLastKb: StateFlow<Float> get() = HudRuntime.wifiMapLastKb
   val wifiMapLastError: StateFlow<String?> get() = HudRuntime.wifiMapLastError
+  val wifiMapRssiDbm: StateFlow<Int> get() = HudRuntime.wifiMapRssiDbm
+  val wifiMapHeapKb: StateFlow<Int> get() = HudRuntime.wifiMapHeapKb
+  val wifiMapFwAckReceived: StateFlow<Boolean> get() = HudRuntime.wifiMapFwAckReceived
 
   fun startBleOta(uri: Uri, context: Context) = HudRuntime.startBleOta(uri, context)
   fun cancelBleOta() = HudRuntime.cancelBleOta()
@@ -173,6 +176,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun configureWifiMap(enabled: Boolean, ssid: String, password: String) =
     HudRuntime.configureWifiMap(enabled, ssid, password)
   fun setWifiMapView(layer: Int, zoom: Int) = HudRuntime.setWifiMapView(layer, zoom)
+  fun refreshWifiMapStatus() = HudRuntime.refreshWifiMapStatus()
+  fun setWifiMapManualIp(ip: String) = HudRuntime.setWifiMapManualIp(ip)
   fun setSharedWifiMapRoute(route: com.example.map.RouteResult?, destLabel: String?, headingUp: Boolean) =
     HudRuntime.setSharedWifiMapRoute(route, destLabel, headingUp)
   fun setSharedWifiSimState(point: com.example.map.GeoPoint?, headingDeg: Float?, speedKmh: Int?) =

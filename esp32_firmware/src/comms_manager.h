@@ -288,6 +288,7 @@ public:
     void (*onSettingsChanged)() = nullptr;
     void (*onScreenRequest)(const String& page) = nullptr;
     void (*onWifiMapConfig)(bool en, const String& ssid, const String& pass) = nullptr;
+    void (*onWifiMapStatusRequest)() = nullptr;
 
     void notifyWifiMap(const String& json) {
         if (bleConnected && txChar) {
@@ -839,6 +840,10 @@ public:
             String p = doc["pw"].is<const char*>() ? doc["pw"].as<String>() : "";
             if (onWifiMapConfig) {
                 onWifiMapConfig(en, s, p);
+            }
+        } else if (strcmp(type, "wmap_status") == 0) {
+            if (onWifiMapStatusRequest) {
+                onWifiMapStatusRequest();
             }
         } else if (strcmp(type, "sim") == 0 && hud) {
             bool on = doc["on"].is<int>() ? ((int)doc["on"] == 1) : true;

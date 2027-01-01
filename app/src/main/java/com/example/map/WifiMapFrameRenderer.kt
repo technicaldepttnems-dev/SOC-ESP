@@ -15,7 +15,13 @@ import com.example.model.ManeuverType
 import com.example.ui.components.formatArrivalClock
 import com.example.ui.components.formatGoogleNavDistance
 import com.example.ui.components.parseVietnameseRoadShield
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -31,13 +37,16 @@ class WifiMapFrameRenderer {
   companion object {
     const val FRAME_W = 320
     const val FRAME_H = 240
-    const val MAX_ESP_JPEG_BYTES = 35_000
+    const val MAX_ESP_JPEG_BYTES = 26_000 // Comfortably fits ESP32 single 28KB buffer
     private const val NAV_BAR_H = 44f
   }
 
   private val bitmap: Bitmap = Bitmap.createBitmap(FRAME_W, FRAME_H, Bitmap.Config.ARGB_8888)
   private val canvas = Canvas(bitmap)
   private val outStream = ByteArrayOutputStream(16 * 1024)
+  private val bgTileScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+  private val inFlightKeys = ConcurrentHashMap.newKeySet<String>()
+  val tilesUpdatedDirty = AtomicBoolean(false)
 
   private val tilePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
   private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -96,7 +105,8 @@ class WifiMapFrameRenderer {
       return (pivotX + rx) to (pivotY + ry)
     }
 
-    // 1. Fetch & draw map tiles (uses shared LRU + disk cache; 4G/5G fetches seamlessly in background)
+    // 1. Draw cached tiles immediately (ZERO blocking on slow 4G/5G fetches!)
+    //    Missing tiles load asynchronously in bgTileScope and set tilesUpdatedDirty.
     val radius = if (headingUp) 2 else 1
     canvas.save()
     canvas.translate(pivotX, pivotY)
@@ -110,7 +120,7 @@ class WifiMapFrameRenderer {
         val rawX = baseTileX + dx
         val tx = ((rawX % (maxIdx + 1)) + (maxIdx + 1)) % (maxIdx + 1)
         val key = TileKey(layerMode, safeZoom, tx, ty)
-        val bmp = MapTileRepository.getCached(key) ?: MapTileRepository.fetchTile(context, key)
+        val bmp = MapTileRepository.getCached(key)
         if (bmp != null) {
           val gx0 = ((rawX - centerTileX) * tilePx).toFloat() - 0.5f
           val gy0 = ((ty - centerTileY) * tilePx).toFloat() - 0.5f
@@ -119,12 +129,20 @@ class WifiMapFrameRenderer {
           canvas.drawBitmap(bmp, srcRect, dstRect, tilePaint)
           if (layerMode == MapLayerMode.SATELLITE) {
             val roadBmp = MapTileRepository.getCachedOverlay(HybridOverlayType.ROADS, safeZoom, tx, ty)
-              ?: MapTileRepository.fetchOverlayTile(context, HybridOverlayType.ROADS, safeZoom, tx, ty)
-            roadBmp?.let { canvas.drawBitmap(it, srcRect, dstRect, tilePaint) }
+            if (roadBmp != null) {
+              canvas.drawBitmap(roadBmp, srcRect, dstRect, tilePaint)
+            } else {
+              scheduleOverlayFetch(context, HybridOverlayType.ROADS, safeZoom, tx, ty)
+            }
             val lblBmp = MapTileRepository.getCachedOverlay(HybridOverlayType.LABELS, safeZoom, tx, ty)
-              ?: MapTileRepository.fetchOverlayTile(context, HybridOverlayType.LABELS, safeZoom, tx, ty)
-            lblBmp?.let { canvas.drawBitmap(it, srcRect, dstRect, tilePaint) }
+            if (lblBmp != null) {
+              canvas.drawBitmap(lblBmp, srcRect, dstRect, tilePaint)
+            } else {
+              scheduleOverlayFetch(context, HybridOverlayType.LABELS, safeZoom, tx, ty)
+            }
           }
+        } else {
+          scheduleBaseTileFetch(context, key)
         }
       }
     }
@@ -182,16 +200,42 @@ class WifiMapFrameRenderer {
     }
     drawGoogleMapsBottomBar(man, distMeters, street, eta)
 
-    // 8. Compress cleanly to compact JPEG under ESP32 buffer cap
-    var quality = if (layerMode == MapLayerMode.SATELLITE) 66 else 76
+    // 8. Compress cleanly to compact JPEG under ESP32 single 28KB buffer cap
+    var quality = if (layerMode == MapLayerMode.SATELLITE) 56 else 68
     var bytes: ByteArray
     do {
       outStream.reset()
       bitmap.compress(Bitmap.CompressFormat.JPEG, quality, outStream)
       bytes = outStream.toByteArray()
-      quality -= 10
-    } while (bytes.size > MAX_ESP_JPEG_BYTES && quality >= 36)
+      quality -= 8
+    } while (bytes.size > MAX_ESP_JPEG_BYTES && quality >= 30)
     return bytes
+  }
+
+  private fun scheduleBaseTileFetch(context: Context, key: TileKey) {
+    val id = "base_${key.layer.folder}_${key.z}_${key.x}_${key.y}"
+    if (!inFlightKeys.add(id)) return
+    bgTileScope.launch {
+      try {
+        val loaded = MapTileRepository.fetchTile(context, key)
+        if (loaded != null) tilesUpdatedDirty.set(true)
+      } finally {
+        inFlightKeys.remove(id)
+      }
+    }
+  }
+
+  private fun scheduleOverlayFetch(context: Context, type: HybridOverlayType, z: Int, x: Int, y: Int) {
+    val id = "ov_${type.folder}_${z}_${x}_${y}"
+    if (!inFlightKeys.add(id)) return
+    bgTileScope.launch {
+      try {
+        val loaded = MapTileRepository.fetchOverlayTile(context, type, z, x, y)
+        if (loaded != null) tilesUpdatedDirty.set(true)
+      } finally {
+        inFlightKeys.remove(id)
+      }
+    }
   }
 
   private fun drawSplitRoute(

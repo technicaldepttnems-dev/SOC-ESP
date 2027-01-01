@@ -1,15 +1,12 @@
 // ============================================================================
 // wifi_map_stream.h — Cardless Live 320x240 JPEG Map Streaming over Wi-Fi STA
-// Connects to phone Mobile Hotspot (e.g. Xiaomi 15T on 2.4 GHz) while phone
-// keeps using 4G/5G and streams lightweight 320x240 JPEG frames rendered in
-// background RAM (works even with the phone screen turned OFF in a pocket!).
-//
-// Protocol:
-//   - BLE command: {"t":"wmap_cfg","en":1,"ssid":"...","pw":"..."}
-//   - BLE notify:  {"t":"wmap","st":0|1|2,"ip":"...","rx":N,"ssid":"..."}
-//       st: 0=off/idle, 1=connecting, 2=connected
-//   - HTTP POST /api/map_frame (multipart/form-data, field "frame" = JPEG <=36KB)
-//   - HTTP GET  /api/map_status
+// Optimized for ESP32-2432S028 (NO PSRAM) + Phone 2.4GHz Hotspot + BLE Coex:
+//   - Single reusable JPEG buffer (28KB, auto-fallback 22KB/18KB) -> saves ~44KB heap!
+//   - WiFi.persistent(false), max TX power (+19.5dBm), hostname "ESP32-CYD-HUD"
+//   - Smart 18s reconnect (never interrupts slow phone Hotspot DHCP handshakes)
+//   - Accepts multipart/form-data (field "frame") with Connection: close
+//     (zero OkHttp stale keep-alive hangs!)
+//   - Reports RSSI, free heap, and exact error codes back over BLE ("wmap")
 // ============================================================================
 #pragma once
 #include <Arduino.h>
@@ -18,32 +15,40 @@
 #include <Preferences.h>
 #include <TFT_eSPI.h>
 #include <TJpg_Decoder.h>
+#if __has_include(<esp_coex.h>)
+#include <esp_coex.h>
+#define WMAP_HAS_COEX_API 1
+#endif
 
 class WifiMapStream {
 public:
-    static constexpr size_t MAX_JPEG_BYTES = 36864; // 36 KB cap (plenty for 320x240 JPEG)
+    static constexpr size_t MAX_JPEG_CAP_HI  = 28672; // 28 KB primary single buffer
+    static constexpr size_t MAX_JPEG_CAP_MID = 22528; // 22 KB fallback if heap is tight
+    static constexpr size_t MAX_JPEG_CAP_LO  = 18432; // 18 KB minimal fallback
 
     bool     enabled       = false;
     String   ssid          = "";
     String   password      = "";
     bool     wifiConnected = false;
     String   ipStr         = "";
+    String   lastErr       = "";
+    int      lastRssi      = 0;
     uint32_t frameCount    = 0;
-    unsigned long lastFrameRxMs = 0;
+    unsigned long lastFrameRxMs    = 0;
     unsigned long lastConnectTryMs = 0;
     unsigned long lastStatusPollMs = 0;
+    unsigned long lastWaitNotifyMs = 0;
+    wl_status_t lastWlStatus       = WL_IDLE_STATUS;
 
     volatile bool hasNewFrame    = false;
     volatile bool bleNotifyDirty = false;
-    uint8_t  lastNotifiedSt      = 255;
-    String   lastNotifiedIp      = "";
+    volatile bool rxOverflow     = false;
 
     WebServer* server = nullptr;
-    uint8_t*   jpgBuf = nullptr;
-    size_t     jpgLen = 0;
-    uint8_t*   rxTmpBuf = nullptr;
-    size_t     rxTmpLen = 0;
-    bool       rxOverflow = false;
+    uint8_t*   frameBuf = nullptr;
+    size_t     frameBufCap = 0;
+    size_t     frameLen = 0;
+    size_t     uploadLen = 0;
     bool       serverRunning = false;
     bool       decoderReady = false;
     bool       waitingDrawn = false;
@@ -86,30 +91,47 @@ public:
         prefs.end();
     }
 
-    void ensureBuffers() {
-        if (!jpgBuf && ESP.getFreeHeap() > 56000) {
-            jpgBuf = (uint8_t*)malloc(MAX_JPEG_BYTES);
-        }
+    // Allocates ONE single reusable JPEG buffer (no double-buffer waste!).
+    bool ensureBuffer() {
         if (!decoderReady) {
             TJpgDec.setJpgScale(1);
             TJpgDec.setSwapBytes(true);
             TJpgDec.setCallback(tjpgOutputCallback);
             decoderReady = true;
         }
+        if (frameBuf != nullptr) return true;
+
+        size_t tryCaps[3] = { MAX_JPEG_CAP_HI, MAX_JPEG_CAP_MID, MAX_JPEG_CAP_LO };
+        for (int i = 0; i < 3; i++) {
+            size_t cap = tryCaps[i];
+            if (ESP.getMaxAllocHeap() >= cap + 4096) {
+                uint8_t* p = (uint8_t*)malloc(cap);
+                if (p != nullptr) {
+                    frameBuf = p;
+                    frameBufCap = cap;
+                    Serial.printf("[WIFI-MAP] Single buffer=%u B (free=%u, maxBlk=%u)\n",
+                                  (unsigned)cap, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+                    return true;
+                }
+            }
+        }
+        lastErr = "low_heap";
+        Serial.printf("[WIFI-MAP] Buffer alloc failed! free=%u maxBlk=%u\n",
+                      (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+        return false;
     }
 
-    void freeBuffers() {
-        if (jpgBuf) {
-            free(jpgBuf);
-            jpgBuf = nullptr;
-        }
-        jpgLen = 0;
-        if (rxTmpBuf) {
-            free(rxTmpBuf);
-            rxTmpBuf = nullptr;
-        }
-        rxTmpLen = 0;
+    void freeBuffer() {
+        portENTER_CRITICAL(&frameMux);
         hasNewFrame = false;
+        frameLen = 0;
+        uploadLen = 0;
+        portEXIT_CRITICAL(&frameMux);
+        if (frameBuf) {
+            free(frameBuf);
+            frameBuf = nullptr;
+            frameBufCap = 0;
+        }
     }
 
     void stopServer() {
@@ -119,6 +141,13 @@ public:
             server = nullptr;
         }
         serverRunning = false;
+    }
+
+    void sendJsonClose(int code, const char* body) {
+        if (!server) return;
+        server->sendHeader("Connection", "close");
+        server->sendHeader("Cache-Control", "no-store");
+        server->send(code, "application/json", body);
     }
 
     void startServer() {
@@ -132,14 +161,19 @@ public:
             WifiMapStream* self = instanceRef();
             if (!self || !self->server) return;
             unsigned long age = (self->lastFrameRxMs > 0) ? (millis() - self->lastFrameRxMs) : 0;
-            char body[196];
+            int rssi = self->wifiConnected ? WiFi.RSSI() : 0;
+            self->lastRssi = rssi;
+            char body[240];
             snprintf(body, sizeof(body),
-                     "{\"ok\":true,\"ip\":\"%s\",\"frames\":%lu,\"ageMs\":%lu,\"heap\":%u}",
+                     "{\"ok\":true,\"ip\":\"%s\",\"frames\":%lu,\"ageMs\":%lu,\"heap\":%u,\"bufCap\":%u,\"rssi\":%d,\"err\":\"%s\"}",
                      self->ipStr.c_str(),
                      (unsigned long)self->frameCount,
                      age,
-                     (unsigned)ESP.getFreeHeap());
-            self->server->send(200, "application/json", body);
+                     (unsigned)ESP.getFreeHeap(),
+                     (unsigned)self->frameBufCap,
+                     rssi,
+                     self->lastErr.c_str());
+            self->sendJsonClose(200, body);
         });
 
         server->on(
@@ -149,25 +183,31 @@ public:
                 WifiMapStream* self = instanceRef();
                 if (!self || !self->server) return;
                 if (self->rxOverflow) {
-                    self->server->send(413, "application/json", "{\"ok\":false,\"err\":\"too_large\"}");
                     self->rxOverflow = false;
+                    self->uploadLen = 0;
+                    if (self->frameBuf == nullptr) {
+                        self->lastErr = "low_heap";
+                        self->sendJsonClose(507, "{\"ok\":false,\"err\":\"low_heap\"}");
+                    } else {
+                        self->lastErr = "too_large";
+                        self->sendJsonClose(413, "{\"ok\":false,\"err\":\"too_large\"}");
+                    }
+                    self->bleNotifyDirty = true;
                     return;
                 }
-                if (self->rxTmpBuf && self->rxTmpLen > 200) {
-                    self->ensureBuffers();
-                    if (self->jpgBuf) {
-                        portENTER_CRITICAL(&self->frameMux);
-                        memcpy(self->jpgBuf, self->rxTmpBuf, self->rxTmpLen);
-                        self->jpgLen = self->rxTmpLen;
-                        self->hasNewFrame = true;
-                        portEXIT_CRITICAL(&self->frameMux);
-                        self->frameCount++;
-                        self->lastFrameRxMs = millis();
-                    }
-                    self->rxTmpLen = 0;
-                    self->server->send(200, "application/json", "{\"ok\":true}");
+                if (self->frameBuf && self->uploadLen > 200) {
+                    portENTER_CRITICAL(&self->frameMux);
+                    self->frameLen = self->uploadLen;
+                    self->hasNewFrame = true;
+                    portEXIT_CRITICAL(&self->frameMux);
+                    self->uploadLen = 0;
+                    self->frameCount++;
+                    self->lastFrameRxMs = millis();
+                    self->lastErr = "";
+                    self->sendJsonClose(200, "{\"ok\":true}");
                 } else {
-                    self->server->send(400, "application/json", "{\"ok\":false,\"err\":\"empty\"}");
+                    self->uploadLen = 0;
+                    self->sendJsonClose(400, "{\"ok\":false,\"err\":\"empty\"}");
                 }
             },
             []() {
@@ -176,23 +216,23 @@ public:
                 HTTPUpload& up = self->server->upload();
                 if (up.status == UPLOAD_FILE_START) {
                     self->rxOverflow = false;
-                    self->rxTmpLen = 0;
-                    if (!self->rxTmpBuf && ESP.getFreeHeap() > 50000) {
-                        self->rxTmpBuf = (uint8_t*)malloc(MAX_JPEG_BYTES);
+                    self->uploadLen = 0;
+                    if (!self->ensureBuffer()) {
+                        self->rxOverflow = true;
                     }
                 } else if (up.status == UPLOAD_FILE_WRITE) {
-                    if (!self->rxTmpBuf) {
+                    if (!self->frameBuf || self->rxOverflow) {
                         self->rxOverflow = true;
                         return;
                     }
-                    if (self->rxTmpLen + up.currentSize > MAX_JPEG_BYTES) {
+                    if (self->uploadLen + up.currentSize > self->frameBufCap) {
                         self->rxOverflow = true;
                         return;
                     }
-                    memcpy(self->rxTmpBuf + self->rxTmpLen, up.buf, up.currentSize);
-                    self->rxTmpLen += up.currentSize;
+                    memcpy(self->frameBuf + self->uploadLen, up.buf, up.currentSize);
+                    self->uploadLen += up.currentSize;
                 } else if (up.status == UPLOAD_FILE_ABORTED) {
-                    self->rxTmpLen = 0;
+                    self->uploadLen = 0;
                     self->rxOverflow = false;
                 }
             }
@@ -201,13 +241,15 @@ public:
         server->onNotFound([]() {
             WifiMapStream* self = instanceRef();
             if (self && self->server) {
+                self->server->sendHeader("Connection", "close");
                 self->server->send(404, "text/plain", "not found");
             }
         });
 
         server->begin();
         serverRunning = true;
-        Serial.printf("[WIFI-MAP] HTTP server ready on http://%s/api/map_frame\n", ipStr.c_str());
+        Serial.printf("[WIFI-MAP] HTTP ready on http://%s/api/map_frame (buf=%u B)\n",
+                      ipStr.c_str(), (unsigned)frameBufCap);
     }
 
     uint8_t statusCode() const {
@@ -221,14 +263,16 @@ public:
             stop();
             return;
         }
-        connectWifi();
+        ensureBuffer();
+        connectWifi(true);
     }
 
     void applyConfig(Preferences& prefs, bool newEn, const String& newSsid, const String& newPass) {
-        bool credChanged = (newSsid != ssid) || (newPass != password);
+        bool credChanged = (newSsid.length() > 0 && newSsid != ssid) ||
+                           (newPass.length() > 0 && newPass != password);
         enabled = newEn;
         if (newSsid.length() > 0) ssid = newSsid;
-        if (newPass.length() > 0 || credChanged) password = newPass;
+        if (newPass.length() > 0) password = newPass;
         saveConfig(prefs);
 
         if (!enabled || ssid.length() == 0) {
@@ -237,36 +281,52 @@ public:
             return;
         }
 
+        ensureBuffer();
         if (credChanged || !wifiConnected) {
             wifiConnected = false;
             ipStr = "";
+            lastErr = "";
             stopServer();
-            connectWifi();
+            connectWifi(true);
         }
         waitingDrawn = false;
         lastWaitKey = "";
         bleNotifyDirty = true;
     }
 
-    void connectWifi() {
+    void connectWifi(bool forceReset) {
         if (!enabled || ssid.length() == 0) return;
+        WiFi.persistent(false);
         WiFi.mode(WIFI_STA);
-        // Modem sleep is required by ESP-IDF when BLE + Wi-Fi coexist on the 2.4 GHz radio
-        WiFi.setSleep(true);
+        WiFi.setHostname("ESP32-CYD-HUD");
+        // Modem sleep is mandatory when BLE + Wi-Fi coexist on the single 2.4 GHz radio
+        WiFi.setSleep(WIFI_PS_MIN_MODEM);
+        WiFi.setTxPower(WIFI_POWER_19_5dBm);
         WiFi.setAutoReconnect(true);
+#ifdef WMAP_HAS_COEX_API
+        esp_coex_preference_set(ESP_COEX_PREFER_BALANCE);
+#endif
+        if (forceReset) {
+            WiFi.disconnect(false);
+            delay(15);
+        }
         WiFi.begin(ssid.c_str(), password.c_str());
         lastConnectTryMs = millis();
+        lastWlStatus = WL_IDLE_STATUS;
         waitingDrawn = false;
         bleNotifyDirty = true;
-        Serial.printf("[WIFI-MAP] Connecting to 2.4GHz SSID='%s'...\n", ssid.c_str());
+        Serial.printf("[WIFI-MAP] Connecting 2.4GHz SSID='%s' (free=%u)...\n",
+                      ssid.c_str(), (unsigned)ESP.getFreeHeap());
     }
 
     void stop() {
         enabled = false;
         wifiConnected = false;
         ipStr = "";
+        lastErr = "";
+        lastRssi = 0;
         stopServer();
-        freeBuffers();
+        freeBuffer();
         WiFi.disconnect(true);
         WiFi.mode(WIFI_OFF);
         waitingDrawn = false;
@@ -280,6 +340,15 @@ public:
         lastWaitKey = "";
     }
 
+    static const char* wlStatusErr(wl_status_t st) {
+        switch (st) {
+            case WL_NO_SSID_AVAIL:   return "no_ssid";
+            case WL_CONNECT_FAILED:  return "auth_fail";
+            case WL_CONNECTION_LOST: return "conn_lost";
+            default:                 return "connecting";
+        }
+    }
+
     void loop() {
         if (!enabled || ssid.length() == 0) return;
 
@@ -289,26 +358,44 @@ public:
             wl_status_t st = WiFi.status();
             if (st == WL_CONNECTED) {
                 String curIp = WiFi.localIP().toString();
+                lastRssi = WiFi.RSSI();
                 if (!wifiConnected || curIp != ipStr) {
                     wifiConnected = true;
                     ipStr = curIp;
+                    lastErr = "";
+                    ensureBuffer();
                     startServer();
-                    ensureBuffers();
                     bleNotifyDirty = true;
                     waitingDrawn = false;
-                    Serial.printf("[WIFI-MAP] Connected! IP=%s Heap=%u\n", ipStr.c_str(), (unsigned)ESP.getFreeHeap());
+                    Serial.printf("[WIFI-MAP] Connected! IP=%s RSSI=%d dBm Heap=%u\n",
+                                  ipStr.c_str(), lastRssi, (unsigned)ESP.getFreeHeap());
                 }
             } else {
                 if (wifiConnected) {
                     wifiConnected = false;
                     ipStr = "";
+                    lastRssi = 0;
+                    lastErr = "conn_lost";
                     stopServer();
                     bleNotifyDirty = true;
                     waitingDrawn = false;
+                } else if (st != lastWlStatus) {
+                    lastWlStatus = st;
+                    lastErr = wlStatusErr(st);
+                    bleNotifyDirty = true;
+                    waitingDrawn = false;
                 }
-                if (now - lastConnectTryMs >= 10000UL) {
-                    connectWifi();
+                // Wait 18s (not 10s!) so slow phone Hotspot WPA2+DHCP handshakes aren't aborted
+                unsigned long retryMs = (st == WL_NO_SSID_AVAIL || st == WL_CONNECT_FAILED) ? 10000UL : 18000UL;
+                if (now - lastConnectTryMs >= retryMs) {
+                    connectWifi(true);
                 }
+            }
+
+            // Gentle status heartbeat every 5s while waiting so APK always shows live state
+            if (!wifiConnected && now - lastWaitNotifyMs >= 5000UL) {
+                lastWaitNotifyMs = now;
+                bleNotifyDirty = true;
             }
         }
 
@@ -317,36 +404,45 @@ public:
         }
     }
 
-    // Draws latest received JPEG frame directly to TFT, or a clean status card while waiting
+    // Draws latest received JPEG frame straight to TFT, or a clear diagnostic status card
     bool renderPending(TFT_eSPI& tft, int w, int h, bool forceRedraw) {
         if (forceRedraw) {
             waitingDrawn = false;
             lastWaitKey = "";
         }
 
-        if (hasNewFrame && jpgBuf && jpgLen > 200) {
+        if (hasNewFrame && frameBuf && frameLen > 200) {
             size_t lenCopy = 0;
             portENTER_CRITICAL(&frameMux);
-            lenCopy = jpgLen;
+            lenCopy = frameLen;
             hasNewFrame = false;
             portEXIT_CRITICAL(&frameMux);
 
-            ensureBuffers();
+            if (!decoderReady) {
+                TJpgDec.setJpgScale(1);
+                TJpgDec.setSwapBytes(true);
+                TJpgDec.setCallback(tjpgOutputCallback);
+                decoderReady = true;
+            }
             tftTargetRef() = &tft;
             bool prevSwap = tft.getSwapBytes();
             tft.setSwapBytes(true);
-            JRESULT res = TJpgDec.drawJpg(0, 0, jpgBuf, lenCopy);
+            JRESULT res = TJpgDec.drawJpg(0, 0, frameBuf, lenCopy);
             tft.setSwapBytes(prevSwap);
             waitingDrawn = false;
+            if (res != JDR_OK) {
+                lastErr = "decode_err";
+                Serial.printf("[WIFI-MAP] TJpgDec err=%d len=%u\n", (int)res, (unsigned)lenCopy);
+            }
             return (res == JDR_OK);
         }
 
-        // Show clean waiting/status card only before the first frame arrives (or after 12s silence)
-        bool stale = (lastFrameRxMs == 0) || (millis() - lastFrameRxMs > 12000UL);
+        // Show status card before first frame arrives or after 15s silence
+        bool stale = (lastFrameRxMs == 0) || (millis() - lastFrameRxMs > 15000UL);
         if (!stale && !forceRedraw) return false;
 
         unsigned long now = millis();
-        String key = String((int)statusCode()) + "|" + ssid + "|" + ipStr;
+        String key = String((int)statusCode()) + "|" + ssid + "|" + ipStr + "|" + lastErr + "|" + String(lastRssi / 5);
         if (waitingDrawn && key == lastWaitKey && (now - lastWaitDrawMs < 2500UL)) {
             return false;
         }
@@ -366,7 +462,7 @@ public:
         tft.setTextDatum(MC_DATUM);
 
         tft.setTextColor(accent);
-        tft.drawString("WIFI LIVE MAP", w / 2, 42, 4);
+        tft.drawString("WIFI LIVE MAP", w / 2, 38, 4);
 
         if (ssid.length() == 0) {
             tft.setTextColor(0xFFFF);
@@ -375,20 +471,34 @@ public:
             tft.drawString("Mo APK -> Ban do -> Wi-Fi Live", w / 2, 118, 2);
         } else if (!wifiConnected) {
             tft.setTextColor(0xFCE0);
-            tft.drawString("Dang ket noi 2.4 GHz...", w / 2, 90, 2);
+            if (lastErr == "no_ssid") {
+                tft.drawString("Khong thay Wi-Fi 2.4GHz!", w / 2, 86, 2);
+            } else if (lastErr == "auth_fail") {
+                tft.drawString("Sai mat khau Wi-Fi!", w / 2, 86, 2);
+            } else {
+                tft.drawString("Dang ket noi 2.4 GHz...", w / 2, 86, 2);
+            }
             tft.setTextColor(0xFFFF);
-            tft.drawString(ssid, w / 2, 116, 2);
+            tft.drawString(ssid, w / 2, 114, 2);
             tft.setTextColor(muted);
-            tft.drawString("Bat Hotspot 2.4GHz tren dien thoai", w / 2, 146, 1);
+            tft.drawString("Bat Hotspot 2.4GHz tren dien thoai", w / 2, 142, 1);
+            char hb[48];
+            snprintf(hb, sizeof(hb), "Heap:%uK Buf:%uK", (unsigned)(ESP.getFreeHeap() / 1024), (unsigned)(frameBufCap / 1024));
+            tft.drawString(hb, w / 2, 162, 1);
         } else {
             tft.setTextColor(0x0DE0);
-            tft.drawString("Da ket noi Wi-Fi!", w / 2, 86, 2);
+            tft.drawString("Da ket noi Wi-Fi!", w / 2, 82, 2);
             tft.setTextColor(0xFFFF);
-            tft.drawString(ipStr, w / 2, 114, 4);
+            tft.drawString(ipStr, w / 2, 110, 4);
             tft.setTextColor(muted);
-            char fb[40];
-            snprintf(fb, sizeof(fb), "Cho anh 320x240... (rx:%lu)", (unsigned long)frameCount);
-            tft.drawString(fb, w / 2, 148, 2);
+            char fb[64];
+            snprintf(fb, sizeof(fb), "RSSI:%ddBm  rx:%lu  Buf:%uK",
+                     lastRssi, (unsigned long)frameCount, (unsigned)(frameBufCap / 1024));
+            tft.drawString(fb, w / 2, 144, 2);
+            if (lastErr.length() > 0) {
+                tft.setTextColor(0xF800);
+                tft.drawString(String("Loi: ") + lastErr, w / 2, 168, 1);
+            }
         }
 
         tft.setTextColor(0xFFFF);
@@ -398,13 +508,16 @@ public:
     }
 
     String buildBleNotifyJson() const {
-        char buf[160];
+        char buf[220];
         snprintf(buf, sizeof(buf),
-                 "{\"t\":\"wmap\",\"st\":%u,\"ip\":\"%s\",\"rx\":%lu,\"ssid\":\"%s\"}",
+                 "{\"t\":\"wmap\",\"st\":%u,\"ip\":\"%s\",\"rx\":%lu,\"ssid\":\"%s\",\"rssi\":%d,\"heap\":%u,\"err\":\"%s\"}",
                  (unsigned)statusCode(),
                  ipStr.c_str(),
                  (unsigned long)frameCount,
-                 ssid.c_str());
+                 ssid.c_str(),
+                 lastRssi,
+                 (unsigned)ESP.getFreeHeap(),
+                 lastErr.c_str());
         return String(buf);
     }
 };
