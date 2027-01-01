@@ -35,6 +35,13 @@ class GpsTelemetryEngine(private val context: Context) : SensorEventListener {
   private var lastGpsSpeedMps: Float = 0f
   private var smoothCompassDeg: Float = 0f
   private var compassInitialized = false
+  @Volatile
+  private var simulatedOverrideActive = false
+  @Volatile
+  private var lastRealTelemetry: GpsTelemetry? = null
+
+  val realTelemetrySnapshot: GpsTelemetry
+    get() = lastRealTelemetry ?: if (simulatedOverrideActive) GpsTelemetry(isTracking = tracking) else _telemetry.value
 
   private val rotationMatrix = FloatArray(9)
   private val remappedMatrix = FloatArray(9)
@@ -48,18 +55,20 @@ class GpsTelemetryEngine(private val context: Context) : SensorEventListener {
         lastGpsBearing = (location.bearing + 360f) % 360f
       }
       val activeHeading = lastGpsBearing ?: smoothCompassDeg
-      _telemetry.update {
-        it.copy(
-          hasFix = true,
-          isTracking = true,
-          latitude = location.latitude,
-          longitude = location.longitude,
-          speedKmh = (speedMps * 3.6f).coerceAtLeast(0f),
-          headingDeg = activeHeading,
-          accuracyMeters = if (location.hasAccuracy()) location.accuracy else null,
-          altitudeMeters = if (location.hasAltitude()) location.altitude else null,
-          sourceLabel = if (location.provider == LocationManager.GPS_PROVIDER) "GPS vệ tinh trực tiếp" else "Định vị mạng",
-        )
+      val realFix = GpsTelemetry(
+        hasFix = true,
+        isTracking = true,
+        latitude = location.latitude,
+        longitude = location.longitude,
+        speedKmh = (speedMps * 3.6f).coerceAtLeast(0f),
+        headingDeg = activeHeading,
+        accuracyMeters = if (location.hasAccuracy()) location.accuracy else null,
+        altitudeMeters = if (location.hasAltitude()) location.altitude else null,
+        sourceLabel = if (location.provider == LocationManager.GPS_PROVIDER) "GPS vệ tinh trực tiếp" else "Định vị mạng",
+      )
+      lastRealTelemetry = realFix
+      if (!simulatedOverrideActive) {
+        _telemetry.value = realFix
       }
     }
 
@@ -67,7 +76,11 @@ class GpsTelemetryEngine(private val context: Context) : SensorEventListener {
     override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
     override fun onProviderEnabled(provider: String) = Unit
     override fun onProviderDisabled(provider: String) {
-      _telemetry.update { it.copy(sourceLabel = "GPS thiết bị đang tắt") }
+      val disabledLabel = "GPS thiết bị đang tắt"
+      lastRealTelemetry = lastRealTelemetry?.copy(sourceLabel = disabledLabel)
+      if (!simulatedOverrideActive) {
+        _telemetry.update { it.copy(sourceLabel = disabledLabel) }
+      }
     }
   }
 
@@ -143,9 +156,47 @@ class GpsTelemetryEngine(private val context: Context) : SensorEventListener {
     }
 
     // Use magnetometer compass smoothly while stationary; prefer GPS course when moving
-    if (lastGpsSpeedMps < 1.2f) {
+    if (!simulatedOverrideActive && lastGpsSpeedMps < 1.2f) {
+      lastRealTelemetry = lastRealTelemetry?.copy(headingDeg = smoothCompassDeg)
       _telemetry.update { it.copy(headingDeg = smoothCompassDeg) }
     }
+  }
+
+  /**
+   * Temporarily feeds simulated route coordinates into the shared telemetry stream so every
+   * screen and alert pipeline responds identically to live riding while keeping the latest real
+   * hardware GPS fix safely preserved for immediate restoration.
+   */
+  fun setSimulatedFix(
+    lat: Double,
+    lon: Double,
+    speedKmh: Float,
+    headingDeg: Float,
+    sourceLabel: String = "Mô phỏng GPS",
+  ) {
+    simulatedOverrideActive = true
+    _telemetry.value = GpsTelemetry(
+      hasFix = true,
+      isTracking = true,
+      latitude = lat,
+      longitude = lon,
+      speedKmh = speedKmh.coerceAtLeast(0f),
+      headingDeg = ((headingDeg % 360f) + 360f) % 360f,
+      accuracyMeters = 3f,
+      altitudeMeters = lastRealTelemetry?.altitudeMeters,
+      sourceLabel = sourceLabel,
+    )
+  }
+
+  /** Stops simulated GPS override and immediately restores the latest real hardware GPS fix. */
+  fun clearSimulatedFix() {
+    if (!simulatedOverrideActive) return
+    simulatedOverrideActive = false
+    _telemetry.value = lastRealTelemetry ?: GpsTelemetry(
+      hasFix = false,
+      isTracking = tracking,
+      sourceLabel = if (tracking) "Đang dò tín hiệu GPS..." else "Chưa có tín hiệu GPS",
+    )
   }
 
   override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit

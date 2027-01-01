@@ -16,6 +16,10 @@ import com.example.data.PreferencesRepository
 import com.example.data.StoredSettings
 import com.example.hardware.Esp32BleClient
 import com.example.hardware.GpsTelemetryEngine
+import com.example.map.GeoPoint
+import com.example.map.MapNavController
+import com.example.map.MapNavState
+import com.example.map.VectorRoad
 import com.example.model.ApOtaInfo
 import com.example.model.BleDeviceItem
 import com.example.model.CustomAlertCategory
@@ -132,6 +136,19 @@ object HudRuntime {
   private val _espMapMode = MutableStateFlow(0) // 0=REPINAV, 1=HUD Classic (pure-BLE baseline)
   val espMapMode: StateFlow<Int> = _espMapMode.asStateFlow()
 
+  private val _mapNavSimActive = MutableStateFlow(false)
+  val mapNavSimActive: StateFlow<Boolean> = _mapNavSimActive.asStateFlow()
+
+  private val _defaultMapNavState = MutableStateFlow(MapNavState())
+  val mapNavState: StateFlow<MapNavState>
+    get() = if (initialized) mapNavController.state else _defaultMapNavState
+
+  lateinit var mapNavController: MapNavController
+    private set
+
+  @Volatile
+  private var lastInAppRoutePushMs = 0L
+
   private var simLimitIdx = 0
   private var simCamIdx = 0
 
@@ -199,6 +216,55 @@ object HudRuntime {
     gpsEngine = GpsTelemetryEngine(app)
     bleClient = Esp32BleClient(app)
     voiceSpeaker = VoiceAlertSpeaker(app)
+    mapNavController = MapNavController(
+      scope = scope,
+      getAppContext = { appContext },
+      getRealGps = { gpsEngine.realTelemetrySnapshot },
+      getVehicleMode = { _hudState.value.vehicleMode },
+      getSpeedLimitKmh = { _hudState.value.speedLimit },
+      getEffectiveLiveSpeedKmh = {
+        val h = _hudState.value
+        if (h.speedValue > 0) h.speedValue else gpsEngine.realTelemetrySnapshot.speedKmh.roundToInt()
+      },
+      ensureForegroundService = {
+        val ctx = appContext
+        if (ctx != null && !_bgServiceRunning.value) {
+          runCatching { startBackgroundService(ctx) }
+        }
+      },
+      onApplySimFix = { lat, lon, speedKmh, headingDeg, destLabel, maneuver, distMeters, turnProgress, streetVn, etaText, remainText ->
+        setSimulatedNavFix(
+          lat = lat,
+          lon = lon,
+          speedKmh = speedKmh,
+          headingDeg = headingDeg,
+          destLabel = destLabel,
+          maneuver = maneuver,
+          distMeters = distMeters,
+          turnProgress = turnProgress,
+          streetVn = streetVn,
+          etaText = etaText,
+          remainText = remainText,
+        )
+      },
+      onClearSimFix = { clearSimulatedNavFix() },
+      onPushBleRoute = { maneuver, distMeters, streetVn, etaText, remainText, miniPath, lat, lon, headingDeg, turnProgress ->
+        sendInAppRouteToEsp(
+          maneuver = maneuver,
+          distMeters = distMeters,
+          streetVn = streetVn,
+          etaText = etaText,
+          remainText = remainText,
+          miniPathFlatPx = miniPath,
+          lat = lat,
+          lon = lon,
+          headingDeg = headingDeg,
+          turnProgress = turnProgress,
+        )
+      },
+      onPushBleRoads = { roads -> sendMapRoadsToEsp(roads) },
+      onStopBleRoute = { stopInAppRouteToEsp() },
+    )
     initialized = true
 
     scope.launch {
@@ -298,6 +364,11 @@ object HudRuntime {
     scope.launch {
       gpsEngine.telemetry.collect { gps ->
         val stored = _settings.value
+        if (_mapNavSimActive.value) {
+          // Keep route-computed turn/ETA/distance fields intact while still firing custom offline alerts
+          applyCustomAlerts(gps, stored)
+          return@collect
+        }
         val calibratedKmh = calibrateKmh(gps.speedKmh, stored)
         val displaySpeed = if (stored.useMph) (calibratedKmh * 0.621371f) else calibratedKmh
         val dest = _activeDestination.value
@@ -366,6 +437,7 @@ object HudRuntime {
         }
 
         applyCustomAlerts(gps, stored)
+        mapNavController.onRealGpsUpdate(gps)
       }
     }
 
@@ -514,7 +586,7 @@ object HudRuntime {
         if (!otaBusy && _settings.value.autoSync && isConnected()) {
           if (isMapsNavActiveNow(nowMs)) {
             pushHudNow(silent = true)
-          } else if (lastSentNavActive) {
+          } else if (lastSentNavActive && (nowMs - lastInAppRoutePushMs) > 3_000L) {
             sendNavReleasedCommand()
           }
         }
@@ -613,6 +685,7 @@ object HudRuntime {
   fun stopFromNotification() {
     _bgServiceRunning.value = false
     if (initialized) {
+      mapNavController.stopAllOnServiceStop()
       voiceSpeaker.stop()
       gpsEngine.stop()
       bleClient.disconnect()
@@ -1279,18 +1352,18 @@ object HudRuntime {
     }
     _touchPreviewPage.value = CydTouchPage.HUD
     sendConfigCommand()
-    _toastMessage.value = if (mode == HudLayoutMode.REPINAV) {
-      "Đã chuyển sang giao diện REPINAV (90°)"
-    } else {
-      "Đã chuyển sang Classic HUD (90°)"
+    _toastMessage.value = when (mode) {
+      HudLayoutMode.REPINAV -> "Đã chuyển sang giao diện REPINAV (90°)"
+      HudLayoutMode.MAP -> "Đã chuyển sang chế độ Map 2.5D (90°)"
+      HudLayoutMode.CLASSIC -> "Đã chuyển sang Classic HUD (90°)"
     }
   }
 
   fun toggleHudLayoutMode() {
-    val next = if (_hudState.value.layoutMode == HudLayoutMode.REPINAV) {
-      HudLayoutMode.CLASSIC
-    } else {
-      HudLayoutMode.REPINAV
+    val next = when (_hudState.value.layoutMode) {
+      HudLayoutMode.CLASSIC -> HudLayoutMode.REPINAV
+      HudLayoutMode.REPINAV -> HudLayoutMode.MAP
+      HudLayoutMode.MAP -> HudLayoutMode.CLASSIC
     }
     setHudLayoutMode(next)
   }
@@ -1434,6 +1507,7 @@ object HudRuntime {
     val ascii = GoogleMapsShareParser.toAsciiHud(cleanVn).take(28)
     val h = _hudState.value
     lastSentNavActive = true
+    lastInAppRoutePushMs = System.currentTimeMillis()
     val safeDp = String.format(java.util.Locale.US, "%.2f", turnProgress.coerceIn(0f, 1f)).toDouble()
 
     val navJson = JSONObject().apply {
@@ -1483,8 +1557,130 @@ object HudRuntime {
   /** Stops in-app route streaming cleanly and clears mini route path on ESP32. */
   fun stopInAppRouteToEsp() {
     if (!initialized || otaBusy) return
+    lastInAppRoutePushMs = 0L
     sendRawPayload("{\"t\":\"mpath\",\"p\":[]}", silent = true)
     sendNavReleasedCommand()
+  }
+
+  /**
+   * Feeds simulated route coordinates, speed, heading, and turn-by-turn progress through the
+   * shared GPS & HUD pipeline so all screens and offline alerts behave like real riding.
+   */
+  fun setSimulatedNavFix(
+    lat: Double,
+    lon: Double,
+    speedKmh: Float,
+    headingDeg: Float,
+    destLabel: String? = null,
+    maneuver: ManeuverType? = null,
+    distMeters: Int? = null,
+    turnProgress: Float? = null,
+    streetVn: String? = null,
+    etaText: String? = null,
+    remainText: String? = null,
+  ) {
+    if (!initialized) return
+    _mapNavSimActive.value = true
+    val source = if (!destLabel.isNullOrBlank()) "Mô phỏng GPS → $destLabel" else "Mô phỏng GPS"
+    gpsEngine.setSimulatedFix(lat, lon, speedKmh, headingDeg, source)
+
+    val stored = _settings.value
+    val displaySpeed = if (stored.useMph) (speedKmh * 0.621371f).roundToInt() else speedKmh.roundToInt()
+    val normHeading = ((headingDeg % 360f) + 360f) % 360f
+    _hudState.update { cur ->
+      var nextDistVal = cur.distanceValue
+      var nextDistUnit = cur.distanceUnit
+      if (distMeters != null) {
+        if (stored.useImperialDist) {
+          val miles = distMeters / 1609.34f
+          if (miles >= 0.5f) {
+            nextDistVal = (miles * 10f).roundToInt() / 10
+            nextDistUnit = "mi"
+          } else {
+            nextDistVal = (distMeters * 3.28084f).roundToInt()
+            nextDistUnit = "ft"
+          }
+        } else {
+          if (distMeters >= 1000) {
+            nextDistVal = (distMeters / 1000.0).roundToInt().coerceAtLeast(1)
+            nextDistUnit = "km"
+          } else {
+            nextDistVal = distMeters.coerceAtLeast(0)
+            nextDistUnit = "m"
+          }
+        }
+      }
+      cur.copy(
+        speedValue = if (_overspeedSimActive.value) cur.speedValue else displaySpeed.coerceAtLeast(0),
+        speedUnit = if (stored.useMph) "mph" else "km/h",
+        headingDeg = normHeading,
+        maneuver = maneuver ?: cur.maneuver,
+        distanceValue = nextDistVal,
+        distanceUnit = nextDistUnit,
+        distanceProgress = turnProgress?.coerceIn(0f, 1f) ?: cur.distanceProgress,
+        streetLabel = streetVn?.takeIf { it.isNotBlank() } ?: cur.streetLabel,
+        etaText = etaText?.takeIf { it.isNotBlank() } ?: cur.etaText,
+        remainingText = remainText?.takeIf { it.isNotBlank() } ?: cur.remainingText,
+        gpsLive = true,
+        clockText = timeFmt.format(Date()),
+      )
+    }
+  }
+
+  /** Releases simulated GPS override and immediately restores the real hardware GPS fix & HUD speed. */
+  fun clearSimulatedNavFix() {
+    if (!initialized) return
+    if (!_mapNavSimActive.value) return
+    _mapNavSimActive.value = false
+    gpsEngine.clearSimulatedFix()
+    val realGps = gpsEngine.telemetry.value
+    val stored = _settings.value
+    val calibratedKmh = calibrateKmh(realGps.speedKmh, stored)
+    val displaySpeed = if (stored.useMph) (calibratedKmh * 0.621371f).roundToInt() else calibratedKmh.roundToInt()
+    _hudState.update { cur ->
+      cur.copy(
+        speedValue = if (_overspeedSimActive.value || cur.gofaSimActive) cur.speedValue else displaySpeed,
+        headingDeg = realGps.headingDeg,
+        gpsLive = realGps.hasFix,
+        clockText = timeFmt.format(Date()),
+      )
+    }
+  }
+
+  fun bootstrapMapNav() {
+    if (initialized) mapNavController.bootstrapIfNeeded()
+  }
+
+  fun selectMapDestination(target: GeoPoint, label: String, anchorToUserGps: Boolean = true) {
+    if (initialized) mapNavController.selectDestination(target, label, anchorToUserGps)
+  }
+
+  fun requestMapRoute(from: GeoPoint, to: GeoPoint, reason: String, isReroute: Boolean = false) {
+    if (initialized) mapNavController.requestRoute(from, to, reason, isReroute)
+  }
+
+  fun toggleMapSimulation() {
+    if (initialized) mapNavController.toggleSimulation()
+  }
+
+  fun stopMapSimulation() {
+    if (initialized) mapNavController.stopSimulation(restoreGps = true, clearPending = true)
+  }
+
+  fun simulateMapOffRoute() {
+    if (initialized) mapNavController.simulateOffRoute()
+  }
+
+  fun clearMapRoute() {
+    if (initialized) mapNavController.clearRoute()
+  }
+
+  fun setMapSyncRouteToEsp(enabled: Boolean) {
+    if (initialized) mapNavController.setSyncRouteToEsp(enabled)
+  }
+
+  fun updateMapVectorRoads(roads: List<VectorRoad>) {
+    if (initialized) mapNavController.updateVectorRoads(roads)
   }
 
   /** Immediately switches the ESP32 display to REPINAV. */
@@ -1501,23 +1697,37 @@ object HudRuntime {
     }
   }
 
-  /** One-tap toggle between REPINAV and HUD Classic (pure-BLE baseline). */
-  fun toggleEspMapRepinav() {
+  /** Directly switches ESP32 display mode between Classic (0), REPINAV (1), and Map 2.5D (2). */
+  fun setEspDisplayMode(mode: HudLayoutMode) {
     if (!initialized || otaBusy) return
-    val nextMode = if (_hudState.value.layoutMode == HudLayoutMode.REPINAV) {
-      HudLayoutMode.CLASSIC
-    } else {
-      HudLayoutMode.REPINAV
+    _espMapMode.value = when (mode) {
+      HudLayoutMode.REPINAV -> 0
+      HudLayoutMode.CLASSIC -> 1
+      HudLayoutMode.MAP -> 2
     }
-    _espMapMode.value = if (nextMode == HudLayoutMode.REPINAV) 0 else 1
-    _hudState.update { it.copy(layoutMode = nextMode) }
-    val ok = isConnected()
-    sendRawPayload("{\"t\":\"cfg\",\"ui\":${nextMode.code}}", silent = true)
-    _toastMessage.value = if (ok) {
-      "Đã chuyển ESP32 sang ${if (nextMode == HudLayoutMode.REPINAV) "REPINAV" else "HUD Classic"}"
-    } else {
-      "Chưa kết nối Bluetooth — đã chọn ${if (nextMode == HudLayoutMode.REPINAV) "REPINAV" else "HUD Classic"}"
+    setHudLayoutMode(mode)
+  }
+
+  /** Streams up to 14 nearest OSM vector road segments relative to vehicle (heading-up) over pure BLE. */
+  fun sendMapRoadsToEsp(roadsFlat: List<Int>) {
+    if (!initialized || otaBusy || roadsFlat.size < 5) return
+    val arr = org.json.JSONArray()
+    roadsFlat.take(14 * 5).forEach { arr.put(it) }
+    val json = JSONObject().apply {
+      put("t", "mroad")
+      put("r", arr)
+    }.toString()
+    sendRawPayload(json, silent = true)
+  }
+
+  /** One-tap toggle between REPINAV, Classic HUD, and Map 2.5D (pure-BLE baseline). */
+  fun toggleEspMapRepinav() {
+    val nextMode = when (_hudState.value.layoutMode) {
+      HudLayoutMode.REPINAV -> HudLayoutMode.MAP
+      HudLayoutMode.MAP -> HudLayoutMode.CLASSIC
+      HudLayoutMode.CLASSIC -> HudLayoutMode.REPINAV
     }
+    setEspDisplayMode(nextMode)
   }
 
   /** Requests a clean deferred ESP.restart() over BLE. */

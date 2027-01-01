@@ -296,57 +296,41 @@ fun HudScreen(
           onOpenMaps = { openGoogleMaps() },
         )
         Spacer(Modifier.height(10.dp))
-        // Prominent UI Style Switcher button (Classic Cockpit <-> REPINAV)
+        // 3-Mode ESP32 UI Switcher (REPINAV | Classic | Map) + Reset ESP32 + Fullscreen preview
         val isRepinav = hud.layoutMode == HudLayoutMode.REPINAV
+        EspQuickControlsRow(
+          espMapMode = espMapMode,
+          bleConnected = bleConnected,
+          currentLayoutMode = hud.layoutMode,
+          onSelectLayoutMode = viewModel::setEspDisplayMode,
+          onToggleMapRepinav = viewModel::toggleEspMapRepinav,
+          onConfirmResetEsp = viewModel::rebootEsp32,
+          toggleTestTag = "hud_toggle_map_repinav_btn",
+          resetTestTag = "hud_reset_esp_btn",
+        )
+        Spacer(Modifier.height(8.dp))
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         ) {
-          Button(
-            onClick = viewModel::toggleHudLayoutMode,
-            colors = ButtonDefaults.buttonColors(
-              containerColor = if (isRepinav) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color(0xFF0F8A4D),
-              contentColor = if (isRepinav) MaterialTheme.colorScheme.onSecondaryContainer else androidx.compose.ui.graphics.Color.White,
-            ),
-            modifier = Modifier
-              .weight(1f)
-              .testTag("toggle_repinav_ui_btn"),
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.Layers,
-              contentDescription = null,
-              modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-              text = if (isRepinav) "Về Classic HUD" else "Chuyển giao diện REPINAV",
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          }
           FilledTonalButton(
             onClick = {
               if (!isRepinav) viewModel.setHudLayoutMode(HudLayoutMode.REPINAV)
               showRepinavFullScreen = true
             },
-            modifier = Modifier.testTag("open_repinav_fullscreen_btn"),
+            modifier = Modifier
+              .weight(1f)
+              .testTag("open_repinav_fullscreen_btn"),
           ) {
             Icon(
               imageVector = Icons.Rounded.Fullscreen,
               contentDescription = "Mở REPINAV toàn màn hình",
               modifier = Modifier.size(18.dp),
             )
+            Spacer(Modifier.width(6.dp))
+            Text("Toàn màn hình", maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
         }
-        Spacer(Modifier.height(8.dp))
-        EspQuickControlsRow(
-          espMapMode = espMapMode,
-          bleConnected = bleConnected,
-          onToggleMapRepinav = viewModel::toggleEspMapRepinav,
-          onConfirmResetEsp = viewModel::rebootEsp32,
-          toggleTestTag = "hud_toggle_map_repinav_btn",
-          resetTestTag = "hud_reset_esp_btn",
-        )
         Spacer(Modifier.height(8.dp))
         Row(
           modifier = Modifier.fillMaxWidth(),

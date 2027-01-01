@@ -96,23 +96,20 @@ class HudSyncService : Service() {
       combine(
         HudRuntime.bleConnectionState,
         HudRuntime.hudState,
-      ) { conn, hud -> conn to hud }.collect { (conn, hud) ->
+        HudRuntime.mapNavSimActive,
+      ) { conn, hud, simActive -> Triple(conn, hud, simActive) }.collect { (conn, hud, simActive) ->
         if (isStopping) return@collect
         val overSpeed = hud.speedLimit > 0 && hud.speedValue > hud.speedLimit
-        val title = when (conn) {
-          is EspConnectionState.Connected -> if (overSpeed) {
-            "CYD MapHUD • VƯỢT TỐC ĐỘ!"
-          } else {
-            "CYD MapHUD • BLE Đã kết nối"
-          }
-          is EspConnectionState.Connecting -> "CYD MapHUD • ${conn.target}"
-          is EspConnectionState.Scanning -> "CYD MapHUD • Đang quét BLE"
-          is EspConnectionState.Error -> "CYD MapHUD • Lỗi BLE"
-          EspConnectionState.Disconnected -> if (overSpeed) {
-            "CYD MapHUD • VƯỢT TỐC ĐỘ!"
-          } else {
-            "CYD MapHUD • Chạy nền sẵn sàng"
-          }
+        val title = when {
+          simActive && overSpeed -> "CYD MapHUD • Mô phỏng GPS • VƯỢT TĐ!"
+          simActive -> "CYD MapHUD • Đang mô phỏng GPS"
+          conn is EspConnectionState.Connected && overSpeed -> "CYD MapHUD • VƯỢT TỐC ĐỘ!"
+          conn is EspConnectionState.Connected -> "CYD MapHUD • BLE Đã kết nối"
+          conn is EspConnectionState.Connecting -> "CYD MapHUD • ${conn.target}"
+          conn is EspConnectionState.Scanning -> "CYD MapHUD • Đang quét BLE"
+          conn is EspConnectionState.Error -> "CYD MapHUD • Lỗi BLE"
+          overSpeed -> "CYD MapHUD • VƯỢT TỐC ĐỘ!"
+          else -> "CYD MapHUD • Chạy nền sẵn sàng"
         }
         val navPart = if (hud.distanceValue > 0) " • Rẽ ${hud.distanceValue}${hud.distanceUnit}" else ""
         val limitPart = if (hud.speedLimit > 0) " (Max ${hud.speedLimit})" else ""

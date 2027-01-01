@@ -10,8 +10,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Speed
@@ -37,6 +39,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.model.HudLayoutMode
 import com.example.model.VehicleMode
 
 @Composable
@@ -46,40 +49,62 @@ fun EspQuickControlsRow(
   onToggleMapRepinav: () -> Unit,
   onConfirmResetEsp: () -> Unit,
   modifier: Modifier = Modifier,
+  currentLayoutMode: HudLayoutMode? = null,
+  onSelectLayoutMode: ((HudLayoutMode) -> Unit)? = null,
   toggleTestTag: String = "esp_toggle_map_repinav_btn",
   resetTestTag: String = "esp_reset_btn",
 ) {
   var showResetDialog by remember { mutableStateOf(false) }
-  val isMapActive = espMapMode > 0
+  val activeMode = currentLayoutMode ?: when (espMapMode) {
+    2 -> HudLayoutMode.MAP
+    1 -> HudLayoutMode.CLASSIC
+    else -> HudLayoutMode.REPINAV
+  }
+  val modeItems = listOf(
+    Triple(HudLayoutMode.REPINAV, "REPINAV", Icons.Rounded.Navigation),
+    Triple(HudLayoutMode.CLASSIC, "Classic", Icons.Rounded.Speed),
+    Triple(HudLayoutMode.MAP, "Map", Icons.Rounded.Map),
+  )
 
-  Row(
+  Column(
     modifier = modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
-    Button(
-      onClick = onToggleMapRepinav,
-      colors = ButtonDefaults.buttonColors(
-        containerColor = if (isMapActive) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-        contentColor = if (isMapActive) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onPrimary,
-      ),
-      contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+    SingleChoiceSegmentedButtonRow(
       modifier = Modifier
-        .weight(1.35f)
-        .heightIn(min = 48.dp)
+        .fillMaxWidth()
         .testTag(toggleTestTag),
     ) {
-      Icon(
-        imageVector = if (isMapActive) Icons.Rounded.Navigation else Icons.Rounded.Speed,
-        contentDescription = if (isMapActive) "Chuyển ESP32 về REPINAV" else "Chuyển ESP32 sang HUD Classic",
-        modifier = Modifier.size(18.dp),
-      )
-      Spacer(Modifier.width(6.dp))
-      Text(
-        text = if (isMapActive) "Về REPINAV" else "HUD Classic",
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        fontWeight = FontWeight.SemiBold,
-      )
+      modeItems.forEachIndexed { idx, (mode, label, icon) ->
+        SegmentedButton(
+          selected = activeMode == mode,
+          onClick = {
+            if (onSelectLayoutMode != null) {
+              onSelectLayoutMode(mode)
+            } else {
+              onToggleMapRepinav()
+            }
+          },
+          shape = SegmentedButtonDefaults.itemShape(idx, modeItems.size),
+          icon = {
+            Icon(
+              imageVector = icon,
+              contentDescription = null,
+              modifier = Modifier.size(16.dp),
+            )
+          },
+          modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag("${toggleTestTag}_${mode.name.lowercase()}"),
+        ) {
+          Text(
+            text = label,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+      }
     }
 
     OutlinedButton(
@@ -97,9 +122,9 @@ fun EspQuickControlsRow(
       colors = ButtonDefaults.outlinedButtonColors(
         contentColor = if (bleConnected) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
       ),
-      contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+      contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
       modifier = Modifier
-        .weight(1f)
+        .fillMaxWidth()
         .heightIn(min = 48.dp)
         .testTag(resetTestTag),
     ) {
@@ -108,9 +133,9 @@ fun EspQuickControlsRow(
         contentDescription = "Khởi động lại ESP32",
         modifier = Modifier.size(18.dp),
       )
-      Spacer(Modifier.width(4.dp))
+      Spacer(Modifier.width(6.dp))
       Text(
-        text = "Reset ESP",
+        text = "Reset ESP32",
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         fontWeight = FontWeight.Medium,

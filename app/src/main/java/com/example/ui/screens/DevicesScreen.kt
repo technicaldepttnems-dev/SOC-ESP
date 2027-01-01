@@ -80,6 +80,7 @@ fun DevicesScreen(viewModel: MainViewModel) {
   val autoReconnect by viewModel.autoReconnectBle.collectAsStateWithLifecycle()
   val logs by viewModel.packetLog.collectAsStateWithLifecycle()
   val espMapMode by viewModel.espMapMode.collectAsStateWithLifecycle()
+  val hud by viewModel.hudState.collectAsStateWithLifecycle()
 
   var showAllBle by remember { mutableStateOf(false) }
 
@@ -224,6 +225,8 @@ fun DevicesScreen(viewModel: MainViewModel) {
           EspQuickControlsRow(
             espMapMode = espMapMode,
             bleConnected = bleState is EspConnectionState.Connected,
+            currentLayoutMode = hud.layoutMode,
+            onSelectLayoutMode = viewModel::setEspDisplayMode,
             onToggleMapRepinav = viewModel::toggleEspMapRepinav,
             onConfirmResetEsp = viewModel::rebootEsp32,
             toggleTestTag = "devices_toggle_map_repinav_btn",

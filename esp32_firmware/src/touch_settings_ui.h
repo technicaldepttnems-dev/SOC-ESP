@@ -69,8 +69,9 @@ public:
                                comms.bleConnected || cfg.bleEnabled);
                 drawCardButton(spr, 18 + cw, 44, cw, ch, th, th.warning,
                                "Display", HUD_THEMES[cfg.theme % 4].name, true);
+                const char* uiLabel = (cfg.uiStyle == 2) ? "Map 2.5D" : ((cfg.uiStyle == 1) ? "REPINAV" : "Classic HUD");
                 drawCardButton(spr, 10, row2Y, cw, ch, th, th.secondary,
-                               "UI Mode", cfg.uiStyle == 1 ? "REPINAV" : "Classic HUD", true);
+                               "UI Mode", uiLabel, true);
                 drawCardButton(spr, 18 + cw, row2Y, cw, ch, th, th.primary,
                                "Back HUD", "Navigation", false);
                 spr.setTextDatum(MC_DATUM);
@@ -165,15 +166,19 @@ public:
                     spr.drawString(rots[i], rx + rw / 2, 187, 1);
                 }
 
-                int uw = (w - 26) / 2;
+                int uw = (w - 32) / 3;
                 spr.fillRoundRect(10, 206, uw, 28, 7, cfg.uiStyle == 0 ? th.secondary : th.surfaceAlt);
                 spr.setTextDatum(MC_DATUM);
                 spr.setTextColor(cfg.uiStyle == 0 ? th.bg : th.textMain);
-                spr.drawString("CLASSIC HUD", 10 + uw / 2, 220, 1);
+                spr.drawString("CLASSIC", 10 + uw / 2, 220, 1);
 
                 spr.fillRoundRect(16 + uw, 206, uw, 28, 7, cfg.uiStyle == 1 ? 0x0C49 : th.surfaceAlt);
                 spr.setTextColor(cfg.uiStyle == 1 ? 0xFFFF : th.textMain);
                 spr.drawString("REPINAV", 16 + uw + uw / 2, 220, 1);
+
+                spr.fillRoundRect(22 + uw * 2, 206, uw, 28, 7, cfg.uiStyle == 2 ? 0x036A : th.surfaceAlt);
+                spr.setTextColor(cfg.uiStyle == 2 ? 0xFFFF : th.textMain);
+                spr.drawString("MAP 2.5D", 22 + uw * 2 + uw / 2, 220, 1);
                 break;
             }
             default: break;
@@ -184,6 +189,20 @@ public:
     bool handleTouch(int tx, int ty, int w, int h, DeviceSettings& cfg,
                      CommsManager& comms, void (*onRotate)(uint8_t)) {
         if (currentScreen == SCR_HUD) {
+            if (cfg.uiStyle == 2) {
+                // Map 2.5D: bottom-left X returns to REPINAV; top-left banner opens Settings
+                if (inRect(tx, ty, 0, h - 42, 64, 42)) {
+                    cfg.uiStyle = 1;
+                    cfg.rotation = 1;
+                    if (onRotate) onRotate(1);
+                    return true;
+                }
+                if (inRect(tx, ty, 0, 0, 72, 62)) {
+                    currentScreen = SCR_SETTINGS;
+                    return false;
+                }
+                return false;
+            }
             if (cfg.uiStyle == 1) {
                 // Top-right and bottom-right buttons were removed for GOFA sign columns.
                 // Keep only bottom-left turn circle as optional Settings entry when touch is enabled.
@@ -227,7 +246,7 @@ public:
                 return false;
             }
             if (inRect(tx, ty, 10, row2Y, cw, ch)) {
-                cfg.uiStyle = (cfg.uiStyle == 1) ? 0 : 1;
+                cfg.uiStyle = (uint8_t)((cfg.uiStyle + 1) % 3); // Classic -> REPINAV -> Map 2.5D
                 cfg.rotation = 1;
                 currentScreen = SCR_HUD;
                 if (onRotate) onRotate(cfg.rotation);
@@ -281,7 +300,7 @@ public:
                     return true;
                 }
             }
-            int uw = (w - 26) / 2;
+            int uw = (w - 32) / 3;
             if (inRect(tx, ty, 10, 206, uw, 28)) {
                 cfg.uiStyle = 0;
                 cfg.rotation = 1;
@@ -290,6 +309,12 @@ public:
             }
             if (inRect(tx, ty, 16 + uw, 206, uw, 28)) {
                 cfg.uiStyle = 1;
+                cfg.rotation = 1;
+                if (onRotate) onRotate(1);
+                return true;
+            }
+            if (inRect(tx, ty, 22 + uw * 2, 206, uw, 28)) {
+                cfg.uiStyle = 2;
                 cfg.rotation = 1;
                 if (onRotate) onRotate(1);
                 return true;

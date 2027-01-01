@@ -105,11 +105,12 @@ enum class CydTouchPage {
 }
 
 enum class HudLayoutMode(val code: Int, val label: String) {
-  CLASSIC(0, "Classic HUD"),
-  REPINAV(1, "REPINAV");
+  CLASSIC(0, "Classic"),
+  REPINAV(1, "REPINAV"),
+  MAP(2, "Map 2.5D");
 
   companion object {
-    fun fromCode(code: Int): HudLayoutMode = entries.firstOrNull { it.code == code } ?: CLASSIC
+    fun fromCode(code: Int): HudLayoutMode = entries.firstOrNull { it.code == code } ?: REPINAV
   }
 }
 

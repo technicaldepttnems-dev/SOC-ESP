@@ -11,6 +11,7 @@ class FirmwareAssetsRepository(private val context: Context) {
       Triple("main.cpp", "Chương trình chính & Vòng lặp 30FPS", "TFT_eSprite 8-bit, REPINAV 16-bit, XPT2046, LDR"),
       Triple("hud_ui.h", "UI HUD Classic (Biển báo & Giới hạn TĐ)", "Mũi tên rẽ, biển báo VN & tốc độ tối đa"),
       Triple("repinav_ui.h", "UI REPINAV (Nền trắng • Xe máy 16-bit)", "Khớp 100% giao diện REPINAV sáng & chuyển đổi nhanh"),
+      Triple("map_hud_ui.h", "UI Map 2.5D (Android Auto style)", "Bản đồ 2.5D BLE thuần, banner xanh, tốc độ tròn & ETA"),
       Triple("repinav_scooter_bmp.h", "Ảnh xe máy RGB565 & chữ tiếng Việt", "Lưu PROGMEM Flash (0 KB heap RAM)"),
       Triple("vn_font_13.h", "Font tiếng Việt có dấu (229 ký tự)", "4-bit anti-aliased PROGMEM (8 KB) cho tên đường"),
       Triple("gofa_icons.h", "Ảnh 27 biển Gofa", "4-bit PROGMEM"),

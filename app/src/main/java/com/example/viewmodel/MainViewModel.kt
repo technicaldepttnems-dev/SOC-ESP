@@ -10,6 +10,9 @@ import com.example.data.FirmwareAssetsRepository
 import com.example.data.StoredSettings
 import com.example.hardware.Esp32BleClient
 import com.example.hardware.GpsTelemetryEngine
+import com.example.map.GeoPoint
+import com.example.map.MapNavState
+import com.example.map.VectorRoad
 import com.example.model.ApOtaInfo
 import com.example.model.BleDeviceItem
 import com.example.model.CustomAlertPoint
@@ -146,7 +149,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     lat, lon, headingDeg, turnProgress,
   )
   fun stopInAppRouteToEsp() = HudRuntime.stopInAppRouteToEsp()
+  val mapNavSimActive: StateFlow<Boolean> get() = HudRuntime.mapNavSimActive
+  fun realGpsSnapshot(): GpsTelemetry = HudRuntime.gpsEngine.realTelemetrySnapshot
+  fun setSimulatedNavFix(
+    lat: Double,
+    lon: Double,
+    speedKmh: Float,
+    headingDeg: Float,
+    destLabel: String? = null,
+    maneuver: ManeuverType? = null,
+    distMeters: Int? = null,
+    turnProgress: Float? = null,
+    streetVn: String? = null,
+    etaText: String? = null,
+    remainText: String? = null,
+  ) = HudRuntime.setSimulatedNavFix(
+    lat = lat,
+    lon = lon,
+    speedKmh = speedKmh,
+    headingDeg = headingDeg,
+    destLabel = destLabel,
+    maneuver = maneuver,
+    distMeters = distMeters,
+    turnProgress = turnProgress,
+    streetVn = streetVn,
+    etaText = etaText,
+    remainText = remainText,
+  )
+  fun clearSimulatedNavFix() = HudRuntime.clearSimulatedNavFix()
+  val mapNavState: StateFlow<MapNavState> get() = HudRuntime.mapNavState
+  fun bootstrapMapNav() = HudRuntime.bootstrapMapNav()
+  fun selectMapDestination(target: GeoPoint, label: String, anchorToUserGps: Boolean = true) =
+    HudRuntime.selectMapDestination(target, label, anchorToUserGps)
+  fun requestMapRoute(from: GeoPoint, to: GeoPoint, reason: String, isReroute: Boolean = false) =
+    HudRuntime.requestMapRoute(from, to, reason, isReroute)
+  fun toggleMapSimulation() = HudRuntime.toggleMapSimulation()
+  fun stopMapSimulation() = HudRuntime.stopMapSimulation()
+  fun simulateMapOffRoute() = HudRuntime.simulateMapOffRoute()
+  fun clearMapRoute() = HudRuntime.clearMapRoute()
+  fun setMapSyncRouteToEsp(enabled: Boolean) = HudRuntime.setMapSyncRouteToEsp(enabled)
+  fun updateMapVectorRoads(roads: List<VectorRoad>) = HudRuntime.updateMapVectorRoads(roads)
   fun switchEspDisplayToRepinav() = HudRuntime.switchEspDisplayToRepinav()
+  fun setEspDisplayMode(mode: HudLayoutMode) = HudRuntime.setEspDisplayMode(mode)
+  fun sendMapRoadsToEsp(roadsFlat: List<Int>) = HudRuntime.sendMapRoadsToEsp(roadsFlat)
   fun toggleEspMapRepinav() = HudRuntime.toggleEspMapRepinav()
   fun rebootEsp32() = HudRuntime.rebootEsp32()
   fun clearPacketLog() = HudRuntime.clearPacketLog()

@@ -711,7 +711,7 @@ public:
                 if (settings->autoDim != ad) { settings->autoDim = ad; cfgDirty = true; }
             }
             if (doc["ui"].is<int>()) {
-                uint8_t u = (uint8_t)constrain((int)doc["ui"], 0, 1);
+                uint8_t u = (uint8_t)constrain((int)doc["ui"], 0, 2);
                 if (settings->uiStyle != u) { settings->uiStyle = u; cfgDirty = true; }
             }
             if (doc["vm"].is<int>()) {
@@ -741,7 +741,7 @@ public:
             if (doc["br"].is<int>()) settings->brightness = (uint8_t)constrain((int)doc["br"], 10, 100);
             if (doc["rt"].is<int>()) settings->rotation = (uint8_t)constrain((int)doc["rt"], 0, 3);
             if (doc["ad"].is<int>()) settings->autoDim = ((int)doc["ad"] == 1);
-            if (doc["ui"].is<int>()) settings->uiStyle = (uint8_t)constrain((int)doc["ui"], 0, 1);
+            if (doc["ui"].is<int>()) settings->uiStyle = (uint8_t)constrain((int)doc["ui"], 0, 2);
             if (doc["vm"].is<int>()) settings->voiceMuted = ((int)doc["vm"] == 1);
             if (doc["tc"].is<int>()) settings->touchEnabled = ((int)doc["tc"] == 1);
             if (doc["rb"].is<int>()) settings->repinavBg = (uint8_t)constrain((int)doc["rb"], 0, 2);
@@ -938,6 +938,22 @@ public:
             if (n >= 2) {
                 hud->lastApkNavMs = millis();
             }
+        } else if (strcmp(type, "mroad") == 0 && hud) {
+            JsonArray r = doc["r"].as<JsonArray>();
+            uint8_t n = 0;
+            if (!r.isNull()) {
+                int segs = min((int)(r.size() / 5), HudData::MAX_MAP_ROADS);
+                for (int i = 0; i < segs; i++) {
+                    hud->mapRoads[i].x0 = (int8_t)constrain(r[i * 5 + 0].as<int>(), -120, 120);
+                    hud->mapRoads[i].y0 = (int8_t)constrain(r[i * 5 + 1].as<int>(), -120, 120);
+                    hud->mapRoads[i].x1 = (int8_t)constrain(r[i * 5 + 2].as<int>(), -120, 120);
+                    hud->mapRoads[i].y1 = (int8_t)constrain(r[i * 5 + 3].as<int>(), -120, 120);
+                    hud->mapRoads[i].cls = (uint8_t)constrain(r[i * 5 + 4].as<int>(), 0, 4);
+                    n++;
+                }
+            }
+            hud->mapRoadCount = n;
+            hud->mapRoadSeq++;
         } else if (strcmp(type, "pos") == 0 && hud) {
             if (doc["lat"].is<double>() || doc["lat"].is<float>()) hud->gpsLat = doc["lat"].as<double>();
             if (doc["lon"].is<double>() || doc["lon"].is<float>()) hud->gpsLon = doc["lon"].as<double>();

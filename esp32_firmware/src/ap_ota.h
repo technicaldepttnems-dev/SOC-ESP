@@ -15,7 +15,7 @@
 #define AP_OTA_SSID     "CYD-HUD-OTA"
 #define AP_OTA_PASS     "12345678"
 #define AP_OTA_IP_STR   "192.168.4.1"
-#define AP_OTA_TIMEOUT_MS 600000UL // 10 minutes idle auto-reboot
+#define AP_OTA_TIMEOUT_MS 900000UL // 15 minutes idle auto-reboot
 
 static const char AP_OTA_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
 <html lang="vi">
@@ -156,6 +156,9 @@ public:
     String lastDrawnStatus = "";
     int lastDrawnPct = -1;
     bool uiInitialized = false;
+    bool touchReady = false;
+    volatile bool dirtyProgress = false;
+    uint8_t exitTouchStreak = 0;
 
     ApOtaServer() : server(80) {}
 
@@ -216,7 +219,7 @@ public:
             tft.drawRoundRect(pad + 20, exitY, cardW - 40, 28, 8, BORDER);
             tft.setTextDatum(MC_DATUM);
             tft.setTextColor(WHITE);
-            tft.drawString("Tap screen to EXIT AP (BLE HUD)", scrW / 2, exitY + 14, 2);
+            tft.drawString("Tap here to EXIT AP (BLE HUD)", scrW / 2, exitY + 14, 2);
 
             uiInitialized = true;
             lastDrawnClients = -1;
@@ -302,8 +305,8 @@ public:
             server.send(200, "application/json", "{\"ok\":true,\"message\":\"Rebooting to BLE HUD\"}");
             if (!uploading) {
                 statusLine = "Exiting AP -> BLE HUD...";
-                drawFrame();
-                rebootAtMs = millis() + 350UL;
+                dirtyProgress = true;
+                rebootAtMs = millis() + 450UL;
             }
         });
 
@@ -315,15 +318,15 @@ public:
                 if (uploadOk && !uploadFailed) {
                     server.send(200, "application/json", "{\"ok\":true,\"message\":\"Update complete\"}");
                     statusLine = "Update OK! Rebooting...";
-                    drawFrame();
-                    rebootAtMs = millis() + 900UL;
+                    dirtyProgress = true;
+                    rebootAtMs = millis() + 1000UL;
                 } else {
                     String err = errorText.length() > 0 ? errorText : "Upload failed";
                     err.replace("\"", "'");
                     String body = String("{\"ok\":false,\"error\":\"") + err + "\"}";
                     server.send(400, "application/json", body);
                     statusLine = "Err: " + err;
-                    drawFrame();
+                    dirtyProgress = true;
                 }
             },
             [this]() {
@@ -346,7 +349,7 @@ public:
                         errorText = "Update.begin failed";
                         Update.printError(Serial);
                     }
-                    drawFrame();
+                    dirtyProgress = true;
                 } else if (upload.status == UPLOAD_FILE_WRITE) {
                     if (uploadFailed || upload.currentSize == 0) return;
 
@@ -357,33 +360,39 @@ public:
                             errorText = "Invalid bin (not *_ota.bin)";
                             Update.abort();
                             Serial.printf("[AP-OTA] Bad magic byte: 0x%02X\n", upload.buf[0]);
+                            dirtyProgress = true;
                             return;
                         }
                     }
 
                     size_t written = Update.write(upload.buf, upload.currentSize);
+                    yield();
                     if (written != upload.currentSize) {
                         uploadFailed = true;
                         errorText = "Flash write error";
                         Update.abort();
                         Update.printError(Serial);
+                        dirtyProgress = true;
                         return;
                     }
                     uploadedBytes += written;
-                    if (millis() - lastScreenRefreshMs >= 150UL) {
+                    if (millis() - lastScreenRefreshMs >= 180UL) {
                         lastScreenRefreshMs = millis();
-                        drawFrame();
+                        dirtyProgress = true;
                     }
                 } else if (upload.status == UPLOAD_FILE_END) {
                     uploading = false;
+                    yield();
                     if (uploadFailed) {
                         Update.abort();
+                        dirtyProgress = true;
                         return;
                     }
                     if (uploadedBytes < 50000UL) {
                         uploadFailed = true;
                         errorText = "File too small";
                         Update.abort();
+                        dirtyProgress = true;
                         return;
                     }
                     if (Update.end(true)) {
@@ -395,14 +404,14 @@ public:
                         errorText = "Verify failed";
                         Update.printError(Serial);
                     }
-                    drawFrame();
+                    dirtyProgress = true;
                 } else if (upload.status == UPLOAD_FILE_ABORTED) {
                     uploading = false;
                     uploadFailed = true;
                     errorText = "Upload aborted";
                     Update.abort();
                     statusLine = "Upload aborted";
-                    drawFrame();
+                    dirtyProgress = true;
                 }
             }
         );
@@ -413,26 +422,41 @@ public:
         });
     }
 
-    void begin(TFT_eSPI& tft, XPT2046_Touchscreen& ts, int w, int h) {
+    void begin(TFT_eSPI& tft, XPT2046_Touchscreen& ts, bool isTouchReady, int w, int h) {
         tftPtr = &tft;
         tsPtr = &ts;
+        touchReady = isTouchReady;
         scrW = w;
         scrH = h;
         active = true;
         uiInitialized = false;
+        dirtyProgress = false;
+        exitTouchStreak = 0;
         startedAtMs = millis();
         lastActivityMs = startedAtMs;
 
+        // Safe AP bring-up sequence: moderate TX power eliminates USB/CYD brownout resets
         WiFi.persistent(false);
         WiFi.disconnect(true);
-        delay(50);
+        delay(80);
         WiFi.mode(WIFI_AP);
+        delay(100);
+        WiFi.setSleep(false);
 
         IPAddress apIp(192, 168, 4, 1);
         IPAddress gateway(192, 168, 4, 1);
         IPAddress subnet(255, 255, 255, 0);
-        WiFi.softAPConfig(apIp, gateway, subnet);
         bool apOk = WiFi.softAP(AP_OTA_SSID, AP_OTA_PASS, 1, 0, 2);
+        delay(100);
+        if (apOk) {
+            WiFi.softAPConfig(apIp, gateway, subnet);
+            WiFi.setTxPower(WIFI_POWER_11dBm);
+        } else {
+            delay(150);
+            WiFi.setTxPower(WIFI_POWER_8_5dBm);
+            apOk = WiFi.softAP(AP_OTA_SSID, AP_OTA_PASS, 1, 0, 2);
+            if (apOk) WiFi.softAPConfig(apIp, gateway, subnet);
+        }
 
         static const char* headerKeys[] = {"Content-Length"};
         server.collectHeaders(headerKeys, 1);
@@ -440,7 +464,7 @@ public:
         server.begin();
 
         statusLine = apOk ? "AP ready! Open 192.168.4.1" : "AP start FAILED";
-        Serial.printf("[AP-OTA] %s | SSID=%s | IP=%s | Free heap=%u\n",
+        Serial.printf("[AP-OTA] %s | SSID=%s | IP=%s | TX=11dBm | Free heap=%u\n",
                       apOk ? "Started" : "Failed",
                       AP_OTA_SSID, WiFi.softAPIP().toString().c_str(),
                       (unsigned)ESP.getFreeHeap());
@@ -452,13 +476,18 @@ public:
         server.handleClient();
 
         unsigned long now = millis();
+        if (dirtyProgress) {
+            dirtyProgress = false;
+            drawFrame();
+        }
+
         if (rebootAtMs > 0 && now >= rebootAtMs) {
             Serial.println("[AP-OTA] Rebooting...");
-            delay(100);
+            delay(120);
             ESP.restart();
         }
 
-        // Idle timeout safety auto-exit back to BLE HUD
+        // Idle timeout safety auto-exit back to BLE HUD (15 min)
         if (!uploading && rebootAtMs == 0 && (now - lastActivityMs > AP_OTA_TIMEOUT_MS)) {
             Serial.println("[AP-OTA] Idle timeout — returning to BLE HUD");
             statusLine = "Timeout! Rebooting to BLE...";
@@ -466,11 +495,26 @@ public:
             rebootAtMs = now + 500UL;
         }
 
-        // Tap anywhere on CYD touch screen to exit AP Mode (after 1.5s grace period)
-        if (!uploading && rebootAtMs == 0 && (now - startedAtMs > 1500UL) && tsPtr && tsPtr->touched()) {
-            statusLine = "Exiting AP -> BLE HUD...";
-            drawFrame();
-            rebootAtMs = now + 350UL;
+        // Strict debounced press INSIDE bottom EXIT AP button ONLY (ignores floating IRQ / RF spikes!)
+        if (touchReady && !uploading && rebootAtMs == 0 && (now - startedAtMs > 3000UL) && tsPtr) {
+            if (tsPtr->touched()) {
+                TS_Point p = tsPtr->getPoint();
+                int ty = map(p.y, 240, 3820, 0, scrH);
+                int tx = map(p.x, 220, 3750, 0, scrW);
+                bool validPressure = (p.z >= 700 && p.z <= 3600);
+                bool inExitBtn = (tx >= 24 && tx <= scrW - 24 && ty >= scrH - 42 && ty <= scrH);
+                if (validPressure && inExitBtn) {
+                    if (++exitTouchStreak >= 3) {
+                        statusLine = "Exiting AP -> BLE HUD...";
+                        drawFrame();
+                        rebootAtMs = now + 450UL;
+                    }
+                } else {
+                    exitTouchStreak = 0;
+                }
+            } else {
+                exitTouchStreak = 0;
+            }
         }
 
         // Gentle 1s refresh for client count / free heap
@@ -478,5 +522,6 @@ public:
             lastScreenRefreshMs = now;
             drawFrame();
         }
+        yield();
     }
 };

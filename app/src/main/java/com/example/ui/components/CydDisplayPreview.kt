@@ -187,6 +187,11 @@ fun CydDisplayPreview(
             label = "cyd_page",
           ) { (current, mode) ->
             when {
+              current == CydTouchPage.HUD && mode == HudLayoutMode.MAP -> MapHudPreviewContent(
+                hud = hud,
+                onExitMap = onToggleLayout,
+                onOpenSettings = { onSelectPage(CydTouchPage.SETTINGS) },
+              )
               current == CydTouchPage.HUD && mode == HudLayoutMode.REPINAV -> RepinavHudContent(
                 hud = hud,
                 bleConnected = bleConnected,

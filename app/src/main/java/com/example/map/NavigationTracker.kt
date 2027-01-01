@@ -396,3 +396,75 @@ fun buildEspMiniPath(
   }
   return out
 }
+
+/**
+ * Extracts up to 14 nearest vector road segments around the vehicle in heading-up local coordinates
+ * (units = meters / 2, clamped -120..120) so ESP32 Map 2.5D mode renders real OSM streets over pure BLE.
+ */
+fun buildEspNearbyRoads(
+  roads: List<VectorRoad>,
+  vehicle: GeoPoint,
+  headingDeg: Float,
+  maxSegs: Int = 14,
+): List<Int> {
+  if (roads.isEmpty()) return emptyList()
+  val headRad = Math.toRadians(headingDeg.toDouble())
+  val cosH = cos(headRad)
+  val sinH = kotlin.math.sin(headRad)
+  val cosLat = cos(Math.toRadians(vehicle.lat)).coerceAtLeast(0.1)
+
+  data class ScoredSeg(val score: Double, val x0: Int, val y0: Int, val x1: Int, val y1: Int, val cls: Int)
+  val candidates = ArrayList<ScoredSeg>(64)
+
+  for (road in roads) {
+    val clsCode = when (road.roadClass) {
+      VectorRoadClass.MOTORWAY -> 0
+      VectorRoadClass.PRIMARY -> 1
+      VectorRoadClass.SECONDARY -> 2
+      VectorRoadClass.LOCAL -> 3
+      VectorRoadClass.SERVICE -> 4
+    }
+    if (clsCode == 4 && candidates.size > 40) continue
+    val pts = road.points
+    for (i in 0 until pts.lastIndex) {
+      val a = pts[i]
+      val b = pts[i + 1]
+      val aE = (a.lon - vehicle.lon) * 111_320.0 * cosLat
+      val aN = (a.lat - vehicle.lat) * 111_320.0
+      val bE = (b.lon - vehicle.lon) * 111_320.0 * cosLat
+      val bN = (b.lat - vehicle.lat) * 111_320.0
+
+      val aFwd = aE * sinH + aN * cosH
+      val aRgt = aE * cosH - aN * sinH
+      val bFwd = bE * sinH + bN * cosH
+      val bRgt = bE * cosH - bN * sinH
+
+      // Keep segments visible in front/beside the vehicle (-30m .. +220m ahead, ±180m laterally)
+      if (maxOf(aFwd, bFwd) < -25.0 || minOf(aFwd, bFwd) > 220.0) continue
+      if (maxOf(aRgt, bRgt) < -180.0 || minOf(aRgt, bRgt) > 180.0) continue
+      val lenSq = (bRgt - aRgt) * (bRgt - aRgt) + (bFwd - aFwd) * (bFwd - aFwd)
+      if (lenSq < 64.0) continue // skip tiny <8m fragments
+
+      val midR = (aRgt + bRgt) * 0.5
+      val midF = (aFwd + bFwd) * 0.5
+      val dist = sqrt(midR * midR + (midF - 50.0) * (midF - 50.0))
+      val score = dist + clsCode * 24.0
+      val x0 = (aRgt * 0.5).roundToInt().coerceIn(-120, 120)
+      val y0 = (aFwd * 0.5).roundToInt().coerceIn(-120, 120)
+      val x1 = (bRgt * 0.5).roundToInt().coerceIn(-120, 120)
+      val y1 = (bFwd * 0.5).roundToInt().coerceIn(-120, 120)
+      candidates.add(ScoredSeg(score, x0, y0, x1, y1, clsCode))
+    }
+  }
+
+  candidates.sortBy { it.score }
+  val out = ArrayList<Int>(maxSegs * 5)
+  for (seg in candidates.take(maxSegs)) {
+    out.add(seg.x0)
+    out.add(seg.y0)
+    out.add(seg.x1)
+    out.add(seg.y1)
+    out.add(seg.cls)
+  }
+  return out
+}

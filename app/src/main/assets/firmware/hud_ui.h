@@ -103,6 +103,17 @@ struct HudData {
     int8_t   miniPathY[MAX_MINI_PATH_PTS] = {0};
     uint8_t  miniPathCount = 0;
     uint32_t miniPathSeq = 0;
+    static constexpr int MAX_MAP_ROADS = 14;
+    struct MapRoadSeg {
+        int8_t  x0; // meters / 2 relative to vehicle (+right), clamped -120..120
+        int8_t  y0; // meters / 2 relative to vehicle (+ahead), clamped -120..120
+        int8_t  x1;
+        int8_t  y1;
+        uint8_t cls; // 0=motorway, 1=primary, 2=secondary, 3=local, 4=service
+    };
+    MapRoadSeg mapRoads[MAX_MAP_ROADS] = {};
+    uint8_t    mapRoadCount = 0;
+    uint32_t   mapRoadSeq = 0;
     double   gpsLat = 0.0;
     double   gpsLon = 0.0;
     bool     hasGpsPos = false;

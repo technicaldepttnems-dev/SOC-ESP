@@ -13,6 +13,7 @@
 #include <Preferences.h>
 #include "hud_ui.h"
 #include "repinav_ui.h"
+#include "map_hud_ui.h"
 #include "comms_manager.h"
 #include "touch_settings_ui.h"
 #include "ap_ota.h"
@@ -40,6 +41,7 @@ DeviceSettings settings;
 HudData hudData;
 HudUiRenderer hudRenderer;
 RepinavUiRenderer repinavRenderer;
+MapHudUiRenderer mapHudRenderer;
 CommsManager comms;
 TouchSettingsUi touchUi;
 GofaPopup gofaPopup;
@@ -142,7 +144,7 @@ void loadSettings() {
     // Default REPINAV orientation = 90 deg (Landscape 320x240)
     settings.rotation = prefs.getUChar("rot", 1);
     settings.autoDim = prefs.getBool("autoDim", false);
-    settings.uiStyle = constrain((int)prefs.getUChar("uiStyle", 1), 0, 1);
+    settings.uiStyle = constrain((int)prefs.getUChar("uiStyle", 1), 0, 2);
     settings.voiceMuted = prefs.getBool("voiceMute", false);
     settings.bleEnabled = prefs.getBool("bleEn", true);
     settings.touchEnabled = prefs.getBool("touchEn", true);
@@ -192,6 +194,7 @@ void applyRotation(uint8_t rot) {
     ensureSpriteMatchesScreen(settings.uiStyle == 0 && touchUi.currentScreen == SCR_HUD);
     repinavRenderer.invalidate();
     hudRenderer.invalidateClassic();
+    mapHudRenderer.invalidate();
     lastUiStyle = 255;
 }
 
@@ -225,6 +228,7 @@ void handleTouchInput() {
     bool dirty = touchUi.handleTouch(tx, ty, screenW, screenH, settings, comms, applyRotation);
     if (touchUi.currentScreen != prevScreen || settings.uiStyle != prevUi) {
         repinavRenderer.invalidate();
+        mapHudRenderer.invalidate();
         lastUiStyle = 255;
     }
     if (dirty) {
@@ -270,7 +274,9 @@ void setup() {
     if (wantApOta) {
         apOtaMode = true;
         setLed(true, false, true); // Magenta = Wi-Fi AP OTA Mode
-        apOta.begin(tft, ts, screenW, screenH);
+        Serial.printf("[BOOT] Entering AP OTA Mode (resetReason=%d, freeHeap=%u)\n",
+                      (int)esp_reset_reason(), (unsigned)ESP.getFreeHeap());
+        apOta.begin(tft, ts, settings.touchEnabled, screenW, screenH);
         return;
     }
 
@@ -291,12 +297,14 @@ void setup() {
             hudData.vehicleMode = settings.vehicleMode;
             hudData.speedLimit = HudData::applyVehicleSpeedLimit(hudData.rawSpeedLimit, hudData.vehicleMode);
             repinavRenderer.invalidate();
+            mapHudRenderer.invalidate();
             lastUiStyle = 255;
             saveSettings();
         },
         [](const String& page) {
             touchUi.currentScreen = (page == "settings") ? SCR_SETTINGS : SCR_HUD;
             repinavRenderer.invalidate();
+            mapHudRenderer.invalidate();
             lastUiStyle = 255;
         }
     );
@@ -317,7 +325,8 @@ void loop() {
         prefs.begin("cyd_hud", false);
         prefs.putBool("ota_ap", true);
         prefs.end();
-        delay(80);
+        yield();
+        delay(120);
         ESP.restart();
     }
 
@@ -358,11 +367,16 @@ void loop() {
         if (popupDone) {
             repinavRenderer.invalidate();
             hudRenderer.invalidateClassic();
+            mapHudRenderer.invalidate();
             modeChanged = true;
         }
 
         if (touchUi.currentScreen == SCR_HUD) {
-            if (settings.uiStyle == 1) {
+            if (settings.uiStyle == 2) {
+                ensureSpriteMatchesScreen(false);
+                if (modeChanged) mapHudRenderer.invalidate();
+                mapHudRenderer.render(tft, spr, screenW, screenH, hudData, hudRenderer.smoothSpeed);
+            } else if (settings.uiStyle == 1) {
                 if (modeChanged) repinavRenderer.invalidate();
                 repinavRenderer.render(tft, screenW, screenH, hudData,
                                        hudRenderer.smoothSpeed, settings.voiceMuted, settings.repinavBg);
