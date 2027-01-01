@@ -98,23 +98,28 @@ class GpsTelemetryEngine(private val context: Context) : SensorEventListener {
       val lm = locationManager ?: return
       val hasGps = lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
       val hasNet = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+      val lastGps = if (hasGps) lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) else null
+      val lastNet = if (hasNet) lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) else null
       if (hasGps) {
         lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 800L, 1f, locationListener, Looper.getMainLooper())
-        lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?.let(locationListener::onLocationChanged)
       }
       if (hasNet) {
         lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1500L, 3f, locationListener, Looper.getMainLooper())
-        if (!hasGps) {
-          lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)?.let(locationListener::onLocationChanged)
-        }
       }
+      val bestLast = when {
+        lastGps != null && lastNet != null -> if (lastGps.time >= lastNet.time) lastGps else lastNet
+        else -> lastGps ?: lastNet
+      }
+      bestLast?.let(locationListener::onLocationChanged)
       if (!hasGps && !hasNet) {
-        _telemetry.update { it.copy(sourceLabel = "Hãy bật dịch vụ Vị trí (GPS)") }
+        tracking = false
+        _telemetry.update { it.copy(isTracking = false, sourceLabel = "Hãy bật dịch vụ Vị trí (GPS)") }
       }
     } catch (_: SecurityException) {
       _telemetry.update { it.copy(isTracking = false, sourceLabel = "Chưa cấp quyền Vị trí") }
       tracking = false
     } catch (_: Exception) {
+      tracking = false
       _telemetry.update { it.copy(sourceLabel = "Không thể đọc cảm biến GPS") }
     }
   }

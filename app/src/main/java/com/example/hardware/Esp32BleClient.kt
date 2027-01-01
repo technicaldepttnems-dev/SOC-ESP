@@ -79,9 +79,9 @@ class Esp32BleClient(private val context: Context) {
   fun autoConnect() {
     val state = _connectionState.value
     if (!autoReconnectEnabled || userDisconnected || !isBluetoothEnabled()) return
-    if (state !is EspConnectionState.Disconnected && state !is EspConnectionState.Error) return
+    if (isScanning || state is EspConnectionState.Connected || state is EspConnectionState.Connecting) return
     val address = hubPrefs.getString("address", null)
-    if (address != null) {
+    if (address != null && reconnectAttempt < 2) {
       val name = hubPrefs.getString("name", null) ?: Esp32Protocol.BLE_DEVICE_NAME
       mainHandler.post { connectInternal(name, address) }
     } else {
@@ -134,14 +134,19 @@ class Esp32BleClient(private val context: Context) {
         "BLE Device"
       }
       val advertisesHud = result.scanRecord?.serviceUuids?.any { it.uuid == serviceUuid } == true
-      val isMatch = advertisesHud || name.contains("CYD", ignoreCase = true) || name.contains("ESP32", ignoreCase = true)
+      val isAutoMatch = advertisesHud ||
+        name.equals(Esp32Protocol.BLE_DEVICE_NAME, ignoreCase = true) ||
+        name.contains("MapHUD", ignoreCase = true) ||
+        name.contains("REPINAV", ignoreCase = true) ||
+        name.contains("CYD", ignoreCase = true)
+      val isMatch = isAutoMatch || name.contains("ESP32", ignoreCase = true)
       discoveredMap[address] = BleDeviceItem(
         name = name,
         address = address,
         rssi = result.rssi,
         isMapHud = isMatch,
       )
-      if (autoScanPending && (advertisesHud || name == Esp32Protocol.BLE_DEVICE_NAME)) {
+      if (autoScanPending && isAutoMatch) {
         autoScanPending = false
         mainHandler.post { connect(BleDeviceItem(name, address, result.rssi, true)) }
       }
@@ -152,6 +157,7 @@ class Esp32BleClient(private val context: Context) {
 
     override fun onScanFailed(errorCode: Int) {
       isScanning = false
+      autoScanPending = false
       _connectionState.value = EspConnectionState.Error("Quét BLE lỗi (mã $errorCode)")
     }
   }
@@ -189,6 +195,7 @@ class Esp32BleClient(private val context: Context) {
   fun stopScan() {
     if (!isScanning) return
     isScanning = false
+    autoScanPending = false
     try {
       adapter?.bluetoothLeScanner?.stopScan(scanCallback)
     } catch (_: Exception) {
@@ -245,8 +252,13 @@ class Esp32BleClient(private val context: Context) {
     val label = if (reason != null) "$activeDeviceName (tự nối lại...)" else "$activeDeviceName..."
     _connectionState.value = EspConnectionState.Connecting(label)
     val task = Runnable {
-      if (!userDisconnected && autoReconnectEnabled && activeDeviceAddress.isNotBlank()) {
-        connectInternal(activeDeviceName, activeDeviceAddress)
+      if (!userDisconnected && autoReconnectEnabled && isBluetoothEnabled()) {
+        if (reconnectAttempt >= 2 && activeDeviceAddress.isNotBlank()) {
+          autoScanPending = true
+          startScan()
+        } else if (activeDeviceAddress.isNotBlank()) {
+          connectInternal(activeDeviceName, activeDeviceAddress)
+        }
       }
     }
     reconnectRunnable = task

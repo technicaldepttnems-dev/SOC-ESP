@@ -26,7 +26,8 @@ class MainActivity : ComponentActivity() {
     com.example.service.RepinavBubble.appVisible = true
     com.example.service.RepinavBubble.refresh(this)
     com.example.runtime.HudRuntime.init(applicationContext)
-    com.example.runtime.HudRuntime.ensureEspConnected()
+    com.example.runtime.HudRuntime.ensureGpsStartedIfPermitted(applicationContext)
+    com.example.runtime.HudRuntime.ensureEspConnected(force = true)
   }
 
   override fun onStop() {

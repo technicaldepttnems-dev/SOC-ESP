@@ -148,7 +148,8 @@ void loadSettings() {
     // Default REPINAV orientation = 90 deg (Landscape 320x240)
     settings.rotation = prefs.getUChar("rot", 1);
     settings.autoDim = prefs.getBool("autoDim", false);
-    settings.uiStyle = constrain((int)prefs.getUChar("uiStyle", 1), 0, 2);
+    // Always start in REPINAV mode (uiStyle = 1) on every power-up/reset
+    settings.uiStyle = 1;
     settings.voiceMuted = prefs.getBool("voiceMute", false);
     settings.bleEnabled = prefs.getBool("bleEn", true);
     settings.touchEnabled = prefs.getBool("touchEn", true);

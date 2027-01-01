@@ -1,9 +1,13 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -24,14 +28,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AltRoute
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.LocationCity
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SatelliteAlt
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tv
@@ -51,12 +53,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -136,7 +138,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   var fallbackLayer by remember { mutableStateOf(MapLayerMode.STREET) }
   var headingUp by remember { mutableStateOf(true) }
   var espOverlayOn by remember { mutableStateOf(true) }
-  var zoom by remember { mutableIntStateOf(15) }
+  val zoom = 18
   var followVehicle by remember { mutableStateOf(true) }
 
   var vectorData by remember { mutableStateOf(VectorTileData()) }
@@ -178,9 +180,31 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   var canvasSize by remember { mutableStateOf(IntSize(640, 480)) }
   val tileBitmaps = remember { mutableStateMapOf<TileKey, Bitmap>() }
 
+  val mapLocationPermLauncher = rememberLauncherForActivityResult(
+    ActivityResultContracts.RequestMultiplePermissions()
+  ) { result ->
+    val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+      result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+    if (granted) {
+      viewModel.gpsEngine.start()
+      followVehicle = true
+    }
+  }
+
   LaunchedEffect(Unit) {
     MapTileRepository.purgeStaleCartoCacheIfNeeded(context)
+    val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+      ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    if (hasLoc) {
+      viewModel.gpsEngine.start()
+    } else {
+      mapLocationPermLauncher.launch(
+        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+      )
+    }
     viewModel.bootstrapMapNav()
+    followVehicle = true
+    centerPoint = nav.vehiclePoint
   }
 
   // Keep camera synced smoothly to user/simulated vehicle when following or on recenter/destination change
@@ -192,7 +216,19 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
     if (nav.focus25dToken > 0) {
       vector25dMode = true
       headingUp = true
-      if (zoom < 15) zoom = 16
+    }
+  }
+  LaunchedEffect(gps.hasFix) {
+    if (gps.hasFix && !isSimulating) {
+      followVehicle = true
+      centerPoint = nav.vehiclePoint
+    }
+  }
+  LaunchedEffect(followVehicle, isSimulating) {
+    if (!followVehicle && !isSimulating) {
+      delay(6_000L)
+      followVehicle = true
+      centerPoint = nav.vehiclePoint
     }
   }
   LaunchedEffect(nav.vehiclePoint, followVehicle) {
@@ -603,7 +639,6 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               selected = vector25dMode,
               onClick = {
                 vector25dMode = true
-                if (zoom < 15) zoom = 16
               },
               shape = SegmentedButtonDefaults.itemShape(0, 2),
               icon = { Icon(Icons.Rounded.LocationCity, contentDescription = null, modifier = Modifier.size(16.dp)) },
@@ -659,23 +694,14 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               color = MaterialTheme.colorScheme.surfaceContainer,
               border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             ) {
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                  onClick = { zoom = (zoom - 1).coerceAtLeast(13) },
-                  enabled = zoom > 13,
-                  modifier = Modifier.testTag("map_zoom_out"),
-                ) {
-                  Icon(Icons.Rounded.Remove, contentDescription = "Thu nhỏ")
-                }
-                Text("Z$zoom", fontFamily = JetBrainsMonoFont, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                IconButton(
-                  onClick = { zoom = (zoom + 1).coerceAtMost(18) },
-                  enabled = zoom < 18,
-                  modifier = Modifier.testTag("map_zoom_in"),
-                ) {
-                  Icon(Icons.Rounded.Add, contentDescription = "Phóng to")
-                }
-              }
+              Text(
+                text = "Z$zoom",
+                fontFamily = JetBrainsMonoFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+              )
             }
             IconButton(
               onClick = {
@@ -734,7 +760,6 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 if (!isSimulating) {
                   vector25dMode = true
                   headingUp = true
-                  if (zoom < 15) zoom = 16
                 }
                 viewModel.toggleMapSimulation()
               },

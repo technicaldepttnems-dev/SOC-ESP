@@ -1,7 +1,10 @@
 package com.example.runtime
 
+import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.Manifest
 import android.net.ConnectivityManager
@@ -569,7 +572,24 @@ object HudRuntime {
       }
     }
 
+    runCatching {
+      appContext?.registerReceiver(
+        object : BroadcastReceiver() {
+          override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (intent?.action == BluetoothAdapter.ACTION_STATE_CHANGED) {
+              val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+              if (state == BluetoothAdapter.STATE_ON) {
+                ensureEspConnected(force = true)
+              }
+            }
+          }
+        },
+        IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+      )
+    }
     startPeriodicSync()
+    ensureGpsStartedIfPermitted(appContext)
+    ensureEspConnected(force = true)
   }
 
   private fun startPeriodicSync() {
@@ -599,11 +619,21 @@ object HudRuntime {
 
   private var lastAutoConnectMs = 0L
 
+  /** Tự động bật GPS nếu đã có quyền vị trí. */
+  fun ensureGpsStartedIfPermitted(context: Context? = appContext) {
+    if (!initialized || context == null) return
+    val hasLoc = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+      ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    if (hasLoc) {
+      runCatching { gpsEngine.start() }
+    }
+  }
+
   /** Tự nối ESP32 hub đã lưu (hoặc quét tìm) trừ khi người dùng đã chủ động ngắt. */
-  fun ensureEspConnected() {
+  fun ensureEspConnected(force: Boolean = false) {
     if (!initialized || otaBusy) return
     val now = System.currentTimeMillis()
-    if (now - lastAutoConnectMs < 15_000L) return
+    if (!force && now - lastAutoConnectMs < 8_000L) return
     lastAutoConnectMs = now
     bleClient.autoConnect()
   }
