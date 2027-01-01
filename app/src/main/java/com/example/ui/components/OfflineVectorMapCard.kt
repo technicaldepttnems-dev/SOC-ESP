@@ -17,8 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.OfflinePin
-import androidx.compose.material.icons.rounded.SdStorage
+import androidx.compose.material.icons.rounded.LocationCity
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -36,45 +35,53 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.map.DownloadProgress
-import com.example.map.MapLayerMode
-import com.example.map.OfflineCacheStats
-import com.example.map.OfflineRegionPreset
-import com.example.map.OfflineVietnamPresets
+import com.example.map.OfflineVectorPreset
+import com.example.map.OfflineVectorPresets
+import com.example.map.VectorCacheStats
+import com.example.map.VectorDownloadProgress
 import com.example.ui.theme.JetBrainsMonoFont
+import java.util.Locale
 
 @Composable
-fun OfflineMapManagerCard(
-  layerMode: MapLayerMode,
-  cacheStats: OfflineCacheStats,
-  progress: DownloadProgress,
+fun OfflineVectorMapCard(
+  cacheStats: VectorCacheStats,
+  progress: VectorDownloadProgress,
   statusNote: String?,
-  onDownloadPreset: (OfflineRegionPreset) -> Unit,
+  isVector25dActive: Boolean,
+  onEnableVector25d: () -> Unit,
+  onDownloadPreset: (OfflineVectorPreset) -> Unit,
   onCancelDownload: () -> Unit,
   onClearCache: () -> Unit,
-  isExportingSd: Boolean = false,
-  exportNote: String? = null,
-  onExportSdZip: () -> Unit = {},
 ) {
-  CockpitCard(borderColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)) {
+  CockpitCard(borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)) {
     SectionHeader(
-      title = "Tải offline bản đồ Việt Nam",
-      icon = Icons.Rounded.OfflinePin,
+      title = "Bản đồ Vector 2.5D Offline (trong APK)",
+      icon = Icons.Rounded.LocationCity,
       trailing = {
         StatusPill(
-          text = String.format(java.util.Locale.US, "%d ô • %.1f MB", cacheStats.tileCount, cacheStats.sizeMb),
-          color = MaterialTheme.colorScheme.secondary,
-          backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
-          contentDesc = "Dung lượng bản đồ offline đã lưu trong điện thoại",
+          text = String.format(Locale.US, "%d vùng • %.1f MB", cacheStats.cellCount, cacheStats.sizeMb),
+          color = MaterialTheme.colorScheme.primary,
+          backgroundColor = MaterialTheme.colorScheme.primaryContainer,
+          contentDesc = "Dung lượng bản đồ vector 2.5D đã tải trong máy",
         )
       },
     )
     Spacer(Modifier.height(6.dp))
     Text(
-      text = "Mọi ô bản đồ đã xem hoặc tải sẽ lưu thẳng trong máy (lớp hiện tại: ${layerMode.label}). Khi tắt mạng vẫn xem được bình thường.",
+      text = "Tải đường phố, tên đường tiếng Việt, sông ngòi, công viên và nhà 2.5D (OpenStreetMap) về lưu sẵn trong điện thoại. Khi dẫn đường sẽ hiển thị 2.5D mượt ngay cả khi không có mạng.",
       style = MaterialTheme.typography.bodySmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    if (cacheStats.cellCount > 0) {
+      Spacer(Modifier.height(6.dp))
+      Text(
+        text = "Đã lưu: ${cacheStats.roadCount} đoạn đường • ${cacheStats.buildingCount} tòa nhà 2.5D",
+        fontFamily = JetBrainsMonoFont,
+        fontSize = 11.sp,
+        color = MaterialTheme.colorScheme.secondary,
+        fontWeight = FontWeight.SemiBold,
+      )
+    }
     Spacer(Modifier.height(10.dp))
 
     if (progress.active) {
@@ -91,7 +98,7 @@ fun OfflineMapManagerCard(
             horizontalArrangement = Arrangement.SpaceBetween,
           ) {
             Text(
-              text = "Đang tải: ${progress.label}",
+              text = "Đang tải Vector 2.5D: ${progress.label}",
               style = MaterialTheme.typography.labelMedium,
               fontWeight = FontWeight.Bold,
               color = MaterialTheme.colorScheme.onSurface,
@@ -101,9 +108,9 @@ fun OfflineMapManagerCard(
             )
             IconButton(
               onClick = onCancelDownload,
-              modifier = Modifier.testTag("offline_download_cancel_btn"),
+              modifier = Modifier.testTag("vector_download_cancel_btn"),
             ) {
-              Icon(Icons.Rounded.Close, contentDescription = "Hủy tải bản đồ")
+              Icon(Icons.Rounded.Close, contentDescription = "Hủy tải vector")
             }
           }
           LinearProgressIndicator(
@@ -114,7 +121,7 @@ fun OfflineMapManagerCard(
           )
           Spacer(Modifier.height(4.dp))
           Text(
-            text = "${progress.done}/${progress.total} ô • Có sẵn: ${progress.skipped} • Lỗi: ${progress.failed}",
+            text = "${progress.done}/${progress.total} vùng • Có sẵn: ${progress.skipped} • Lỗi: ${progress.failed}",
             fontFamily = JetBrainsMonoFont,
             fontSize = 10.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -131,31 +138,30 @@ fun OfflineMapManagerCard(
       Spacer(Modifier.height(8.dp))
     }
 
-    // Highlighted whole-Vietnam overview download button
+    // Primary download action: current map area
     Button(
-      onClick = { onDownloadPreset(OfflineVietnamPresets.VIETNAM_OVERVIEW) },
+      onClick = { onDownloadPreset(OfflineVectorPresets.CURRENT_AREA) },
       enabled = !progress.active,
       modifier = Modifier
         .fillMaxWidth()
         .heightIn(min = 48.dp)
-        .testTag("download_vn_overview_btn"),
+        .testTag("download_vector_current_btn"),
     ) {
       Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
       Spacer(Modifier.width(8.dp))
-      Text("Tải toàn Việt Nam (Z5–Z9 • ${layerMode.label})", maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Text("Tải Vector 2.5D vùng đang xem (~2.7×2.7 km)", maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 
     Spacer(Modifier.height(8.dp))
 
-    // Current viewport + major Vietnamese cities (detailed street level Z13-Z16)
-    val detailPresets = listOf(
-      OfflineVietnamPresets.CURRENT_AREA,
-      OfflineVietnamPresets.HCMC,
-      OfflineVietnamPresets.HANOI,
-      OfflineVietnamPresets.DANANG,
-      OfflineVietnamPresets.CANTHO,
+    // Major Vietnamese city presets + Clear button
+    val cityPresets = listOf(
+      OfflineVectorPresets.HCMC,
+      OfflineVectorPresets.HANOI,
+      OfflineVectorPresets.DANANG,
+      OfflineVectorPresets.CANTHO,
     )
-    detailPresets.chunked(2).forEach { pair ->
+    cityPresets.chunked(2).forEach { pair ->
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -168,18 +174,18 @@ fun OfflineMapManagerCard(
             modifier = Modifier
               .weight(1f)
               .heightIn(min = 48.dp)
-              .testTag("download_preset_${preset.id}"),
+              .testTag("download_vector_${preset.id}"),
           ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
               Text(
-                text = preset.label.substringBefore(" ("),
+                text = preset.label,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
               Text(
-                text = "Z${preset.minZoom}–Z${preset.maxZoom}",
+                text = "Vector 2.5D",
                 fontFamily = JetBrainsMonoFont,
                 fontSize = 9.sp,
                 maxLines = 1,
@@ -187,54 +193,39 @@ fun OfflineMapManagerCard(
             }
           }
         }
-        if (pair.size == 1) {
-          OutlinedButton(
-            onClick = onClearCache,
-            enabled = !progress.active && cacheStats.tileCount > 0,
-            modifier = Modifier
-              .weight(1f)
-              .heightIn(min = 48.dp)
-              .testTag("clear_offline_map_btn"),
-          ) {
-            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(4.dp))
-            Text("Xóa cache", maxLines = 1)
-          }
-        }
       }
       Spacer(Modifier.height(6.dp))
     }
 
-    Spacer(Modifier.height(4.dp))
-    OutlinedButton(
-      onClick = onExportSdZip,
-      enabled = !progress.active && !isExportingSd && cacheStats.tileCount > 0,
-      modifier = Modifier
-        .fillMaxWidth()
-        .heightIn(min = 48.dp)
-        .testTag("export_sd_rgb565_zip_btn"),
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      Icon(Icons.Rounded.SdStorage, contentDescription = null, modifier = Modifier.size(18.dp))
-      Spacer(Modifier.width(8.dp))
-      Text(
-        text = if (isExportingSd) "Đang đóng gói RGB565..." else "Xuất ZIP thẻ SD (${layerMode.label} RGB565)",
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
+      FilledTonalButton(
+        onClick = onEnableVector25d,
+        enabled = !isVector25dActive,
+        modifier = Modifier
+          .weight(1f)
+          .heightIn(min = 48.dp)
+          .testTag("activate_vector_25d_btn"),
+      ) {
+        Text(
+          text = if (isVector25dActive) "Đang xem Vector 2.5D" else "Bật xem 2.5D ngay",
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      OutlinedButton(
+        onClick = onClearCache,
+        enabled = !progress.active && cacheStats.cellCount > 0,
+        modifier = Modifier
+          .heightIn(min = 48.dp)
+          .testTag("clear_vector_cache_btn"),
+      ) {
+        Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp))
+        Text("Xóa", maxLines = 1)
+      }
     }
-    if (!exportNote.isNullOrBlank()) {
-      Spacer(Modifier.height(6.dp))
-      Text(
-        text = exportNote,
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.primary,
-      )
-    }
-    Spacer(Modifier.height(6.dp))
-    Text(
-      text = "Giải nén thư mục tiles/ từ ZIP vào gốc thẻ MicroSD (FAT32) cắm vào khe SD của ESP32 CYD. Lưu ý: tắt cảm ứng (Touch OFF) vì thẻ SD và cảm ứng dùng chung VSPI.",
-      style = MaterialTheme.typography.labelSmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
   }
 }

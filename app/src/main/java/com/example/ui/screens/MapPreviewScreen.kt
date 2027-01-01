@@ -1,12 +1,11 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,19 +28,16 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AltRoute
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Explore
-import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.LocationCity
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SatelliteAlt
-import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,7 +48,6 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,18 +72,18 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.map.DownloadProgress
 import com.example.map.GeoPoint
-import com.example.map.HybridOverlayType
 import com.example.map.MapLayerMode
 import com.example.map.MapSearchRepository
 import com.example.map.MapTileRepository
-import com.example.map.OfflineCacheStats
 import com.example.map.PlaceSearchResult
 import com.example.map.RouteResult
 import com.example.map.RouteStep
-import com.example.map.SdMapExporter
 import com.example.map.TileKey
+import com.example.map.VectorCacheStats
+import com.example.map.VectorDownloadProgress
+import com.example.map.VectorMapRepository
+import com.example.map.VectorTileData
 import com.example.map.WebMercator
 import com.example.model.EspConnectionState
 import com.example.model.GofaIcons
@@ -100,11 +95,10 @@ import com.example.ui.components.GofaVectorSign
 import com.example.ui.components.GoogleMapsNavBar
 import com.example.ui.components.InteractiveMapCanvas
 import com.example.ui.components.MapSearchCard
-import com.example.ui.components.OfflineMapManagerCard
+import com.example.ui.components.OfflineVectorMapCard
 import com.example.ui.components.RouteStepsList
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
-import com.example.ui.components.WifiMapStreamCard
 import com.example.ui.components.formatArrivalClock
 import com.example.ui.components.formatGofaDistance
 import com.example.ui.theme.JetBrainsMonoFont
@@ -125,6 +119,14 @@ import kotlin.math.sin
 private val DEFAULT_CENTER = GeoPoint(lat = 10.7769, lon = 106.7009)
 private val DEFAULT_DEST = GeoPoint(lat = 10.7721, lon = 106.6983) // Chợ Bến Thành
 
+/**
+ * Clean pre-SD baseline Map screen rebuilt from scratch around Offline 2.5D Vector Maps.
+ * - Default mode: crisp offline 2.5D Vector (roads, Vietnamese street names, rivers, parks & extruded buildings).
+ * - Optional Satellite / 2D fallback tiles for areas without vector cache yet.
+ * - Destination search + Google Maps auto-link + automatic off-route rerouting (>35m).
+ * - Pure-BLE ESP32 turn-by-turn arrow & mini route curve sync (zero SD card, zero Wi-Fi Live).
+ * - Existing Google Maps notification sync & GOFA speed/camera alerts remain untouched.
+ */
 @Composable
 fun MapPreviewScreen(viewModel: MainViewModel) {
   val context = LocalContext.current
@@ -132,38 +134,25 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   val hud by viewModel.hudState.collectAsStateWithLifecycle()
   val bleState by viewModel.bleConnectionState.collectAsStateWithLifecycle()
   val espMapMode by viewModel.espMapMode.collectAsStateWithLifecycle()
-  val lastNonZeroEspMapMode by viewModel.lastNonZeroEspMapMode.collectAsStateWithLifecycle()
-  val appSettings by viewModel.settings.collectAsStateWithLifecycle()
-  val wifiMapConnState by viewModel.wifiMapConnState.collectAsStateWithLifecycle()
-  val wifiMapEspIp by viewModel.wifiMapEspIp.collectAsStateWithLifecycle()
-  val wifiMapFramesSent by viewModel.wifiMapFramesSent.collectAsStateWithLifecycle()
-  val wifiMapLastKb by viewModel.wifiMapLastKb.collectAsStateWithLifecycle()
-  val wifiMapLastError by viewModel.wifiMapLastError.collectAsStateWithLifecycle()
-  val wifiMapRssiDbm by viewModel.wifiMapRssiDbm.collectAsStateWithLifecycle()
-  val wifiMapHeapKb by viewModel.wifiMapHeapKb.collectAsStateWithLifecycle()
-  val wifiMapFwAckReceived by viewModel.wifiMapFwAckReceived.collectAsStateWithLifecycle()
   val bleConnected = bleState is EspConnectionState.Connected
   val scope = rememberCoroutineScope()
+  val focusManager = LocalFocusManager.current
 
-  var layerMode by remember { mutableStateOf(MapLayerMode.STREET) }
-  var headingUp by remember { mutableStateOf(false) }
+  // Default directly to Offline 2.5D Vector mode!
+  var vector25dMode by remember { mutableStateOf(true) }
+  var fallbackLayer by remember { mutableStateOf(MapLayerMode.STREET) }
+  var headingUp by remember { mutableStateOf(true) }
   var espOverlayOn by remember { mutableStateOf(true) }
   var zoom by remember { mutableIntStateOf(16) }
   var followVehicle by remember { mutableStateOf(true) }
+  var syncRouteToEsp by remember { mutableStateOf(false) }
 
-  var offlineStats by remember { mutableStateOf(OfflineCacheStats()) }
-  var downloadProgress by remember { mutableStateOf(DownloadProgress()) }
-  var downloadNote by remember { mutableStateOf<String?>(null) }
-  var downloadJob by remember { mutableStateOf<Job?>(null) }
-
-  var tileLoadingCount by remember { mutableIntStateOf(0) }
-  var tileFailedCount by remember { mutableIntStateOf(0) }
-  var tileRetryNonce by remember { mutableIntStateOf(0) }
-
-  LaunchedEffect(Unit) {
-    MapTileRepository.purgeStaleCartoCacheIfNeeded(context)
-    offlineStats = MapTileRepository.getOfflineStats(context)
-  }
+  var vectorData by remember { mutableStateOf(VectorTileData()) }
+  var vectorStats by remember { mutableStateOf(VectorCacheStats()) }
+  var vectorDownloadProgress by remember { mutableStateOf(VectorDownloadProgress()) }
+  var vectorDownloadNote by remember { mutableStateOf<String?>(null) }
+  var vectorDownloadJob by remember { mutableStateOf<Job?>(null) }
+  var vectorLoading by remember { mutableStateOf(false) }
 
   var centerPoint by remember { mutableStateOf(DEFAULT_CENTER) }
   var vehiclePoint by remember { mutableStateOf(DEFAULT_CENTER) }
@@ -172,7 +161,6 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   var isSimulating by remember { mutableStateOf(false) }
   var gpsBootstrapped by remember { mutableStateOf(false) }
 
-  val focusManager = LocalFocusManager.current
   var destination by remember { mutableStateOf<GeoPoint?>(DEFAULT_DEST) }
   var destinationLabel by remember { mutableStateOf<String?>("Chợ Bến Thành") }
   var activeRoute by remember { mutableStateOf<RouteResult?>(null) }
@@ -189,114 +177,110 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   var isSearching by remember { mutableStateOf(false) }
   var searchError by remember { mutableStateOf<String?>(null) }
   var searchJob by remember { mutableStateOf<Job?>(null) }
+  var autoLinkGoogleMaps by remember { mutableStateOf(false) }
 
   var canvasSize by remember { mutableStateOf(IntSize(640, 480)) }
   val tileBitmaps = remember { mutableStateMapOf<TileKey, Bitmap>() }
-  val overlayRoadBitmaps = remember { mutableStateMapOf<TileKey, Bitmap>() }
-  val overlayLabelBitmaps = remember { mutableStateMapOf<TileKey, Bitmap>() }
-  var syncRouteToEsp by remember { mutableStateOf(false) }
-  var sdMapMode by remember {
-    mutableIntStateOf(if (espMapMode == 5) 5 else 0)
-  } // 0=REPINAV (default), 1=Sat SD, 2=Street SD, 3=Sim Sat, 4=Sim Street, 5=Wi-Fi Live Satellite
-  LaunchedEffect(espMapMode) {
-    if (espMapMode == 5 && sdMapMode != 5) {
-      sdMapMode = 5
+
+  LaunchedEffect(Unit) {
+    MapTileRepository.purgeStaleCartoCacheIfNeeded(context)
+    vectorStats = VectorMapRepository.getCacheStats(context)
+  }
+
+  // Offline-first 2.5D vector loader (reads local disk instantly, fetches once if missing)
+  val vectorCell = remember(centerPoint) { VectorMapRepository.cellCoords(centerPoint) }
+  LaunchedEffect(vector25dMode, vectorCell, vectorStats.cellCount) {
+    val cached = VectorMapRepository.loadCachedAround(context, centerPoint, ringRadius = 1)
+    if (!cached.isEmpty) {
+      vectorData = cached
+    }
+    if (vector25dMode && cached.isEmpty) {
+      vectorLoading = true
+      val loaded = VectorMapRepository.fetchAround(context, centerPoint, ringRadius = 1)
+      vectorLoading = false
+      if (!loaded.isEmpty) {
+        vectorData = loaded
+        vectorStats = VectorMapRepository.getCacheStats(context)
+      }
     }
   }
-  var isExportingSd by remember { mutableStateOf(false) }
-  var exportSdNote by remember { mutableStateOf<String?>(null) }
 
-  val sdZipLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.CreateDocument("application/zip")
-  ) { uri ->
-    if (uri == null) return@rememberLauncherForActivityResult
-    scope.launch {
-      isExportingSd = true
-      exportSdNote = "Đang chuyển đổi ô ảnh sang RGB565..."
-      val res = SdMapExporter.exportCachedLayerToZip(context, uri, layerMode) { done, total ->
-        exportSdNote = "Đang đóng gói $done/$total ô (${layerMode.label})..."
+  // Fallback raster tiles (used smoothly when viewing 2D/Satellite OR while vector cell is still empty)
+  val needRasterTiles = !vector25dMode || vectorData.isEmpty
+  val centerTileFrac = WebMercator.latLonToTileFrac(centerPoint.lat, centerPoint.lon, zoom)
+  val tileRadiusX = remember(canvasSize.width, headingUp) {
+    val mult = if (headingUp) 1.42 else 1.0
+    val span = canvasSize.width.coerceAtLeast(320) * mult
+    ceil(span / (2.0 * WebMercator.TILE_SIZE)).toInt().coerceIn(1, 3) + 1
+  }
+  val tileRadiusY = remember(canvasSize.height, headingUp) {
+    val mult = if (headingUp) 1.42 else 1.0
+    val span = canvasSize.height.coerceAtLeast(240) * mult
+    ceil(span / (2.0 * WebMercator.TILE_SIZE)).toInt().coerceIn(1, 3) + 1
+  }
+
+  LaunchedEffect(
+    needRasterTiles,
+    fallbackLayer,
+    zoom,
+    floor(centerTileFrac.first).toInt(),
+    floor(centerTileFrac.second).toInt(),
+    tileRadiusX,
+    tileRadiusY,
+  ) {
+    if (!needRasterTiles) return@LaunchedEffect
+    val cx = floor(centerTileFrac.first).toInt()
+    val cy = floor(centerTileFrac.second).toInt()
+    val maxIdx = (1 shl zoom) - 1
+    val keys = ArrayList<Pair<Int, TileKey>>()
+    for (dy in -tileRadiusY..tileRadiusY) {
+      val ty = cy + dy
+      if (ty < 0 || ty > maxIdx) continue
+      for (dx in -tileRadiusX..tileRadiusX) {
+        val rawX = cx + dx
+        val tx = ((rawX % (maxIdx + 1)) + (maxIdx + 1)) % (maxIdx + 1)
+        keys.add((dx * dx + dy * dy) to TileKey(fallbackLayer, zoom, tx, ty))
       }
-      isExportingSd = false
-      exportSdNote = if (res.tileCount > 0) {
-        val mb = res.sizeBytes / (1024.0 * 1024.0)
-        String.format(Locale.US, "Đã xuất %d ô RGB565 (%.1f MB). Giải nén thư mục tiles/ vào gốc thẻ MicroSD!", res.tileCount, mb)
+    }
+    keys.sortBy { it.first }
+    for ((_, key) in keys) {
+      if (tileBitmaps.containsKey(key)) continue
+      MapTileRepository.getCached(key)?.let {
+        tileBitmaps[key] = it
+        continue
+      }
+      launch {
+        MapTileRepository.fetchTile(context, key)?.let { tileBitmaps[key] = it }
+      }
+    }
+  }
+
+  // Stream pure-BLE turn-by-turn arrow + Vietnamese street + mini route curve to ESP32 REPINAV
+  LaunchedEffect(syncRouteToEsp, activeRoute, isSimulating) {
+    if (!syncRouteToEsp || activeRoute == null) return@LaunchedEffect
+    while (syncRouteToEsp && activeRoute != null) {
+      val route = activeRoute ?: break
+      val stepInfo = pickUpcomingStep(route.steps, vehiclePoint, destinationLabel)
+      val miniPath = buildEspMiniPath(route.points, vehiclePoint, vehicleHeading)
+      val kmLeft = route.distanceMeters / 1000.0
+      val remainText = if (kmLeft >= 1.0) {
+        String.format(Locale.US, "%.1f km", kmLeft)
       } else {
-        "Chưa có ô ${layerMode.label} nào trong bộ nhớ đệm — hãy xem hoặc tải offline trước."
+        "${route.distanceMeters.roundToInt()} m"
       }
-    }
-  }
-
-  // Keep background Wi-Fi Live Map renderer synced with active route, layer, zoom & simulation
-  LaunchedEffect(activeRoute, destinationLabel, headingUp) {
-    viewModel.setSharedWifiMapRoute(activeRoute, destinationLabel, headingUp)
-  }
-  LaunchedEffect(layerMode, zoom) {
-    viewModel.setWifiMapView(if (layerMode == MapLayerMode.SATELLITE) 1 else 0, zoom)
-  }
-  LaunchedEffect(isSimulating, vehiclePoint, vehicleHeading, simSpeedKmh) {
-    if (isSimulating) {
-      viewModel.setSharedWifiSimState(vehiclePoint, vehicleHeading, simSpeedKmh)
-    } else {
-      viewModel.setSharedWifiSimState(null, null, null)
-    }
-  }
-
-  // Helper: stream smooth low-latency pos ticks + periodic route/turn heartbeats to ESP32 over BLE
-  LaunchedEffect(syncRouteToEsp, activeRoute, sdMapMode, isSimulating) {
-    val allowNoRouteSim = (sdMapMode == 3 || sdMapMode == 4)
-    if (!syncRouteToEsp || (activeRoute == null && !allowNoRouteSim)) {
-      return@LaunchedEffect
-    }
-    var tick = 0
-    while (syncRouteToEsp && (activeRoute != null || allowNoRouteSim)) {
-      val sendFull = (tick % 4 == 0)
-      if (sendFull) {
-        val route = activeRoute
-        val stepInfo = if (route != null) {
-          pickUpcomingStep(route.steps, vehiclePoint, destinationLabel)
-        } else {
-          UpcomingStepInfo(ManeuverType.STRAIGHT, 0, destinationLabel ?: "Mô phỏng bản đồ 2D")
-        }
-        val miniPath = if (route != null) {
-          buildEspMiniPath(route.points, vehiclePoint, vehicleHeading)
-        } else {
-          emptyList()
-        }
-        val kmLeft = ((route?.distanceMeters ?: 0.0) / 1000.0)
-        val remainText = when {
-          route == null -> "--"
-          kmLeft >= 1.0 -> String.format(Locale.US, "%.1f km", kmLeft)
-          else -> "${route.distanceMeters.roundToInt()} m"
-        }
-        val etaText = if (route != null) {
-          formatArrivalClock(route.durationSeconds)
-        } else {
-          "--:--"
-        }
-        viewModel.sendInAppRouteToEsp(
-          maneuver = stepInfo.maneuver,
-          distMeters = stepInfo.distMeters,
-          streetVn = stepInfo.streetVn,
-          etaText = etaText,
-          remainText = remainText,
-          miniPathFlatPx = miniPath,
-          lat = vehiclePoint.lat,
-          lon = vehiclePoint.lon,
-          headingDeg = vehicleHeading,
-          zoom = zoom,
-          sdMapMode = sdMapMode,
-        )
-      } else {
-        viewModel.sendEspPosOnly(
-          lat = vehiclePoint.lat,
-          lon = vehiclePoint.lon,
-          headingDeg = vehicleHeading,
-          zoom = zoom,
-          sdMapMode = sdMapMode,
-        )
-      }
-      tick++
-      delay(if (isSimulating) 450L else 850L)
+      val etaText = formatArrivalClock(route.durationSeconds)
+      viewModel.sendInAppRouteToEsp(
+        maneuver = stepInfo.maneuver,
+        distMeters = stepInfo.distMeters,
+        streetVn = stepInfo.streetVn,
+        etaText = etaText,
+        remainText = remainText,
+        miniPathFlatPx = miniPath,
+        lat = vehiclePoint.lat,
+        lon = vehiclePoint.lon,
+        headingDeg = vehicleHeading,
+      )
+      delay(if (isSimulating) 550L else 950L)
     }
   }
 
@@ -317,18 +301,15 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
       isSearching = false
       searchResults = found
       if (found.isEmpty()) {
-        searchError = "Không tìm thấy địa điểm khớp — bạn vẫn có thể bấm Mở Google Maps để tìm trực tiếp."
+        searchError = "Không tìm thấy địa điểm khớp — bấm nút Google Maps để mở trực tiếp."
       }
     }
   }
 
-  // Helper to fetch a route cleanly via free public OSRM API (auto-pushes to ESP32 when syncRouteToEsp is ON)
   fun requestRoute(from: GeoPoint, to: GeoPoint, reason: String, isReroute: Boolean = false) {
     isRouting = true
     routeStatus = reason
-    if (isReroute) {
-      lastAutoRerouteMs = System.currentTimeMillis()
-    }
+    if (isReroute) lastAutoRerouteMs = System.currentTimeMillis()
     scope.launch {
       val result = MapTileRepository.fetchRoute(from, to)
       isRouting = false
@@ -339,24 +320,20 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
         offRouteCount = 0
         if (isReroute) rerouteCount++
         val km = result.distanceMeters / 1000.0
-        val distLabel = if (km >= 1.0) {
-          String.format(Locale.US, "%.1f km", km)
-        } else {
-          "${result.distanceMeters.roundToInt()} m"
-        }
+        val distLabel = if (km >= 1.0) String.format(Locale.US, "%.1f km", km) else "${result.distanceMeters.roundToInt()} m"
         val min = (result.durationSeconds / 60.0).roundToInt().coerceAtLeast(1)
         routeStatus = if (isReroute) {
-          "Đã tự vẽ lại tuyến mới (lần $rerouteCount): $distLabel • ~$min phút"
+          "Đã tự chỉnh tuyến mới (lần $rerouteCount): $distLabel • ~$min phút"
         } else {
-          "Lộ trình OSRM: $distLabel • ~$min phút (chạm bản đồ để đổi điểm đến)"
+          "Lộ trình 2.5D: $distLabel • ~$min phút (chạm bản đồ để đổi điểm đến)"
         }
       } else {
-        routeStatus = "Chưa tải được tuyến OSRM — kiểm tra kết nối mạng"
+        routeStatus = "Chưa tải được tuyến đường — kiểm tra mạng hoặc mở Google Maps"
       }
     }
   }
 
-  // Bootstrap once from real GPS if available; otherwise fetch demo route Nguyễn Huệ -> Bến Thành
+  // Bootstrap once from real GPS or demo route Nguyễn Huệ -> Bến Thành
   LaunchedEffect(Unit) {
     val start = if (gps.hasFix && gps.latitude != null && gps.longitude != null) {
       gpsBootstrapped = true
@@ -368,17 +345,16 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
     } else {
       DEFAULT_CENTER
     }
-    val dest = destination ?: DEFAULT_DEST
     if (gpsBootstrapped) {
       val nearby = WebMercator.offsetMeters(start, northMeters = 650.0, eastMeters = 450.0)
       destination = nearby
       requestRoute(start, nearby, "Đang tính lộ trình từ GPS...")
     } else {
-      requestRoute(start, dest, "Đang tải lộ trình mẫu...")
+      requestRoute(start, DEFAULT_DEST, "Đang tải lộ trình mẫu...")
     }
   }
 
-  // Sync live phone GPS when not simulating + automatic off-route rerouting (35m threshold, 8s cooldown)
+  // Live phone GPS tracking + automatic off-route rerouting (>35m, 8s cooldown)
   LaunchedEffect(gps.latitude, gps.longitude, gps.headingDeg, gps.hasFix, isSimulating) {
     if (!isSimulating && gps.hasFix && gps.latitude != null && gps.longitude != null) {
       val pt = GeoPoint(gps.latitude!!, gps.longitude!!)
@@ -403,7 +379,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             requestRoute(
               from = pt,
               to = dest,
-              reason = "Lệch tuyến ${offDist.roundToInt()}m → đang tự vẽ lại lộ trình...",
+              reason = "Lệch tuyến ${offDist.roundToInt()}m → đang tự chỉnh lại tuyến...",
               isReroute = true,
             )
           }
@@ -414,7 +390,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
     }
   }
 
-  // Smooth simulated drive along the real OSRM polyline + automatic off-route reroute
+  // Smooth simulated drive along the active route + automatic off-route rerouting
   LaunchedEffect(isSimulating, activeRoute) {
     val route = activeRoute
     if (!isSimulating || route == null || route.points.size < 2) {
@@ -445,9 +421,10 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
       }
       val p1 = pts[nextIdx]
       val p2 = pts[(nextIdx + 1).coerceAtMost(pts.lastIndex)]
-      val curLat = p1.lat + (p2.lat - p1.lat) * nextProgress
-      val curLon = p1.lon + (p2.lon - p1.lon) * nextProgress
-      val newPos = GeoPoint(curLat, curLon)
+      val newPos = GeoPoint(
+        lat = p1.lat + (p2.lat - p1.lat) * nextProgress,
+        lon = p1.lon + (p2.lon - p1.lon) * nextProgress,
+      )
       vehicleHeading = WebMercator.bearingDegrees(p1, p2)
       vehiclePoint = newPos
       if (followVehicle) centerPoint = newPos
@@ -462,7 +439,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
           requestRoute(
             from = newPos,
             to = destination!!,
-            reason = "Lệch ${offDist.roundToInt()}m → đang tự vẽ lại lộ trình...",
+            reason = "Lệch ${offDist.roundToInt()}m → đang tự chỉnh lại tuyến...",
             isReroute = true,
           )
           break
@@ -473,106 +450,6 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
       delay(120L)
     }
   }
-
-  // Load visible map tiles asynchronously, center-outward, with live failure/loading feedback
-  val centerTileFrac = WebMercator.latLonToTileFrac(centerPoint.lat, centerPoint.lon, zoom)
-  val tileRadiusX = remember(canvasSize.width, headingUp) {
-    val mult = if (headingUp) 1.42 else 1.0
-    val span = canvasSize.width.coerceAtLeast(320) * mult
-    ceil(span / (2.0 * WebMercator.TILE_SIZE)).toInt().coerceIn(1, 3) + 1
-  }
-  val tileRadiusY = remember(canvasSize.height, headingUp) {
-    val mult = if (headingUp) 1.42 else 1.0
-    val span = canvasSize.height.coerceAtLeast(240) * mult
-    ceil(span / (2.0 * WebMercator.TILE_SIZE)).toInt().coerceIn(1, 3) + 1
-  }
-
-  LaunchedEffect(
-    layerMode,
-    zoom,
-    floor(centerTileFrac.first).toInt(),
-    floor(centerTileFrac.second).toInt(),
-    tileRadiusX,
-    tileRadiusY,
-    tileRetryNonce,
-  ) {
-    val cx = floor(centerTileFrac.first).toInt()
-    val cy = floor(centerTileFrac.second).toInt()
-    val maxIdx = (1 shl zoom) - 1
-
-    // Sort tiles closest to center first so visible road right under the vehicle pops in immediately
-    val keys = ArrayList<Pair<Int, TileKey>>()
-    for (dy in -tileRadiusY..tileRadiusY) {
-      val ty = cy + dy
-      if (ty < 0 || ty > maxIdx) continue
-      for (dx in -tileRadiusX..tileRadiusX) {
-        val rawX = cx + dx
-        val tx = ((rawX % (maxIdx + 1)) + (maxIdx + 1)) % (maxIdx + 1)
-        keys.add((dx * dx + dy * dy) to TileKey(layerMode, zoom, tx, ty))
-      }
-    }
-    keys.sortBy { it.first }
-
-    tileFailedCount = 0
-    var pending = 0
-    val toFetch = ArrayList<TileKey>()
-    for ((_, key) in keys) {
-      if (tileBitmaps.containsKey(key)) continue
-      MapTileRepository.getCached(key)?.let {
-        tileBitmaps[key] = it
-        continue
-      }
-      toFetch.add(key)
-    }
-    pending = toFetch.size
-    tileLoadingCount = pending
-    for (key in toFetch) {
-      launch {
-        val bmp = MapTileRepository.fetchTile(context, key)
-        if (bmp != null) {
-          tileBitmaps[key] = bmp
-        } else {
-          tileFailedCount++
-        }
-        pending = (pending - 1).coerceAtLeast(0)
-        tileLoadingCount = pending
-      }
-    }
-
-    // Load transparent hybrid roads & white street labels over Satellite mode (best-effort, non-blocking)
-    if (layerMode == MapLayerMode.SATELLITE) {
-      for ((_, key) in keys) {
-        if (!overlayRoadBitmaps.containsKey(key)) {
-          val cachedRoad = MapTileRepository.getCachedOverlay(HybridOverlayType.ROADS, key.z, key.x, key.y)
-          if (cachedRoad != null) {
-            overlayRoadBitmaps[key] = cachedRoad
-          } else {
-            launch {
-              MapTileRepository.fetchOverlayTile(context, HybridOverlayType.ROADS, key.z, key.x, key.y)?.let {
-                overlayRoadBitmaps[key] = it
-              }
-            }
-          }
-        }
-        if (!overlayLabelBitmaps.containsKey(key)) {
-          val cachedLbl = MapTileRepository.getCachedOverlay(HybridOverlayType.LABELS, key.z, key.x, key.y)
-          if (cachedLbl != null) {
-            overlayLabelBitmaps[key] = cachedLbl
-          } else {
-            launch {
-              MapTileRepository.fetchOverlayTile(context, HybridOverlayType.LABELS, key.z, key.x, key.y)?.let {
-                overlayLabelBitmaps[key] = it
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-
-  val est5 = remember(centerPoint.lat, zoom) { WebMercator.estimateOfflineRgb565(centerPoint.lat, zoom, 5) }
-  val est10 = remember(centerPoint.lat, zoom) { WebMercator.estimateOfflineRgb565(centerPoint.lat, zoom, 10) }
-  val est20 = remember(centerPoint.lat, zoom) { WebMercator.estimateOfflineRgb565(centerPoint.lat, zoom, 20) }
 
   Box(
     modifier = Modifier
@@ -596,26 +473,26 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "Bản đồ 2D & Vệ tinh",
+              text = "Vector Offline 2.5D",
               style = MaterialTheme.typography.headlineSmall,
               color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
-              text = "Tìm địa điểm tiếng Việt • Dẫn đường & Vẽ tuyến mini 2D lên ESP32",
+              text = "Tải bản đồ Vector 2.5D trong APK • Liên kết Google Maps & BLE REPINAV",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
           StatusPill(
-            text = if (syncRouteToEsp) "Đang gửi ESP32" else "Sẵn sàng ESP32",
-            color = if (syncRouteToEsp) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-            backgroundColor = if (syncRouteToEsp) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
-            contentDesc = "Trạng thái đồng bộ lộ trình sang ESP32",
+            text = if (vectorStats.cellCount > 0) "${vectorStats.cellCount} vùng offline" else "Chưa tải vùng",
+            color = if (vectorStats.cellCount > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+            backgroundColor = if (vectorStats.cellCount > 0) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
+            contentDesc = "Trạng thái dữ liệu bản đồ vector 2.5D offline",
           )
         }
       }
 
-      // Destination Search & Google Maps Link Route Fetcher (stays inside APK)
+      // Destination Search & Google Maps Auto-Link
       item {
         MapSearchCard(
           query = searchQuery,
@@ -641,16 +518,27 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             searchError = null
             destination = item.point
             destinationLabel = item.name
-            followVehicle = false
+            followVehicle = true
             centerPoint = item.point
-            if (zoom < 14) zoom = 15
+            vector25dMode = true
+            headingUp = true
+            if (zoom < 15) zoom = 16
             requestRoute(vehiclePoint, item.point, "Đang lấy đường đi đến ${item.name}...")
+            if (autoLinkGoogleMaps) {
+              launchGoogleMapsNavigation(context, item.point, item.name)
+            }
           },
           onFetchRouteFromInput = {
             focusManager.clearFocus()
             val raw = searchQuery.trim()
             if (raw.isEmpty() && destination != null) {
+              vector25dMode = true
+              headingUp = true
+              if (zoom < 15) zoom = 16
               requestRoute(vehiclePoint, destination!!, "Đang tính lại đường đi đến ${destinationLabel ?: "điểm đến"}...")
+              if (autoLinkGoogleMaps) {
+                launchGoogleMapsNavigation(context, destination, destinationLabel)
+              }
             } else if (raw.length >= 2) {
               searchJob?.cancel()
               searchJob = scope.launch {
@@ -665,16 +553,46 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                   searchQuery = target.name
                   destination = target.point
                   destinationLabel = target.name
-                  followVehicle = false
+                  followVehicle = true
                   centerPoint = target.point
-                  if (zoom < 14) zoom = 15
+                  vector25dMode = true
+                  headingUp = true
+                  if (zoom < 15) zoom = 16
                   requestRoute(vehiclePoint, target.point, "Đang lấy đường đi đến ${target.name}...")
+                  if (autoLinkGoogleMaps) {
+                    launchGoogleMapsNavigation(context, target.point, target.name)
+                  }
                 } else {
-                  searchError = "Không lấy được tọa độ từ nội dung này. Hãy thử dán link Google Maps đầy đủ hoặc gõ tên đường/quận rõ hơn."
+                  searchError = "Không lấy được tọa độ — bấm Google Maps để mở trực tiếp."
                 }
               }
             }
           },
+          onOpenGoogleMapsNav = {
+            focusManager.clearFocus()
+            val raw = searchQuery.trim()
+            val currentDest = destination
+            if (currentDest != null && (raw.isEmpty() || raw.equals(destinationLabel, ignoreCase = true))) {
+              launchGoogleMapsNavigation(context, currentDest, destinationLabel)
+            } else if (raw.length >= 2) {
+              scope.launch {
+                val found = MapSearchRepository.searchPlaces(raw, vehiclePoint)
+                if (found.isNotEmpty()) {
+                  val target = found.first()
+                  destination = target.point
+                  destinationLabel = target.name
+                  vector25dMode = true
+                  headingUp = true
+                  requestRoute(vehiclePoint, target.point, "Đang vẽ tuyến đến ${target.name}...")
+                  launchGoogleMapsNavigation(context, target.point, target.name)
+                } else {
+                  launchGoogleMapsNavigation(context, null, raw)
+                }
+              }
+            }
+          },
+          autoLinkGoogleMaps = autoLinkGoogleMaps,
+          onToggleAutoLinkGoogleMaps = { autoLinkGoogleMaps = it },
           onClearQuery = {
             searchJob?.cancel()
             searchQuery = ""
@@ -684,13 +602,9 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
         )
       }
 
-      // Interactive 2D Street / Satellite Map Card
+      // Main Interactive Offline 2.5D Vector Canvas
       item {
-        val aspectMod = if (espOverlayOn) {
-          Modifier.aspectRatio(4f / 3f)
-        } else {
-          Modifier.height(360.dp)
-        }
+        val aspectMod = if (espOverlayOn) Modifier.aspectRatio(4f / 3f) else Modifier.height(380.dp)
         Surface(
           shape = RoundedCornerShape(20.dp),
           border = BorderStroke(
@@ -709,11 +623,11 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
           ) {
             InteractiveMapCanvas(
               modifier = Modifier.fillMaxSize(),
-              layerMode = layerMode,
-              is3DMode = false,
-              pitchDeg = 0f,
+              layerMode = fallbackLayer,
+              is3DMode = vector25dMode,
+              pitchDeg = if (vector25dMode) 50f else 0f,
               headingUp = headingUp,
-              showBuildings3D = false,
+              showBuildings3D = vector25dMode,
               centerPoint = centerPoint,
               vehiclePoint = vehiclePoint,
               vehicleHeading = vehicleHeading,
@@ -722,9 +636,9 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               destination = destination,
               activeRoute = activeRoute,
               tileBitmaps = tileBitmaps,
-              overlayRoadBitmaps = overlayRoadBitmaps,
-              overlayLabelBitmaps = overlayLabelBitmaps,
-              buildings = emptyList(),
+              buildings = if (vector25dMode) vectorData.buildings else emptyList(),
+              vectorMode25D = vector25dMode,
+              vectorData = if (vector25dMode) vectorData else null,
               tileRadiusX = tileRadiusX,
               tileRadiusY = tileRadiusY,
               onSizeChanged = { canvasSize = it },
@@ -735,125 +649,71 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               onTapGround = { tapped ->
                 destination = tapped
                 destinationLabel = String.format(Locale.US, "%.4f, %.4f", tapped.lat, tapped.lon)
-                requestRoute(vehiclePoint, tapped, "Đang tính lộ trình OSRM...")
+                requestRoute(vehiclePoint, tapped, "Đang tính lộ trình mới...")
               },
             )
 
-            // Live rerouting / tile loading / retry status pill
-            if (isRouting || tileFailedCount > 0 || tileLoadingCount > 0) {
-              val isError = !isRouting && tileFailedCount > 0 && tileLoadingCount == 0
-              val bgCol = when {
-                isRouting -> Color(0xDD0369A1)
-                isError -> Color(0xDD991B1B)
-                else -> Color(0xBB0F172A)
-              }
+            // Live routing / vector loading badge
+            if (isRouting || vectorLoading) {
               Surface(
                 shape = RoundedCornerShape(50),
-                color = bgCol,
+                color = if (isRouting) Color(0xDD0369A1) else Color(0xCC0F172A),
                 modifier = Modifier
                   .align(Alignment.TopCenter)
                   .padding(top = 8.dp)
-                  .minimumInteractiveComponentSize()
-                  .clickable(enabled = isError) { tileRetryNonce++ }
                   .testTag("map_tile_status_pill"),
               ) {
                 Row(
                   verticalAlignment = Alignment.CenterVertically,
                   modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                  if (isRouting) {
-                    Icon(
-                      imageVector = Icons.Rounded.AltRoute,
-                      contentDescription = "Đang tự vẽ lại tuyến",
-                      tint = Color.White,
-                      modifier = Modifier.size(13.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                      text = "Đang tự vẽ lại tuyến...",
-                      fontSize = 10.sp,
-                      color = Color.White,
-                      fontWeight = FontWeight.SemiBold,
-                    )
-                  } else if (isError) {
-                    Icon(
-                      imageVector = Icons.Rounded.Refresh,
-                      contentDescription = "Thử tải lại bản đồ",
-                      tint = Color.White,
-                      modifier = Modifier.size(13.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                      text = "Lỗi $tileFailedCount ô • Chạm để thử lại",
-                      fontSize = 10.sp,
-                      color = Color.White,
-                      fontWeight = FontWeight.Medium,
-                    )
-                  } else {
-                    Text(
-                      text = "Đang tải $tileLoadingCount ô...",
-                      fontSize = 10.sp,
-                      color = Color.White,
-                    )
-                  }
+                  Text(
+                    text = if (isRouting) "Đang tự chỉnh tuyến..." else "Đang tải Vector 2.5D...",
+                    fontSize = 10.sp,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                  )
                 }
               }
             }
 
-            // Optional ESP32 CYD 320x240 HUD preview overlay powered by LIVE GOFA + GPS data
+            // Live GOFA + Google Maps HUD overlay
             if (espOverlayOn) {
               val displaySpeed = if (isSimulating) simSpeedKmh else hud.speedValue
               val displayLimit = hud.speedLimit
               val overSpeed = displayLimit > 0 && displaySpeed > displayLimit
               val limitIconId = GofaIcons.speedIcon(displayLimit)
 
-              // Live GOFA cameras (max 2, left stack)
               val liveCameras = remember(hud.leftCameras, hud.camIcon, hud.cameraDistanceMeters) {
-                if (hud.leftCameras.isNotEmpty()) {
-                  hud.leftCameras.take(2)
-                } else if (hud.camIcon >= 0) {
-                  listOf(GofaSimBadge(hud.camIcon, hud.cameraDistanceMeters))
-                } else {
-                  emptyList()
-                }
+                if (hud.leftCameras.isNotEmpty()) hud.leftCameras.take(2)
+                else if (hud.camIcon >= 0) listOf(GofaSimBadge(hud.camIcon, hud.cameraDistanceMeters))
+                else emptyList()
               }
-
-              // Live GOFA road warning signs (max 3, right stack)
               val liveSigns = remember(hud.rightSigns, hud.signIcon, hud.signDistanceMeters) {
-                if (hud.rightSigns.isNotEmpty()) {
-                  hud.rightSigns.take(3)
-                } else if (hud.signIcon >= 0) {
-                  listOf(GofaSimBadge(hud.signIcon, hud.signDistanceMeters))
-                } else {
-                  emptyList()
-                }
+                if (hud.rightSigns.isNotEmpty()) hud.rightSigns.take(3)
+                else if (hud.signIcon >= 0) listOf(GofaSimBadge(hud.signIcon, hud.signDistanceMeters))
+                else emptyList()
               }
 
-              // Top-left: Real GOFA speed limit sign (large crisp circle, zero outer box)
+              // Top-left: GOFA speed limit sign
               if (limitIconId >= 0) {
                 Box(modifier = Modifier.align(Alignment.TopStart).padding(10.dp)) {
-                  GofaVectorSign(id = limitIconId, size = 70.dp)
+                  GofaVectorSign(id = limitIconId, size = 68.dp)
                 }
               } else {
                 Surface(
                   shape = RoundedCornerShape(50),
                   color = Color(0xCC0F172A),
                   border = BorderStroke(2.dp, Color(0x99FFFFFF)),
-                  modifier = Modifier.align(Alignment.TopStart).padding(10.dp).size(50.dp),
+                  modifier = Modifier.align(Alignment.TopStart).padding(10.dp).size(48.dp),
                 ) {
                   Box(contentAlignment = Alignment.Center) {
-                    Text(
-                      text = "--",
-                      fontFamily = SpaceGroteskFont,
-                      fontWeight = FontWeight.Bold,
-                      fontSize = 18.sp,
-                      color = Color.White,
-                    )
+                    Text("--", fontFamily = SpaceGroteskFont, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color.White)
                   }
                 }
               }
 
-              // Top-right: Live speed badge (turns red when exceeding GOFA speed limit)
+              // Top-right: Live speed badge
               Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = if (overSpeed) Color(0xE6B91C1C) else Color(0xCC062C36),
@@ -885,7 +745,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 }
               }
 
-              // Bottom-left: Live GOFA camera alerts (up to 2) positioned cleanly above Google Maps bar
+              // Bottom-left: GOFA cameras
               if (liveCameras.isNotEmpty()) {
                 Column(
                   modifier = Modifier.align(Alignment.BottomStart).padding(start = 10.dp, bottom = 64.dp),
@@ -896,10 +756,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                       GofaVectorSign(id = badge.iconId, size = 38.dp)
                       if (badge.distanceMeters > 0) {
-                        Surface(
-                          shape = RoundedCornerShape(6.dp),
-                          color = Color(0xDD0F172A),
-                        ) {
+                        Surface(shape = RoundedCornerShape(6.dp), color = Color(0xDD0F172A)) {
                           Text(
                             text = formatGofaDistance(badge.distanceMeters),
                             fontFamily = JetBrainsMonoFont,
@@ -915,7 +772,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 }
               }
 
-              // Right-center: Live GOFA road signs (up to 3) with exact distances
+              // Right-center: GOFA warning signs
               if (liveSigns.isNotEmpty()) {
                 Column(
                   modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp, top = 12.dp, bottom = 52.dp),
@@ -926,10 +783,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                       GofaVectorSign(id = badge.iconId, size = 36.dp)
                       if (badge.distanceMeters > 0) {
-                        Surface(
-                          shape = RoundedCornerShape(6.dp),
-                          color = Color(0xDD0F172A),
-                        ) {
+                        Surface(shape = RoundedCornerShape(6.dp), color = Color(0xDD0F172A)) {
                           Text(
                             text = formatGofaDistance(badge.distanceMeters),
                             fontFamily = JetBrainsMonoFont,
@@ -945,22 +799,13 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 }
               }
 
-              // Google Maps-style deep teal bottom navigation bar
               val upcomingStep = remember(activeRoute, vehiclePoint, destinationLabel, hud.maneuver, hud.distanceValue, hud.distanceUnit, hud.streetLabel) {
                 val r = activeRoute
                 if (r != null) {
                   pickUpcomingStep(r.steps, vehiclePoint, destinationLabel)
                 } else {
-                  val hudMeters = if (hud.distanceUnit.equals("km", ignoreCase = true)) {
-                    hud.distanceValue * 1000
-                  } else {
-                    hud.distanceValue
-                  }
-                  UpcomingStepInfo(
-                    maneuver = hud.maneuver,
-                    distMeters = hudMeters,
-                    streetVn = hud.streetLabel,
-                  )
+                  val hudMeters = if (hud.distanceUnit.equals("km", ignoreCase = true)) hud.distanceValue * 1000 else hud.distanceValue
+                  UpcomingStepInfo(hud.maneuver, hudMeters, hud.streetLabel)
                 }
               }
               val barEtaText = remember(activeRoute, hud.etaText) {
@@ -976,7 +821,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               )
             }
 
-            // Attribution chip (placed above teal bar when HUD overlay is visible)
+            // Attribution chip
             Surface(
               shape = RoundedCornerShape(6.dp),
               color = Color.Black.copy(alpha = 0.52f),
@@ -985,7 +830,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 .padding(end = 6.dp, bottom = if (espOverlayOn) 60.dp else 6.dp),
             ) {
               Text(
-                text = if (layerMode == MapLayerMode.SATELLITE) "© Esri" else "© Esri / OSM",
+                text = if (vector25dMode) "© OpenStreetMap Vector" else "© Esri / OSM",
                 fontSize = 9.sp,
                 color = Color.White,
                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
@@ -995,42 +840,51 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
         }
       }
 
-      // Layer (2D Street / Satellite) & Orientation Switchers
+      // Clean Mode Selector: Vector 2.5D (default) | Vệ tinh | Hướng Bắc / Xoay theo xe
       item {
         CockpitCard {
           SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            MapLayerMode.entries.forEachIndexed { idx, mode ->
-              SegmentedButton(
-                selected = layerMode == mode,
-                onClick = { layerMode = mode },
-                shape = SegmentedButtonDefaults.itemShape(idx, MapLayerMode.entries.size),
-                icon = {
-                  val icon = if (mode == MapLayerMode.SATELLITE) Icons.Rounded.SatelliteAlt else Icons.Rounded.Layers
-                  Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-                },
-                modifier = Modifier.heightIn(min = 48.dp).testTag("map_layer_${mode.folder}"),
-              ) {
-                Text(mode.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-              }
+            SegmentedButton(
+              selected = vector25dMode,
+              onClick = {
+                vector25dMode = true
+                if (zoom < 15) zoom = 16
+              },
+              shape = SegmentedButtonDefaults.itemShape(0, 2),
+              icon = { Icon(Icons.Rounded.LocationCity, contentDescription = null, modifier = Modifier.size(16.dp)) },
+              modifier = Modifier.heightIn(min = 48.dp).testTag("map_layer_vec25d"),
+            ) {
+              Text("Vector 2.5D", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            SegmentedButton(
+              selected = !vector25dMode && fallbackLayer == MapLayerMode.SATELLITE,
+              onClick = {
+                vector25dMode = false
+                fallbackLayer = MapLayerMode.SATELLITE
+              },
+              shape = SegmentedButtonDefaults.itemShape(1, 2),
+              icon = { Icon(Icons.Rounded.SatelliteAlt, contentDescription = null, modifier = Modifier.size(16.dp)) },
+              modifier = Modifier.heightIn(min = 48.dp).testTag("map_layer_sat"),
+            ) {
+              Text("Vệ tinh", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
           }
 
           Spacer(Modifier.height(10.dp))
           SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            listOf(false to "Hướng Bắc (nét nhất)", true to "Xoay theo xe").forEachIndexed { idx, (hUp, label) ->
+            listOf(true to "Xoay theo xe", false to "Hướng Bắc").forEachIndexed { idx, (hUp, label) ->
               SegmentedButton(
                 selected = headingUp == hUp,
                 onClick = { headingUp = hUp },
                 shape = SegmentedButtonDefaults.itemShape(idx, 2),
-                icon = {
-                  Icon(Icons.Rounded.Explore, contentDescription = null, modifier = Modifier.size(16.dp))
-                },
+                icon = { Icon(Icons.Rounded.Explore, contentDescription = null, modifier = Modifier.size(16.dp)) },
                 modifier = Modifier.heightIn(min = 48.dp).testTag("map_orient_$idx"),
               ) {
                 Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
             }
           }
+
           Spacer(Modifier.height(10.dp))
           Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1043,7 +897,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             ) {
               Icon(Icons.Rounded.Tv, contentDescription = null, modifier = Modifier.size(16.dp))
               Spacer(Modifier.width(6.dp))
-              Text(if (espOverlayOn) "Khung 320×240" else "Khung rộng", maxLines = 1)
+              Text(if (espOverlayOn) "Khung HUD" else "Khung rộng", maxLines = 1)
             }
             Surface(
               shape = RoundedCornerShape(12.dp),
@@ -1052,18 +906,13 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             ) {
               Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
-                  onClick = { zoom = (zoom - 1).coerceAtLeast(5) },
-                  enabled = zoom > 5,
+                  onClick = { zoom = (zoom - 1).coerceAtLeast(13) },
+                  enabled = zoom > 13,
                   modifier = Modifier.testTag("map_zoom_out"),
                 ) {
                   Icon(Icons.Rounded.Remove, contentDescription = "Thu nhỏ")
                 }
-                Text(
-                  text = "Z$zoom",
-                  fontFamily = JetBrainsMonoFont,
-                  fontWeight = FontWeight.Bold,
-                  fontSize = 12.sp,
-                )
+                Text("Z$zoom", fontFamily = JetBrainsMonoFont, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 IconButton(
                   onClick = { zoom = (zoom + 1).coerceAtMost(18) },
                   enabled = zoom < 18,
@@ -1090,10 +939,10 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
         }
       }
 
-      // Live OSRM Routing & Auto-Reroute Demo Card
+      // Navigation Simulation, Auto-Reroute Test & Pure-BLE ESP32 Route Sync
       item {
         CockpitCard {
-          SectionHeader(title = "Dẫn đường & Tự tính lại lộ trình", icon = Icons.Rounded.AltRoute)
+          SectionHeader(title = "Dẫn đường 2.5D & Tự chỉnh lại tuyến", icon = Icons.Rounded.AltRoute)
           Spacer(Modifier.height(6.dp))
           Text(
             text = routeStatus,
@@ -1108,9 +957,14 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             Button(
               onClick = {
                 if (!isSimulating && activeRoute == null && destination != null) {
-                  requestRoute(vehiclePoint, destination!!, "Đang tính lộ trình OSRM...")
+                  requestRoute(vehiclePoint, destination!!, "Đang tính lộ trình...")
                 }
                 followVehicle = true
+                if (!isSimulating) {
+                  vector25dMode = true
+                  headingUp = true
+                  if (zoom < 15) zoom = 16
+                }
                 isSimulating = !isSimulating
               },
               enabled = activeRoute != null,
@@ -1134,7 +988,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 vehiclePoint = deviated
                 centerPoint = deviated
                 followVehicle = true
-                requestRoute(deviated, targetDest, "Đã lệch tuyến ~100m → đang tự vẽ lại lộ trình...", isReroute = true)
+                requestRoute(deviated, targetDest, "Đã lệch tuyến ~100m → đang tự chỉnh lại tuyến...", isReroute = true)
               },
               enabled = destination != null && !isRouting,
               modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("map_offroute_btn"),
@@ -1153,7 +1007,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                   syncRouteToEsp = false
                   viewModel.stopInAppRouteToEsp()
                 }
-                routeStatus = "Chạm vào bất kỳ điểm nào trên bản đồ để tạo tuyến mới"
+                routeStatus = "Chạm bất kỳ điểm nào trên bản đồ để tạo tuyến mới"
               },
               modifier = Modifier.heightIn(min = 48.dp).testTag("map_clear_route_btn"),
             ) {
@@ -1161,7 +1015,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             }
           }
 
-          // Toggle to push live turn-by-turn arrow + Vietnamese street + mini 2D road curve to ESP32
+          // Pure-BLE sync to ESP32 REPINAV (turn arrows, Vietnamese street name & mini route curve)
           Spacer(Modifier.height(10.dp))
           Surface(
             shape = RoundedCornerShape(12.dp),
@@ -1179,13 +1033,13 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             ) {
               Column(modifier = Modifier.weight(1f)) {
                 Text(
-                  text = "Gửi chỉ đường & tuyến 2D sang ESP32",
+                  text = "Gửi mũi tên & đường mini sang ESP32 (BLE)",
                   style = MaterialTheme.typography.bodyMedium,
                   fontWeight = FontWeight.SemiBold,
                   color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                  text = if (syncRouteToEsp) "Đang gửi mũi tên rẽ, tên đường tiếng Việt & đường vẽ mini" else "Bật khi muốn hiển thị trực tiếp lên màn CYD (song song GOFA)",
+                  text = if (syncRouteToEsp) "Đang gửi chỉ đường BLE sang REPINAV (song song GOFA)" else "Chỉ dùng Bluetooth — không cần thẻ SD hay Wi-Fi",
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1206,228 +1060,66 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
           EspQuickControlsRow(
             espMapMode = espMapMode,
             bleConnected = bleConnected,
-            onToggleMapRepinav = {
-              if (espMapMode > 0) {
-                syncRouteToEsp = false
-                viewModel.switchEspDisplayToRepinav()
-              } else {
-                val target = if (sdMapMode > 0) sdMapMode else lastNonZeroEspMapMode
-                sdMapMode = target
-                syncRouteToEsp = true
-                viewModel.switchEspDisplayToMap(
-                  mode = target,
-                  lat = vehiclePoint.lat,
-                  lon = vehiclePoint.lon,
-                  headingDeg = vehicleHeading,
-                  zoom = zoom,
-                )
-              }
-            },
+            onToggleMapRepinav = viewModel::toggleEspMapRepinav,
             onConfirmResetEsp = viewModel::rebootEsp32,
-            toggleTestTag = "map_toggle_map_repinav_btn",
+            toggleTestTag = "map_toggle_repinav_classic_btn",
             resetTestTag = "map_reset_esp_btn",
           )
 
-          AnimatedVisibility(visible = syncRouteToEsp) {
-            Column(
-              modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-              verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                listOf(0 to "Tắt bản đồ", 1 to "Vệ tinh SD", 2 to "Đường phố SD").forEach { (mode, lbl) ->
-                  FilterChip(
-                    selected = sdMapMode == mode,
-                    onClick = { sdMapMode = mode },
-                    label = { Text(lbl, maxLines = 1, fontSize = 11.sp) },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("esp_sd_mode_$mode"),
-                  )
-                }
-              }
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-              ) {
-                listOf(3 to "Mô phỏng Vệ tinh", 4 to "Mô phỏng Đường phố", 5 to "Wi-Fi Live").forEach { (mode, lbl) ->
-                  FilterChip(
-                    selected = sdMapMode == mode,
-                    onClick = {
-                      sdMapMode = mode
-                      if (mode == 5) {
-                        layerMode = MapLayerMode.SATELLITE
-                        viewModel.setWifiMapView(1, zoom)
-                        viewModel.setSharedWifiMapRoute(activeRoute, destinationLabel, headingUp)
-                        if (appSettings.wifiMapSsid.isNotBlank()) {
-                          viewModel.configureWifiMap(true, appSettings.wifiMapSsid, appSettings.wifiMapPassword)
-                        } else {
-                          viewModel.switchEspDisplayToMap(
-                            mode = 5,
-                            lat = vehiclePoint.lat,
-                            lon = vehiclePoint.lon,
-                            headingDeg = vehicleHeading,
-                            zoom = zoom,
-                          )
-                        }
-                      }
-                    },
-                    label = { Text(lbl, maxLines = 1, fontSize = 11.sp) },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("esp_sd_mode_$mode"),
-                  )
-                }
-              }
-              Text(
-                text = "Mặc định ESP32 là REPINAV. Bấm Wi-Fi Live để chuyển sang bản đồ vệ tinh không cần thẻ SD.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          }
-
-          // Expandable Vietnamese turn-by-turn directions directly inside the APK
           activeRoute?.let { route ->
             RouteStepsList(steps = route.steps)
           }
         }
       }
 
-      // Cardless Wi-Fi Live Map (320x240 JPEG over Mobile Hotspot, works with screen OFF in pocket!)
+      // Offline 2.5D Vector Map Downloader Card (main offline storage manager)
       item {
-        WifiMapStreamCard(
-          enabled = appSettings.wifiMapEnabled,
-          savedSsid = appSettings.wifiMapSsid,
-          savedPassword = appSettings.wifiMapPassword,
-          connState = wifiMapConnState,
-          espIp = wifiMapEspIp,
-          framesSent = wifiMapFramesSent,
-          lastKb = wifiMapLastKb,
-          rssiDbm = wifiMapRssiDbm,
-          heapKb = wifiMapHeapKb,
-          fwAckReceived = wifiMapFwAckReceived,
-          lastError = wifiMapLastError,
-          bleConnected = bleConnected,
-          onSaveAndToggle = { en, ssid, pw ->
-            if (en) {
-              sdMapMode = 5
-              layerMode = MapLayerMode.SATELLITE
-              viewModel.setWifiMapView(1, zoom)
-              viewModel.setSharedWifiMapRoute(activeRoute, destinationLabel, headingUp)
-            } else if (sdMapMode == 5) {
-              sdMapMode = 0
-            }
-            viewModel.configureWifiMap(en, ssid, pw)
+        OfflineVectorMapCard(
+          cacheStats = vectorStats,
+          progress = vectorDownloadProgress,
+          statusNote = vectorDownloadNote,
+          isVector25dActive = vector25dMode,
+          onEnableVector25d = {
+            vector25dMode = true
+            if (zoom < 15) zoom = 16
           },
-          onRefreshStatus = viewModel::refreshWifiMapStatus,
-          onSetManualIp = viewModel::setWifiMapManualIp,
-        )
-      }
-
-      // Offline Vietnam & City Map Downloader Card
-      item {
-        OfflineMapManagerCard(
-          layerMode = layerMode,
-          cacheStats = offlineStats,
-          progress = downloadProgress,
-          statusNote = downloadNote,
           onDownloadPreset = { preset ->
-            downloadJob?.cancel()
-            downloadNote = null
-            preset.previewCenter?.let { target ->
+            vectorDownloadJob?.cancel()
+            vectorDownloadNote = null
+            preset.center?.let { target ->
               followVehicle = false
               centerPoint = target
-              zoom = if (preset.id == "vn_overview") 6 else 15
+              if (zoom < 15) zoom = 16
             }
-            downloadJob = scope.launch {
+            vectorDownloadJob = scope.launch {
               try {
-                val res = MapTileRepository.downloadRegion(
+                val res = VectorMapRepository.downloadPreset(
                   context = context,
-                  layer = layerMode,
                   preset = preset,
                   centerFallback = centerPoint,
                 ) { prog ->
-                  downloadProgress = prog
+                  vectorDownloadProgress = prog
                 }
-                offlineStats = MapTileRepository.getOfflineStats(context)
-                downloadNote = "Đã xong ${res.label}: ${res.done - res.failed}/${res.total} ô (${res.skipped} có sẵn, ${res.failed} lỗi)."
+                vectorStats = VectorMapRepository.getCacheStats(context)
+                vectorData = VectorMapRepository.loadCachedAround(context, centerPoint, ringRadius = 1)
+                vectorDownloadNote = "Đã tải xong ${res.label}: ${res.done - res.failed}/${res.total} vùng (${res.skipped} có sẵn, ${res.failed} lỗi)."
               } catch (_: CancellationException) {
-                downloadProgress = DownloadProgress(active = false)
-                offlineStats = MapTileRepository.getOfflineStats(context)
-                downloadNote = "Đã hủy tải bản đồ offline."
+                vectorDownloadProgress = VectorDownloadProgress(active = false)
+                vectorStats = VectorMapRepository.getCacheStats(context)
+                vectorDownloadNote = "Đã hủy tải bản đồ Vector 2.5D."
               }
             }
           },
-          onCancelDownload = { downloadJob?.cancel() },
+          onCancelDownload = { vectorDownloadJob?.cancel() },
           onClearCache = {
             scope.launch {
-              MapTileRepository.clearOfflineCache(context)
-              tileBitmaps.clear()
-              overlayRoadBitmaps.clear()
-              overlayLabelBitmaps.clear()
-              offlineStats = OfflineCacheStats()
-              tileRetryNonce++
-              exportSdNote = null
-              downloadNote = "Đã xóa toàn bộ bộ nhớ đệm bản đồ."
+              VectorMapRepository.clearCache(context)
+              vectorData = VectorTileData()
+              vectorStats = VectorCacheStats()
+              vectorDownloadNote = "Đã xóa dữ liệu Vector 2.5D offline."
             }
-          },
-          isExportingSd = isExportingSd,
-          exportNote = exportSdNote,
-          onExportSdZip = {
-            val fileName = "cyd_sd_${layerMode.folder}_rgb565.zip"
-            sdZipLauncher.launch(fileName)
           },
         )
-      }
-
-      // Offline MicroSD Card Storage Estimator
-      item {
-        CockpitCard {
-          SectionHeader(title = "Ước tính thẻ nhớ MicroSD (RGB565)", icon = Icons.Rounded.SdStorage)
-          Spacer(Modifier.height(6.dp))
-          Text(
-            text = "Mỗi ô bản đồ 256×256 RGB565 (2D / vệ tinh) cố định 128 KB — mức zoom hiện tại: Z$zoom",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          Spacer(Modifier.height(10.dp))
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-          ) {
-            listOf("5×5 km" to est5, "10×10 km" to est10, "20×20 km" to est20).forEach { (area, est) ->
-              Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier.weight(1f),
-              ) {
-                Column(
-                  modifier = Modifier.padding(10.dp),
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                  Text(
-                    text = area,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                  Text(
-                    text = String.format(Locale.US, "%.0f MB", est.second),
-                    fontFamily = SpaceGroteskFont,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                    color = MaterialTheme.colorScheme.primary,
-                  )
-                  Text(
-                    text = "${est.first} tiles",
-                    fontFamily = JetBrainsMonoFont,
-                    fontSize = 9.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
-                }
-              }
-            }
-          }
-        }
       }
     }
   }
@@ -1444,10 +1136,7 @@ private fun pickUpcomingStep(
   vehicle: GeoPoint,
   destLabel: String?,
 ): UpcomingStepInfo {
-  if (steps.isEmpty()) {
-    return UpcomingStepInfo(ManeuverType.STRAIGHT, 0, destLabel ?: "")
-  }
-  // Pick closest upcoming step ahead (skip initial depart if already moving near next step)
+  if (steps.isEmpty()) return UpcomingStepInfo(ManeuverType.STRAIGHT, 0, destLabel ?: "")
   var bestIdx = 0
   var bestDist = Double.MAX_VALUE
   steps.forEachIndexed { idx, s ->
@@ -1477,11 +1166,6 @@ private fun osrmToManeuver(type: String, modifier: String): ManeuverType = when 
   else -> ManeuverType.STRAIGHT
 }
 
-/**
- * Projects trailing route points behind the vehicle (for the silver-grey traveled ribbon),
- * the vehicle anchor (0, 0), and upcoming route points ahead (for the royal-blue ribbon)
- * into heading-up screen offsets inside -48..+48 px for the ESP32 Google Maps-style renderer.
- */
 private fun buildEspMiniPath(
   routePoints: List<GeoPoint>,
   vehicle: GeoPoint,
@@ -1501,13 +1185,12 @@ private fun buildEspMiniPath(
   val cosH = cos(headRad)
   val sinH = sin(headRad)
   val cosLat = cos(Math.toRadians(vehicle.lat)).coerceAtLeast(0.1)
-  val scale = 0.22 // 200 m ≈ 44 px ahead
+  val scale = 0.22
 
   val out = ArrayList<Int>(40)
   var lastX = Int.MIN_VALUE
   var lastY = Int.MIN_VALUE
 
-  // Include up to 5 trailing points behind the vehicle so ESP32 draws the grey traveled ribbon
   val startBackIdx = (nearestIdx - 5).coerceAtLeast(0)
   for (i in startBackIdx until nearestIdx) {
     val pt = routePoints[i]
@@ -1526,7 +1209,6 @@ private fun buildEspMiniPath(
     if (out.size >= 10) break
   }
 
-  // Always anchor vehicle position at (0, 0) so ESP32 splits traveled vs upcoming cleanly
   if (!(lastX == 0 && lastY == 0)) {
     out.add(0)
     out.add(0)
@@ -1553,3 +1235,37 @@ private fun buildEspMiniPath(
   return out
 }
 
+/**
+ * Opens Google Maps turn-by-turn navigation directly (Google Maps auto-selects the fastest route
+ * and reroutes off-course), with a browser fallback if the app is absent.
+ * Existing NavNotificationListener keeps syncing Google Maps' arrows & distances to ESP32 + HUD.
+ */
+private fun launchGoogleMapsNavigation(
+  context: Context,
+  destination: GeoPoint?,
+  label: String?,
+) {
+  val query = if (destination != null) {
+    String.format(Locale.US, "%.6f,%.6f", destination.lat, destination.lon)
+  } else {
+    label?.trim().orEmpty()
+  }
+  if (query.isBlank()) return
+
+  val encodedQuery = Uri.encode(query)
+  val navIntent = Intent(Intent.ACTION_VIEW, Uri.parse("google.navigation:q=$encodedQuery&mode=d")).apply {
+    setPackage("com.google.android.apps.maps")
+    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+  }
+  val launchedNative = runCatching {
+    context.startActivity(navIntent)
+    true
+  }.getOrDefault(false)
+
+  if (!launchedNative) {
+    val webUri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$encodedQuery&travelmode=driving")
+    runCatching {
+      context.startActivity(Intent(Intent.ACTION_VIEW, webUri).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+    }
+  }
+}

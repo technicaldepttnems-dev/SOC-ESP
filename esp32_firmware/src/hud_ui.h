@@ -106,8 +106,6 @@ struct HudData {
     double   gpsLat = 0.0;
     double   gpsLon = 0.0;
     bool     hasGpsPos = false;
-    uint8_t  sdMapMode = 0; // 0=Off, 1=Sat SD, 2=Street SD, 3=Sim Sat, 4=Sim Street
-    uint8_t  sdMapZoom = 16;
     unsigned long lastApkNavMs = 0; // timestamp of last active APK / Google Maps nav update
 };
 

@@ -12,9 +12,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DirectionsCar
-import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.TwoWheeler
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -69,13 +69,13 @@ fun EspQuickControlsRow(
         .testTag(toggleTestTag),
     ) {
       Icon(
-        imageVector = if (isMapActive) Icons.Rounded.Navigation else Icons.Rounded.Map,
-        contentDescription = if (isMapActive) "Chuyển ESP32 về REPINAV" else "Chuyển ESP32 sang Bản đồ",
+        imageVector = if (isMapActive) Icons.Rounded.Navigation else Icons.Rounded.Speed,
+        contentDescription = if (isMapActive) "Chuyển ESP32 về REPINAV" else "Chuyển ESP32 sang HUD Classic",
         modifier = Modifier.size(18.dp),
       )
       Spacer(Modifier.width(6.dp))
       Text(
-        text = if (isMapActive) "Về REPINAV" else "Bản đồ ESP",
+        text = if (isMapActive) "Về REPINAV" else "HUD Classic",
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         fontWeight = FontWeight.SemiBold,

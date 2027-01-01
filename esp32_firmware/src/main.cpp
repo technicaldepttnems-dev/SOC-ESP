@@ -1,10 +1,10 @@
 // ============================================================================
-// main.cpp — ESP32-2432S028 (CYD 2.8" 240x320) BLE-Only MapHUD Firmware v2.3
-// Fixes:
-//   - BLE-only (no Wi-Fi): frees ~100KB heap, eliminates RF dropouts
-//   - Default Classic HUD orientation = 0 deg (Portrait 240x320)
-//   - Instant REPINAV <-> Classic HUD switching (safe sprite reuse, never hangs!)
-//   - Full redraw forced whenever screen or uiStyle changes
+// main.cpp — ESP32-2432S028 (CYD 2.8" 240x320) Pure-BLE MapHUD Baseline
+// Restored pre-SD / pre-Wi-Fi Live firmware:
+//   - BLE-only (NO SD card VSPI conflict, NO Wi-Fi radio contention)
+//   - Default REPINAV UI (Landscape 320x240) + Classic HUD switching
+//   - Full Google Maps turn-by-turn, mini-route curve, GOFA speed/cameras,
+//     Vehicle Mode (Xe may / O to), XPT2046 Touch UI & BLE/AP OTA intact
 // ============================================================================
 #include <Arduino.h>
 #include <SPI.h>
@@ -16,8 +16,6 @@
 #include "comms_manager.h"
 #include "touch_settings_ui.h"
 #include "ap_ota.h"
-#include "sd_map_renderer.h"
-#include "wifi_map_stream.h"
 
 // ESP32-2432S028 Hardware Pinout
 #define XPT2046_IRQ   36
@@ -46,14 +44,7 @@ CommsManager comms;
 TouchSettingsUi touchUi;
 GofaPopup gofaPopup;
 ApOtaServer apOta;
-SdMapRenderer sdMap;
-WifiMapStream wifiMap;
 bool apOtaMode = false;
-uint8_t lastSdMapModeRendered = 0;
-bool lastBleConnForWifiNotify = false;
-unsigned long bleConnectedAtMs = 0;
-unsigned long bootBtnDownMs = 0;
-bool bootBtnRescueDone = false;
 
 unsigned long lastFrameMs = 0;
 unsigned long lastTouchMs = 0;
@@ -72,7 +63,6 @@ String lastOtaText = "";
 
 void drawOtaProgressScreen(uint8_t pct, size_t rxBytes, size_t totalBytes, const String& statusText, bool doneOk) {
     const uint16_t BG     = 0x0042;
-    const uint16_t CARD   = 0x08A4;
     const uint16_t ACCENT = doneOk ? 0x0DE0 : 0x269D;
     const uint16_t TRACK  = 0x19B0;
     const uint16_t WHITE  = 0xFFFF;
@@ -152,10 +142,10 @@ void loadSettings() {
     // Default REPINAV orientation = 90 deg (Landscape 320x240)
     settings.rotation = prefs.getUChar("rot", 1);
     settings.autoDim = prefs.getBool("autoDim", false);
-    settings.uiStyle = 1; // Always default to REPINAV on power-on
+    settings.uiStyle = constrain((int)prefs.getUChar("uiStyle", 1), 0, 1);
     settings.voiceMuted = prefs.getBool("voiceMute", false);
     settings.bleEnabled = prefs.getBool("bleEn", true);
-    settings.touchEnabled = prefs.getBool("touchEn", false);
+    settings.touchEnabled = prefs.getBool("touchEn", true);
     settings.repinavBg = constrain((int)prefs.getUChar("repinavBg", 0), 0, 2);
     settings.vehicleMode = constrain((int)prefs.getUChar("vehMode", 0), 0, 1);
     hudData.vehicleMode = settings.vehicleMode;
@@ -178,7 +168,6 @@ void ensureSpriteMatchesScreen(bool wantCard16) {
         curSprH = targetH;
         sprIs16Bit = wantCard16;
     } else if (wantCard16) {
-        // Safe fallback to 8-bit full screen if heap is heavily fragmented
         spr.setColorDepth(8);
         void* fb = spr.createSprite(screenW, screenH);
         curSprW = (fb != nullptr) ? screenW : 0;
@@ -203,7 +192,7 @@ void applyRotation(uint8_t rot) {
     ensureSpriteMatchesScreen(settings.uiStyle == 0 && touchUi.currentScreen == SCR_HUD);
     repinavRenderer.invalidate();
     hudRenderer.invalidateClassic();
-    lastUiStyle = 255; // Force immediate full redraw on next frame
+    lastUiStyle = 255;
 }
 
 void applyBacklight() {
@@ -247,7 +236,6 @@ void handleTouchInput() {
 
 void setup() {
     Serial.begin(115200);
-    pinMode(0, INPUT_PULLUP); // CYD BOOT button (hold 2.5s to force Wi-Fi OFF / BLE rescue)
     pinMode(LED_R_PIN, OUTPUT);
     pinMode(LED_G_PIN, OUTPUT);
     pinMode(LED_B_PIN, OUTPUT);
@@ -264,13 +252,11 @@ void setup() {
     tft.init();
     applyRotation(settings.rotation);
 
-    // Touch controller shares VSPI peripheral with MicroSD on CYD 2.8" — mount SD when touch is OFF (default)
+    // Pure-BLE baseline: VSPI dedicated cleanly to XPT2046 touch (no SD conflict!)
     if (settings.touchEnabled) {
         touchSpi.begin(XPT2046_CLK, XPT2046_MISO, XPT2046_MOSI, XPT2046_CS);
         ts.begin(touchSpi);
         ts.setRotation(settings.rotation);
-    } else {
-        sdMap.begin(touchSpi);
     }
 
     // Check one-shot AP OTA flag (cleared immediately so power cycle restores BLE HUD)
@@ -283,12 +269,11 @@ void setup() {
 
     if (wantApOta) {
         apOtaMode = true;
-        setLed(true, false, true); // Magenta/Purple = Wi-Fi AP OTA Mode
+        setLed(true, false, true); // Magenta = Wi-Fi AP OTA Mode
         apOta.begin(tft, ts, screenW, screenH);
         return;
     }
 
-    // Initial ready state (100% English)
     hudData.street = "";
     hudData.distValue = 0;
     hudData.distUnit = "m";
@@ -316,34 +301,8 @@ void setup() {
         }
     );
 
-    comms.onWifiMapConfig = [](bool en, const String& s, const String& p) {
-        if (en && spr.created()) {
-            spr.deleteSprite();
-            curSprW = 0;
-            curSprH = 0;
-            sprIs16Bit = false;
-        }
-        if (en) {
-            sdMap.releaseStrip();
-            sdMap.invalidate();
-            hudData.sdMapMode = 5;
-        } else if (hudData.sdMapMode == 5) {
-            hudData.sdMapMode = 0;
-        }
-        wifiMap.applyConfig(prefs, en, s, p);
-        lastUiStyle = 255;
-    };
-
-    comms.onWifiMapStatusRequest = []() {
-        wifiMap.bleNotifyDirty = true;
-    };
-
-    wifiMap.loadConfig(prefs);
-    // Always default to REPINAV with Wi-Fi OFF on boot for sealed motorbike reliability
-    hudData.sdMapMode = 0;
-
     lastFrameMs = millis();
-    Serial.printf("[CYD MapHUD v2.7 REPINAV-Default+WiFiSat] Ready! Free heap=%u\n", ESP.getFreeHeap());
+    Serial.printf("[CYD MapHUD Pure-BLE Baseline] Ready! Free heap=%u\n", ESP.getFreeHeap());
 }
 
 void loop() {
@@ -352,63 +311,7 @@ void loop() {
         return;
     }
 
-    // Emergency rescue: hold BOOT (GPIO 0) for 2.5s to disable Wi-Fi & restore pure BLE HUD
-    if (digitalRead(0) == LOW) {
-        if (bootBtnDownMs == 0) {
-            bootBtnDownMs = millis();
-            bootBtnRescueDone = false;
-        } else if (!bootBtnRescueDone && millis() - bootBtnDownMs >= 2500UL) {
-            bootBtnRescueDone = true;
-            if (wifiMap.enabled || hudData.sdMapMode == 5) {
-                wifiMap.stop(prefs, true);
-                hudData.sdMapMode = 0;
-                lastSdMapModeRendered = 0;
-                repinavRenderer.invalidate();
-                lastUiStyle = 255;
-                Serial.println("[RESCUE] BOOT held 2.5s -> Wi-Fi disabled, pure BLE restored");
-            }
-        }
-    } else {
-        bootBtnDownMs = 0;
-        bootBtnRescueDone = false;
-    }
-
     comms.tick();
-    wifiMap.loop();
-    // If Wi-Fi timed out and powered itself OFF to protect BLE, cleanly return to REPINAV
-    if (!wifiMap.enabled && hudData.sdMapMode == 5 && wifiMap.lastErr == "timeout") {
-        hudData.sdMapMode = 0;
-        lastSdMapModeRendered = 0;
-        repinavRenderer.invalidate();
-        lastUiStyle = 255;
-    }
-    // Draw received JPEG frames immediately (don't wait for the 33ms HUD timer!)
-    if (wifiMap.hasNewFrame && hudData.sdMapMode == 5 && touchUi.currentScreen == SCR_HUD &&
-        !comms.otaInProgress && !comms.otaFinishedOk) {
-        if (spr.created()) {
-            spr.deleteSprite();
-            curSprW = 0;
-            curSprH = 0;
-            sprIs16Bit = false;
-        }
-        wifiMap.renderPending(tft, screenW, screenH, false);
-        lastSdMapModeRendered = 5;
-    }
-    if (comms.bleConnected && !lastBleConnForWifiNotify) {
-        lastBleConnForWifiNotify = true;
-        bleConnectedAtMs = millis();
-        // Let phone complete MTU exchange, service discovery & CCCD subscribe before notifying!
-        wifiMap.deferForBleHandshake(2500UL);
-        wifiMap.bleNotifyDirty = true;
-    } else if (!comms.bleConnected) {
-        lastBleConnForWifiNotify = false;
-        bleConnectedAtMs = 0;
-    }
-    if (wifiMap.bleNotifyDirty && comms.bleConnected &&
-        bleConnectedAtMs > 0 && (millis() - bleConnectedAtMs >= 3000UL)) {
-        wifiMap.bleNotifyDirty = false;
-        comms.notifyWifiMap(wifiMap.buildBleNotifyJson());
-    }
 
     if (comms.requestApOta && millis() >= comms.apOtaRebootAtMs) {
         prefs.begin("cyd_hud", false);
@@ -426,7 +329,7 @@ void loop() {
     if (comms.otaInProgress || comms.otaFinishedOk) {
         drawOtaProgressScreen(comms.otaProgressPct, comms.otaFlashedSize,
                               comms.otaTotalSize, comms.otaStatusText, comms.otaFinishedOk);
-        setLed(false, comms.otaFinishedOk, !comms.otaFinishedOk); // Blue while flashing, Green when done
+        setLed(false, comms.otaFinishedOk, !comms.otaFinishedOk);
         return;
     } else if (otaScreenShown) {
         otaScreenShown = false;
@@ -459,54 +362,11 @@ void loop() {
         }
 
         if (touchUi.currentScreen == SCR_HUD) {
-            bool wantWifiMap = (hudData.sdMapMode == 5);
-            bool wantSdMap = (!wantWifiMap && hudData.sdMapMode > 0 && (hudData.hasGpsPos || hudData.sdMapMode >= 3 || sdMap.usesSimulation(hudData.sdMapMode)));
-            if (wantWifiMap) {
-                if (spr.created()) {
-                    spr.deleteSprite();
-                    curSprW = 0;
-                    curSprH = 0;
-                    sprIs16Bit = false;
-                }
-                if (lastSdMapModeRendered != 5) {
-                    sdMap.releaseStrip();
-                    sdMap.invalidate();
-                    wifiMap.resetStatusUi();
-                }
-                bool forceW = (lastSdMapModeRendered != 5) || modeChanged;
-                wifiMap.renderPending(tft, screenW, screenH, forceW);
-                lastSdMapModeRendered = 5;
-            } else if (wantSdMap) {
-                if (spr.created()) {
-                    spr.deleteSprite();
-                    curSprW = 0;
-                    curSprH = 0;
-                    sprIs16Bit = false;
-                }
-                bool modeSwitched = (lastSdMapModeRendered != hudData.sdMapMode) || modeChanged;
-                if (modeSwitched) {
-                    sdMap.invalidate();
-                }
-                sdMap.renderFrame(tft, screenW, screenH, hudData, hudRenderer.smoothSpeed, modeSwitched);
-                lastSdMapModeRendered = hudData.sdMapMode;
-            } else if (settings.uiStyle == 1) {
-                if (lastSdMapModeRendered != 0) {
-                    lastSdMapModeRendered = 0;
-                    sdMap.releaseStrip();
-                    sdMap.invalidate();
-                    wifiMap.resetStatusUi();
-                    repinavRenderer.invalidate();
-                }
+            if (settings.uiStyle == 1) {
                 if (modeChanged) repinavRenderer.invalidate();
                 repinavRenderer.render(tft, screenW, screenH, hudData,
                                        hudRenderer.smoothSpeed, settings.voiceMuted, settings.repinavBg);
             } else {
-                if (lastSdMapModeRendered != 0) {
-                    lastSdMapModeRendered = 0;
-                    sdMap.releaseStrip();
-                    sdMap.invalidate();
-                    wifiMap.resetStatusUi();
-                }
                 ensureSpriteMatchesScreen(true);
                 if (spr.created() && sprIs16Bit) {
                     hudRenderer.renderHud16(tft, spr, screenW, screenH, hudData,

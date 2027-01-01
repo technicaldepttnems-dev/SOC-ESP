@@ -77,15 +77,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val gofaAutoCycleActive: StateFlow<Boolean> get() = HudRuntime.gofaAutoCycleActive
   val simulatedPopup: StateFlow<GofaPopupEvent?> get() = HudRuntime.simulatedPopup
   val espMapMode: StateFlow<Int> get() = HudRuntime.espMapMode
-  val lastNonZeroEspMapMode: StateFlow<Int> get() = HudRuntime.lastNonZeroEspMapMode
-  val wifiMapConnState: StateFlow<Int> get() = HudRuntime.wifiMapConnState
-  val wifiMapEspIp: StateFlow<String> get() = HudRuntime.wifiMapEspIp
-  val wifiMapFramesSent: StateFlow<Int> get() = HudRuntime.wifiMapFramesSent
-  val wifiMapLastKb: StateFlow<Float> get() = HudRuntime.wifiMapLastKb
-  val wifiMapLastError: StateFlow<String?> get() = HudRuntime.wifiMapLastError
-  val wifiMapRssiDbm: StateFlow<Int> get() = HudRuntime.wifiMapRssiDbm
-  val wifiMapHeapKb: StateFlow<Int> get() = HudRuntime.wifiMapHeapKb
-  val wifiMapFwAckReceived: StateFlow<Boolean> get() = HudRuntime.wifiMapFwAckReceived
 
   fun startBleOta(uri: Uri, context: Context) = HudRuntime.startBleOta(uri, context)
   fun cancelBleOta() = HudRuntime.cancelBleOta()
@@ -149,39 +140,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     lat: Double? = null,
     lon: Double? = null,
     headingDeg: Float = 0f,
-    zoom: Int = 16,
-    sdMapMode: Int = 0,
   ) = HudRuntime.sendInAppRouteToEsp(
     maneuver, distMeters, streetVn, etaText, remainText, miniPathFlatPx,
-    lat, lon, headingDeg, zoom, sdMapMode,
+    lat, lon, headingDeg,
   )
-  fun sendEspPosOnly(
-    lat: Double,
-    lon: Double,
-    headingDeg: Float,
-    zoom: Int,
-    sdMapMode: Int,
-  ) = HudRuntime.sendEspPosOnly(lat, lon, headingDeg, zoom, sdMapMode)
   fun stopInAppRouteToEsp() = HudRuntime.stopInAppRouteToEsp()
   fun switchEspDisplayToRepinav() = HudRuntime.switchEspDisplayToRepinav()
-  fun switchEspDisplayToMap(
-    mode: Int = HudRuntime.lastNonZeroEspMapMode.value,
-    lat: Double? = null,
-    lon: Double? = null,
-    headingDeg: Float? = null,
-    zoom: Int = 16,
-  ) = HudRuntime.switchEspDisplayToMap(mode, lat, lon, headingDeg, zoom)
   fun toggleEspMapRepinav() = HudRuntime.toggleEspMapRepinav()
   fun rebootEsp32() = HudRuntime.rebootEsp32()
-  fun configureWifiMap(enabled: Boolean, ssid: String, password: String) =
-    HudRuntime.configureWifiMap(enabled, ssid, password)
-  fun setWifiMapView(layer: Int, zoom: Int) = HudRuntime.setWifiMapView(layer, zoom)
-  fun refreshWifiMapStatus() = HudRuntime.refreshWifiMapStatus()
-  fun setWifiMapManualIp(ip: String) = HudRuntime.setWifiMapManualIp(ip)
-  fun setSharedWifiMapRoute(route: com.example.map.RouteResult?, destLabel: String?, headingUp: Boolean) =
-    HudRuntime.setSharedWifiMapRoute(route, destLabel, headingUp)
-  fun setSharedWifiSimState(point: com.example.map.GeoPoint?, headingDeg: Float?, speedKmh: Int?) =
-    HudRuntime.setSharedWifiSimState(point, headingDeg, speedKmh)
   fun clearPacketLog() = HudRuntime.clearPacketLog()
   fun clearToast() = HudRuntime.clearToast()
 

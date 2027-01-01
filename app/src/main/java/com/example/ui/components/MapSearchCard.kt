@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.RoundaboutRight
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Straight
@@ -35,12 +36,14 @@ import androidx.compose.material.icons.rounded.TurnSlightRight
 import androidx.compose.material.icons.rounded.UTurnLeft
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -78,6 +81,9 @@ fun MapSearchCard(
   selectedDestLabel: String?,
   onSelectResult: (PlaceSearchResult) -> Unit,
   onFetchRouteFromInput: () -> Unit,
+  onOpenGoogleMapsNav: () -> Unit,
+  autoLinkGoogleMaps: Boolean,
+  onToggleAutoLinkGoogleMaps: (Boolean) -> Unit,
   onClearQuery: () -> Unit,
 ) {
   CockpitCard {
@@ -185,24 +191,79 @@ fun MapSearchCard(
     }
 
     Spacer(Modifier.height(10.dp))
-    Button(
-      onClick = onFetchRouteFromInput,
-      enabled = !isSearching && !isRouting && (query.trim().length >= 2 || !selectedDestLabel.isNullOrBlank()),
-      modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("map_fetch_route_btn"),
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-      Icon(Icons.Rounded.AltRoute, contentDescription = null, modifier = Modifier.size(18.dp))
-      Spacer(Modifier.width(6.dp))
-      val label = when {
-        isSearching || isRouting -> "Đang lấy đường đi..."
-        query.contains("http", ignoreCase = true) -> "Giải mã link & Lấy đường đi"
-        !selectedDestLabel.isNullOrBlank() && query.isBlank() -> "Lấy đường đi: $selectedDestLabel"
-        else -> "Lấy đường đi ngay trên bản đồ"
+      Button(
+        onClick = onFetchRouteFromInput,
+        enabled = !isSearching && !isRouting && (query.trim().length >= 2 || !selectedDestLabel.isNullOrBlank()),
+        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("map_fetch_route_btn"),
+      ) {
+        Icon(Icons.Rounded.AltRoute, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        val label = when {
+          isSearching || isRouting -> "Đang tìm..."
+          query.contains("http", ignoreCase = true) -> "Lấy link"
+          !selectedDestLabel.isNullOrBlank() && query.isBlank() -> "Vẽ tuyến 2.5D"
+          else -> "Vẽ tuyến 2.5D"
+        }
+        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
       }
-      Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      FilledTonalButton(
+        onClick = onOpenGoogleMapsNav,
+        enabled = query.trim().length >= 2 || !selectedDestLabel.isNullOrBlank(),
+        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("map_open_gmaps_btn"),
+      ) {
+        Icon(Icons.Rounded.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("Google Maps", maxLines = 1, overflow = TextOverflow.Ellipsis)
+      }
+    }
+
+    Spacer(Modifier.height(8.dp))
+    Surface(
+      shape = RoundedCornerShape(12.dp),
+      color = if (autoLinkGoogleMaps) {
+        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+      } else {
+        MaterialTheme.colorScheme.surfaceContainer
+      },
+      border = BorderStroke(
+        1.dp,
+        if (autoLinkGoogleMaps) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+      ),
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = "Tự liên kết Google Maps khi chọn điểm",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+          )
+          Text(
+            text = "Tự chọn đường trên Google Maps & tự tính lại khi đi lệch (Vector 2.5D + ESP32 vẫn chạy song song).",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(
+          checked = autoLinkGoogleMaps,
+          onCheckedChange = onToggleAutoLinkGoogleMaps,
+          modifier = Modifier.testTag("map_auto_link_gmaps_switch"),
+        )
+      }
     }
     Spacer(Modifier.height(4.dp))
     Text(
-      text = "Hỗ trợ dán link rút gọn maps.app.goo.gl, link Google Maps đầy đủ, tọa độ hoặc tên địa điểm — vẽ tuyến & chỉ đường thẳng trong app.",
+      text = "Nhập tên nơi đến hoặc dán link Google Maps — khi đi lệch >35m, tuyến đường sẽ tự động chỉnh lại.",
       style = MaterialTheme.typography.labelSmall,
       color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

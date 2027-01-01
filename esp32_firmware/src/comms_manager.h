@@ -287,15 +287,6 @@ public:
     HudData* hud = nullptr;
     void (*onSettingsChanged)() = nullptr;
     void (*onScreenRequest)(const String& page) = nullptr;
-    void (*onWifiMapConfig)(bool en, const String& ssid, const String& pass) = nullptr;
-    void (*onWifiMapStatusRequest)() = nullptr;
-
-    void notifyWifiMap(const String& json) {
-        if (bleConnected && txChar) {
-            txChar->setValue(json.c_str());
-            txChar->notify();
-        }
-    }
 
     BLECharacteristic* txChar = nullptr;
     BLEServer* bleServer = nullptr;
@@ -834,17 +825,6 @@ public:
                     Serial.printf("[GOFA-HUD] Invalid prefix: %s\n", px.c_str());
                 }
             }
-        } else if (strcmp(type, "wmap_cfg") == 0) {
-            bool en = doc["en"].is<int>() ? ((int)doc["en"] == 1) : false;
-            String s = doc["ssid"].is<const char*>() ? doc["ssid"].as<String>() : "";
-            String p = doc["pw"].is<const char*>() ? doc["pw"].as<String>() : "";
-            if (onWifiMapConfig) {
-                onWifiMapConfig(en, s, p);
-            }
-        } else if (strcmp(type, "wmap_status") == 0) {
-            if (onWifiMapStatusRequest) {
-                onWifiMapStatusRequest();
-            }
         } else if (strcmp(type, "sim") == 0 && hud) {
             bool on = doc["on"].is<int>() ? ((int)doc["on"] == 1) : true;
             if (!on) {
@@ -963,8 +943,6 @@ public:
             if (doc["lon"].is<double>() || doc["lon"].is<float>()) hud->gpsLon = doc["lon"].as<double>();
             if (doc["lat"].is<double>() || doc["lat"].is<float>()) hud->hasGpsPos = true;
             if (doc["hd"].is<float>() || doc["hd"].is<int>()) hud->headingDeg = doc["hd"].as<float>();
-            if (doc["z"].is<int>()) hud->sdMapZoom = (uint8_t)constrain((int)doc["z"], 5, 18);
-            if (doc["mm"].is<int>()) hud->sdMapMode = (uint8_t)constrain((int)doc["mm"], 0, 5);
         } else if (strcmp(type, "scr") == 0 && onScreenRequest) {
             onScreenRequest(doc["p"] | "hud");
         } else if (strcmp(type, "ping") == 0) {

@@ -27,7 +27,12 @@ import com.example.map.GeoPoint
 import com.example.map.MapLayerMode
 import com.example.map.RouteResult
 import com.example.map.TileKey
+import com.example.map.VectorRoad
+import com.example.map.VectorRoadClass
+import com.example.map.VectorTileData
 import com.example.map.WebMercator
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.sin
@@ -175,6 +180,8 @@ fun InteractiveMapCanvas(
   overlayRoadBitmaps: Map<TileKey, Bitmap> = emptyMap(),
   overlayLabelBitmaps: Map<TileKey, Bitmap> = emptyMap(),
   buildings: List<BuildingFootprint>,
+  vectorMode25D: Boolean = false,
+  vectorData: VectorTileData? = null,
   tileRadiusX: Int,
   tileRadiusY: Int,
   onSizeChanged: (IntSize) -> Unit,
@@ -186,6 +193,26 @@ fun InteractiveMapCanvas(
     Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
   }
   val tileMatrix = remember { Matrix() }
+  val roadLabelPaint = remember {
+    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      textAlign = Paint.Align.CENTER
+      typeface = android.graphics.Typeface.DEFAULT_BOLD
+      textSize = 25f
+      color = android.graphics.Color.rgb(55, 65, 81)
+      style = Paint.Style.FILL
+    }
+  }
+  val roadLabelHaloPaint = remember {
+    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+      textAlign = Paint.Align.CENTER
+      typeface = android.graphics.Typeface.DEFAULT_BOLD
+      textSize = 25f
+      color = android.graphics.Color.argb(235, 255, 255, 255)
+      style = Paint.Style.STROKE
+      strokeWidth = 6f
+      strokeJoin = Paint.Join.ROUND
+    }
+  }
 
   Canvas(
     modifier = modifier
@@ -246,13 +273,15 @@ fun InteractiveMapCanvas(
     val baseTileY = floor(centerTileY).toInt()
     val tilePx = WebMercator.TILE_SIZE.toFloat()
 
+    val useVectorLayer = vectorMode25D && vectorData != null && !vectorData.isEmpty
+
     // 1. Background / Horizon Sky
     if (is3DMode) {
       val horizonEnd = (proj.horizonY.coerceIn(0f, size.height * 0.48f)) + 36f
-      val skyColors = if (layerMode == MapLayerMode.SATELLITE) {
-        listOf(Color(0xFF061321), Color(0xFF13334C), Color(0xFF2B5876))
-      } else {
-        listOf(Color(0xFF5FA2DC), Color(0xFF9EC7EA), Color(0xFFDDEAF5))
+      val skyColors = when {
+        useVectorLayer -> listOf(Color(0xFF7CB7E8), Color(0xFFB6D8F3), Color(0xFFEAF2F8))
+        layerMode == MapLayerMode.SATELLITE -> listOf(Color(0xFF061321), Color(0xFF13334C), Color(0xFF2B5876))
+        else -> listOf(Color(0xFF5FA2DC), Color(0xFF9EC7EA), Color(0xFFDDEAF5))
       }
       drawRect(
         brush = Brush.verticalGradient(
@@ -263,7 +292,11 @@ fun InteractiveMapCanvas(
         size = size,
       )
       // Ground base color below horizon
-      val groundBase = if (layerMode == MapLayerMode.SATELLITE) Color(0xFF14272D) else Color(0xFFDDE6EE)
+      val groundBase = when {
+        useVectorLayer -> Color(0xFFF5F3EA) // Warm Google Maps pastel cream
+        layerMode == MapLayerMode.SATELLITE -> Color(0xFF14272D)
+        else -> Color(0xFFDDE6EE)
+      }
       drawRect(
         color = groundBase,
         topLeft = Offset(0f, proj.horizonY.coerceAtLeast(0f)),
@@ -271,75 +304,96 @@ fun InteractiveMapCanvas(
       )
     } else {
       drawRect(
-        color = if (layerMode == MapLayerMode.SATELLITE) Color(0xFF102027) else Color(0xFFE5ECF2),
+        color = when {
+          useVectorLayer -> Color(0xFFF5F3EA)
+          layerMode == MapLayerMode.SATELLITE -> Color(0xFF102027)
+          else -> Color(0xFFE5ECF2)
+        },
         size = size,
       )
     }
 
-    // 2. Map tiles (flat 2D OR hardware-accelerated true perspective 3D poly-to-poly!)
-    val pad = 0.8f // Tiny overlap prevents hairline seams between adjacent tiles
-    val srcQuad = FloatArray(8)
-    val dstQuad = FloatArray(8)
-    drawIntoCanvas { canvas ->
-      val nc = canvas.nativeCanvas
-      val extraY = if (is3DMode) 2 else 0
-      val extraX = if (is3DMode) 1 else 0
-      for (dy in -(tileRadiusY + extraY)..(tileRadiusY + 1)) {
-        val ty = baseTileY + dy
-        if (ty < 0 || ty > maxIdx) continue
-        for (dx in -(tileRadiusX + extraX)..(tileRadiusX + extraX)) {
-          val rawX = baseTileX + dx
-          val tx = ((rawX % (maxIdx + 1)) + (maxIdx + 1)) % (maxIdx + 1)
-          val key = TileKey(layerMode, zoom, tx, ty)
-          val bmp = tileBitmaps[key] ?: continue
+    // 2. Map tiles OR crisp offline 2.5D Vector layer (Google Maps pastel style!)
+    if (useVectorLayer && vectorData != null) {
+      drawVector25DLayer(
+        vectorData = vectorData,
+        proj = proj,
+        centerTileX = centerTileX,
+        centerTileY = centerTileY,
+        tilePx = tilePx,
+        zoom = zoom,
+        roadLabelPaint = roadLabelPaint,
+        roadLabelHaloPaint = roadLabelHaloPaint,
+      )
+    } else {
+      val pad = 0.8f // Tiny overlap prevents hairline seams between adjacent tiles
+      val srcQuad = FloatArray(8)
+      val dstQuad = FloatArray(8)
+      drawIntoCanvas { canvas ->
+        val nc = canvas.nativeCanvas
+        val extraY = if (is3DMode) 2 else 0
+        val extraX = if (is3DMode) 1 else 0
+        for (dy in -(tileRadiusY + extraY)..(tileRadiusY + 1)) {
+          val ty = baseTileY + dy
+          if (ty < 0 || ty > maxIdx) continue
+          for (dx in -(tileRadiusX + extraX)..(tileRadiusX + extraX)) {
+            val rawX = baseTileX + dx
+            val tx = ((rawX % (maxIdx + 1)) + (maxIdx + 1)) % (maxIdx + 1)
+            val key = TileKey(layerMode, zoom, tx, ty)
+            val bmp = tileBitmaps[key] ?: continue
 
-          val gx0 = ((rawX - centerTileX) * tilePx).toFloat() - pad
-          val gy0 = ((ty - centerTileY) * tilePx).toFloat() - pad
-          val gx1 = gx0 + tilePx + pad * 2f
-          val gy1 = gy0 + tilePx + pad * 2f
+            val gx0 = ((rawX - centerTileX) * tilePx).toFloat() - pad
+            val gy0 = ((ty - centerTileY) * tilePx).toFloat() - pad
+            val gx1 = gx0 + tilePx + pad * 2f
+            val gy1 = gy0 + tilePx + pad * 2f
 
-          val p0 = proj.projectTileCornerClamped(gx0, gy0) ?: continue
-          val p1 = proj.projectTileCornerClamped(gx1, gy0) ?: continue
-          val p2 = proj.projectTileCornerClamped(gx1, gy1) ?: continue
-          val p3 = proj.projectTileCornerClamped(gx0, gy1) ?: continue
+            val p0 = proj.projectTileCornerClamped(gx0, gy0) ?: continue
+            val p1 = proj.projectTileCornerClamped(gx1, gy0) ?: continue
+            val p2 = proj.projectTileCornerClamped(gx1, gy1) ?: continue
+            val p3 = proj.projectTileCornerClamped(gx0, gy1) ?: continue
 
-          // Cull tiles fully off-screen or completely above the horizon
-          val minY = minOf(p0.second, p1.second, p2.second, p3.second)
-          val maxY = maxOf(p0.second, p1.second, p2.second, p3.second)
-          val minX = minOf(p0.first, p1.first, p2.first, p3.first)
-          val maxX = maxOf(p0.first, p1.first, p2.first, p3.first)
-          if (maxY < proj.horizonY.coerceAtLeast(0f) - 4f || minY > size.height + 20f) continue
-          if (maxX < -40f || minX > size.width + 40f) continue
+            // Cull tiles fully off-screen or completely above the horizon
+            val minY = minOf(p0.second, p1.second, p2.second, p3.second)
+            val maxY = maxOf(p0.second, p1.second, p2.second, p3.second)
+            val minX = minOf(p0.first, p1.first, p2.first, p3.first)
+            val maxX = maxOf(p0.first, p1.first, p2.first, p3.first)
+            if (maxY < proj.horizonY.coerceAtLeast(0f) - 4f || minY > size.height + 20f) continue
+            if (maxX < -40f || minX > size.width + 40f) continue
 
-          val bw = bmp.width.toFloat()
-          val bh = bmp.height.toFloat()
-          srcQuad[0] = 0f; srcQuad[1] = 0f
-          srcQuad[2] = bw; srcQuad[3] = 0f
-          srcQuad[4] = bw; srcQuad[5] = bh
-          srcQuad[6] = 0f; srcQuad[7] = bh
+            val bw = bmp.width.toFloat()
+            val bh = bmp.height.toFloat()
+            srcQuad[0] = 0f; srcQuad[1] = 0f
+            srcQuad[2] = bw; srcQuad[3] = 0f
+            srcQuad[4] = bw; srcQuad[5] = bh
+            srcQuad[6] = 0f; srcQuad[7] = bh
 
-          dstQuad[0] = p0.first; dstQuad[1] = p0.second
-          dstQuad[2] = p1.first; dstQuad[3] = p1.second
-          dstQuad[4] = p2.first; dstQuad[5] = p2.second
-          dstQuad[6] = p3.first; dstQuad[7] = p3.second
+            dstQuad[0] = p0.first; dstQuad[1] = p0.second
+            dstQuad[2] = p1.first; dstQuad[3] = p1.second
+            dstQuad[4] = p2.first; dstQuad[5] = p2.second
+            dstQuad[6] = p3.first; dstQuad[7] = p3.second
 
-          tileMatrix.reset()
-          val ok = tileMatrix.setPolyToPoly(srcQuad, 0, dstQuad, 0, 4)
-          if (ok) {
-            nc.drawBitmap(bmp, tileMatrix, tilePaint)
-            if (layerMode == MapLayerMode.SATELLITE) {
-              overlayRoadBitmaps[key]?.let { nc.drawBitmap(it, tileMatrix, tilePaint) }
-              overlayLabelBitmaps[key]?.let { nc.drawBitmap(it, tileMatrix, tilePaint) }
+            tileMatrix.reset()
+            val ok = tileMatrix.setPolyToPoly(srcQuad, 0, dstQuad, 0, 4)
+            if (ok) {
+              nc.drawBitmap(bmp, tileMatrix, tilePaint)
+              if (layerMode == MapLayerMode.SATELLITE) {
+                overlayRoadBitmaps[key]?.let { nc.drawBitmap(it, tileMatrix, tilePaint) }
+                overlayLabelBitmaps[key]?.let { nc.drawBitmap(it, tileMatrix, tilePaint) }
+              }
             }
           }
         }
       }
     }
 
-    // 3. Soft atmospheric horizon haze over distant 3D tiles
+    // 3. Soft atmospheric horizon haze over distant 3D tiles / vector ground
     if (is3DMode) {
       val hzTop = proj.horizonY.coerceAtLeast(0f)
-      val hazeColor = if (layerMode == MapLayerMode.SATELLITE) Color(0xFF2B5876) else Color(0xFFDDEAF5)
+      val hazeColor = when {
+        useVectorLayer -> Color(0xFFEAF2F8)
+        layerMode == MapLayerMode.SATELLITE -> Color(0xFF2B5876)
+        else -> Color(0xFFDDEAF5)
+      }
       drawRect(
         brush = Brush.verticalGradient(
           colors = listOf(hazeColor.copy(alpha = 0.92f), hazeColor.copy(alpha = 0.35f), Color.Transparent),
@@ -477,17 +531,18 @@ fun InteractiveMapCanvas(
       }
     }
 
-    // 5. Real extruded 3D OpenStreetMap buildings (painter-sorted back-to-front!)
-    if (is3DMode && showBuildings3D && zoom >= 14 && buildings.isNotEmpty()) {
+    // 5. Real extruded 2.5D/3D OpenStreetMap buildings (painter-sorted back-to-front!)
+    val activeBuildings = if (useVectorLayer && vectorData != null) vectorData.buildings else buildings
+    if (is3DMode && showBuildings3D && zoom >= 14 && activeBuildings.isNotEmpty()) {
       drawBuildings3D(
-        buildings = buildings,
+        buildings = activeBuildings,
         proj = proj,
         centerLat = centerPoint.lat,
         centerTileX = centerTileX,
         centerTileY = centerTileY,
         tilePx = tilePx,
         zoom = zoom,
-        isSatellite = layerMode == MapLayerMode.SATELLITE,
+        isSatellite = !useVectorLayer && layerMode == MapLayerMode.SATELLITE,
       )
     }
 
@@ -671,3 +726,197 @@ private fun DrawScope.drawBuildings3D(
     drawPath(path = roofPath, color = edgeColor.copy(alpha = 0.50f), style = Stroke(width = 1.2f))
   }
 }
+
+/**
+ * Draws real OpenStreetMap offline vector polygons & roads in true pinhole 2.5D perspective,
+ * matching the crisp Google Maps pastel palette (warm cream land, sage parks, sky-blue rivers,
+ * clean cased roads, and haloed Vietnamese street names).
+ */
+private fun DrawScope.drawVector25DLayer(
+  vectorData: VectorTileData,
+  proj: Map3DProjection,
+  centerTileX: Double,
+  centerTileY: Double,
+  tilePx: Float,
+  zoom: Int,
+  roadLabelPaint: Paint,
+  roadLabelHaloPaint: Paint,
+) {
+  // 1. Parks & green spaces
+  val parkColor = Color(0xFFD6ECD2)
+  for (park in vectorData.parks) {
+    val path = Path()
+    var started = false
+    for (pt in park.points) {
+      val (tx, ty) = WebMercator.latLonToTileFrac(pt.lat, pt.lon, zoom)
+      val sp = proj.projectTileCornerClamped(((tx - centerTileX) * tilePx).toFloat(), ((ty - centerTileY) * tilePx).toFloat()) ?: continue
+      if (!started) {
+        path.moveTo(sp.first, sp.second)
+        started = true
+      } else {
+        path.lineTo(sp.first, sp.second)
+      }
+    }
+    if (started) {
+      path.close()
+      drawPath(path = path, color = parkColor)
+    }
+  }
+
+  // 2. Rivers, lakes & canals
+  val waterColor = Color(0xFFA2E0F9)
+  for (water in vectorData.waters) {
+    val path = Path()
+    var started = false
+    for (pt in water.points) {
+      val (tx, ty) = WebMercator.latLonToTileFrac(pt.lat, pt.lon, zoom)
+      val sp = proj.projectTileCornerClamped(((tx - centerTileX) * tilePx).toFloat(), ((ty - centerTileY) * tilePx).toFloat()) ?: continue
+      if (!started) {
+        path.moveTo(sp.first, sp.second)
+        started = true
+      } else {
+        path.lineTo(sp.first, sp.second)
+      }
+    }
+    if (!started) continue
+    if (water.isPolygon) {
+      path.close()
+      drawPath(path = path, color = waterColor)
+    } else {
+      drawPath(
+        path = path,
+        color = waterColor,
+        style = Stroke(width = 14f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+      )
+    }
+  }
+
+  // 3. Roads (build screen-space paths once per road, then paint casing pass + fill pass)
+  val roadPaths = ArrayList<Triple<VectorRoad, Path, List<Offset>>>(vectorData.roads.size)
+  for (road in vectorData.roads) {
+    val path = Path()
+    val pts2d = ArrayList<Offset>(road.points.size)
+    var started = false
+    var minX = Float.MAX_VALUE
+    var maxX = -Float.MAX_VALUE
+    var minY = Float.MAX_VALUE
+    var maxY = -Float.MAX_VALUE
+    for (pt in road.points) {
+      val (tx, ty) = WebMercator.latLonToTileFrac(pt.lat, pt.lon, zoom)
+      val sp = proj.projectTileCornerClamped(((tx - centerTileX) * tilePx).toFloat(), ((ty - centerTileY) * tilePx).toFloat()) ?: continue
+      val ox = sp.first
+      val oy = sp.second
+      if (ox < minX) minX = ox
+      if (ox > maxX) maxX = ox
+      if (oy < minY) minY = oy
+      if (oy > maxY) maxY = oy
+      pts2d.add(Offset(ox, oy))
+      if (!started) {
+        path.moveTo(ox, oy)
+        started = true
+      } else {
+        path.lineTo(ox, oy)
+      }
+    }
+    if (pts2d.size < 2) continue
+    if (maxX < -60f || minX > size.width + 60f || maxY < proj.horizonY - 20f || minY > size.height + 60f) continue
+    roadPaths.add(Triple(road, path, pts2d))
+  }
+
+  val zoomScale = when {
+    zoom >= 17 -> 1.32f
+    zoom == 16 -> 1.0f
+    zoom == 15 -> 0.78f
+    else -> 0.58f
+  }
+
+  // Pass A: subtle crisp grey casing
+  for ((road, path, _) in roadPaths) {
+    val (casingW, casingColor) = when (road.roadClass) {
+      VectorRoadClass.MOTORWAY -> (16f * zoomScale) to Color(0xFFD99A36)
+      VectorRoadClass.PRIMARY -> (14f * zoomScale) to Color(0xFFD6B96D)
+      VectorRoadClass.SECONDARY -> (11.5f * zoomScale) to Color(0xFFCDD5DF)
+      VectorRoadClass.LOCAL -> (8.5f * zoomScale) to Color(0xFFD1D8E0)
+      VectorRoadClass.SERVICE -> (5.5f * zoomScale) to Color(0xFFDCE1E7)
+    }
+    drawPath(
+      path = path,
+      color = casingColor,
+      style = Stroke(width = casingW, cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
+  }
+
+  // Pass B: clean Google Maps road fill
+  for ((road, path, _) in roadPaths) {
+    val (fillW, fillColor) = when (road.roadClass) {
+      VectorRoadClass.MOTORWAY -> (12f * zoomScale) to Color(0xFFFCD97F)
+      VectorRoadClass.PRIMARY -> (10.5f * zoomScale) to Color(0xFFFFF3C7)
+      VectorRoadClass.SECONDARY -> (8.5f * zoomScale) to Color(0xFFFFFFFF)
+      VectorRoadClass.LOCAL -> (6.0f * zoomScale) to Color(0xFFFFFFFF)
+      VectorRoadClass.SERVICE -> (3.6f * zoomScale) to Color(0xFFF9FAFB)
+    }
+    drawPath(
+      path = path,
+      color = fillColor,
+      style = Stroke(width = fillW, cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
+  }
+
+  // 4. Haloed Vietnamese street names along clearest visible segments (deduplicated)
+  if (zoom >= 15) {
+    val drawnNames = HashSet<String>()
+    val placedCenters = ArrayList<Offset>()
+    drawIntoCanvas { canvas ->
+      val nc = canvas.nativeCanvas
+      for ((road, _, pts2d) in roadPaths.asReversed()) {
+        val label = road.name
+        if (label.isBlank() || label.length > 26 || !drawnNames.add(label)) continue
+        // Pick longest visible segment near screen center
+        var bestA: Offset? = null
+        var bestB: Offset? = null
+        var bestLen = 0f
+        for (i in 0 until pts2d.lastIndex) {
+          val a = pts2d[i]
+          val b = pts2d[i + 1]
+          val mx = (a.x + b.x) * 0.5f
+          val my = (a.y + b.y) * 0.5f
+          if (mx < 70f || mx > size.width - 70f || my < proj.horizonY + 36f || my > size.height - 96f) continue
+          val dx = b.x - a.x
+          val dy = b.y - a.y
+          val len = sqrt(dx * dx + dy * dy)
+          if (len > bestLen) {
+            bestLen = len
+            bestA = a
+            bestB = b
+          }
+        }
+        val a = bestA ?: continue
+        val b = bestB ?: continue
+        if (bestLen < 85f) continue
+        val mx = (a.x + b.x) * 0.5f
+        val my = (a.y + b.y) * 0.5f
+        val tooClose = placedCenters.any { prev ->
+          val dx = prev.x - mx
+          val dy = prev.y - my
+          dx * dx + dy * dy < 115f * 115f
+        }
+        if (tooClose) continue
+        placedCenters.add(Offset(mx, my))
+
+        var angleDeg = Math.toDegrees(atan2((b.y - a.y).toDouble(), (b.x - a.x).toDouble())).toFloat()
+        if (angleDeg > 90f) angleDeg -= 180f
+        if (angleDeg < -90f) angleDeg += 180f
+        if (abs(angleDeg) > 85f) continue
+
+        nc.save()
+        nc.translate(mx, my)
+        nc.rotate(angleDeg)
+        nc.drawText(label, 0f, 8f, roadLabelHaloPaint)
+        nc.drawText(label, 0f, 8f, roadLabelPaint)
+        nc.restore()
+        if (placedCenters.size >= 8) break
+      }
+    }
+  }
+}
+
