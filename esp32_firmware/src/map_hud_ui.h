@@ -271,11 +271,11 @@ public:
         return mapH - 58;
     }
 
-    // True WebMercator Z12 2D heading-up projection (~36.7 m/px -> ~11.7km x 8.8km view at lat 10-21 deg)
+    // True WebMercator Z17 2D heading-up projection (~1.16 m/px -> ~372m x 235m street-level view at lat 10-21 deg)
     static void project2D(float rightM, float aheadM, int w, int mapH, int& outX, int& outY) {
         int vehX = w / 2;
         int vehY = vehicleScreenY(mapH);
-        float pxPerM = (w > mapH) ? 0.0273f : 0.0265f;
+        float pxPerM = (w > mapH) ? 0.86f : 0.80f;
         outX = vehX + (int)lroundf(rightM * pxPerM);
         outY = vehY - (int)lroundf(aheadM * pxPerM);
     }
@@ -323,21 +323,21 @@ public:
     void prepareFrame(int w, int mapH, const HudData& data) {
         // 1. Roads
         projRoadCount = 0;
-        float sc = (data.mapRoadScale >= 1.0f) ? data.mapRoadScale : 2.0f;
+        float sc = (data.mapRoadScale >= 1.0f) ? data.mapRoadScale : 3.0f;
         for (uint8_t i = 0; i < data.mapRoadCount && i < HudData::MAX_MAP_ROADS; i++) {
             const auto& seg = data.mapRoads[i];
             int x0, y0, x1, y1;
             project2D(seg.x0 * sc, seg.y0 * sc, w, mapH, x0, y0);
             project2D(seg.x1 * sc, seg.y1 * sc, w, mapH, x1, y1);
-            if ((y0 < -14 && y1 < -14) || (y0 > mapH + 14 && y1 > mapH + 14)) continue;
-            if ((x0 < -14 && x1 < -14) || (x0 > w + 14 && x1 > w + 14)) continue;
+            if ((y0 < -18 && y1 < -18) || (y0 > mapH + 18 && y1 > mapH + 18)) continue;
+            if ((x0 < -18 && x1 < -18) || (x0 > w + 18 && x1 > w + 18)) continue;
             projRoads[projRoadCount++] = {(int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1, seg.cls};
         }
 
-        // 2. Wide Z12 route polyline (`mpathz` preferred; falls back to `mpath` if older APK)
+        // 2. Street-level Z17 route polyline (`mpathz` preferred; falls back to `mpath` if older APK)
         projPathCount = 0;
         if (data.miniPathZCount >= 2) {
-            float zsc = (data.miniPathZScale >= 1.0f) ? data.miniPathZScale : 60.0f;
+            float zsc = (data.miniPathZScale >= 1.0f) ? data.miniPathZScale : 3.0f;
             for (uint8_t i = 0; i < data.miniPathZCount && i < HudData::MAX_MINI_PATH_PTS; i++) {
                 int px, py;
                 project2D(data.miniPathZX[i] * zsc, -data.miniPathZY[i] * zsc, w, mapH, px, py);
@@ -370,7 +370,7 @@ public:
 
         projLabelCount = 0;
         if (data.mapLabelCount > 0) {
-            float lsc = (data.mapLabelScale >= 1.0f) ? data.mapLabelScale : 4.0f;
+            float lsc = (data.mapLabelScale >= 1.0f) ? data.mapLabelScale : 3.0f;
             for (uint8_t i = 0; i < data.mapLabelCount && projLabelCount < HudData::MAX_MAP_LABELS; i++) {
                 const auto& lb = data.mapLabels[i];
                 if (lb.name[0] == '\0') continue;
@@ -394,65 +394,67 @@ public:
         int bandH = spr.height();
         spr.fillSprite(COL_BG);
 
-        // 1. Light-mode GOFA Z12 arterial street network
+        // 1. Light-mode GOFA Z17 street-level road network
         if (projRoadCount > 0) {
             for (uint8_t i = 0; i < projRoadCount; i++) {
                 const auto& s = projRoads[i];
-                float hw = (s.cls <= 1) ? 3.8f : ((s.cls == 2) ? 2.6f : 1.7f);
+                float hw = (s.cls <= 1) ? 5.6f : ((s.cls == 2) ? 3.8f : ((s.cls == 3) ? 2.6f : 1.9f));
                 uint16_t casCol = (s.cls <= 1) ? COL_ROAD_MAIN_BD : COL_ROAD_CASE;
-                drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, hw + 1.0f, casCol, yOff);
+                drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, hw + 1.2f, casCol, yOff);
             }
             for (uint8_t i = 0; i < projRoadCount; i++) {
                 const auto& s = projRoads[i];
                 if (s.cls <= 1) {
-                    drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 2.8f, COL_ROAD_MAIN_C, yOff);
-                    drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 1.0f, COL_WHITE, yOff);
+                    drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 4.4f, COL_ROAD_MAIN_C, yOff);
+                    drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 1.4f, COL_WHITE, yOff);
                 } else if (s.cls == 2) {
+                    drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 3.0f, COL_ROAD_SEC, yOff);
+                } else if (s.cls == 3) {
                     drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 1.9f, COL_ROAD_SEC, yOff);
                 } else {
-                    drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 1.2f, COL_ROAD_MINOR, yOff);
+                    drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 1.3f, COL_ROAD_MINOR, yOff);
                 }
             }
         } else {
-            // Wide Z12 district/city arterial fallback grid (~2.2km blocks)
-            int gridStep = 60;
-            int blockShift = (int)lroundf(scrollPhase * 0.0273f) % gridStep;
+            // Street-level Z17 urban block fallback grid (~74m city blocks)
+            int gridStep = 64;
+            int blockShift = (int)lroundf(scrollPhase * 0.86f) % gridStep;
             for (int row = -1; row < 4; row++) {
-                int byTop = vehicleScreenY(mapH) - (row * gridStep - blockShift) - 48;
+                int byTop = vehicleScreenY(mapH) - (row * gridStep - blockShift) - 52;
                 int dy = byTop - yOff;
-                if (dy + 38 >= 0 && dy <= bandH) {
-                    spr.fillRoundRect(w / 2 - 134, dy, 60, 38, 4, COL_BLOCK_FILL);
-                    spr.drawRoundRect(w / 2 - 134, dy, 60, 38, 4, COL_BLOCK_EDGE);
-                    spr.fillRoundRect(w / 2 - 58, dy, 44, 38, 4, COL_BLOCK_FILL);
-                    spr.drawRoundRect(w / 2 - 58, dy, 44, 38, 4, COL_BLOCK_EDGE);
-                    spr.fillRoundRect(w / 2 + 14, dy, 48, 38, 4, COL_BLOCK_FILL);
-                    spr.drawRoundRect(w / 2 + 14, dy, 48, 38, 4, COL_BLOCK_EDGE);
-                    spr.fillRoundRect(w / 2 + 78, dy, 58, 38, 4, COL_BLOCK_FILL);
-                    spr.drawRoundRect(w / 2 + 78, dy, 58, 38, 4, COL_BLOCK_EDGE);
+                if (dy + 42 >= 0 && dy <= bandH) {
+                    spr.fillRoundRect(w / 2 - 134, dy, 60, 42, 4, COL_BLOCK_FILL);
+                    spr.drawRoundRect(w / 2 - 134, dy, 60, 42, 4, COL_BLOCK_EDGE);
+                    spr.fillRoundRect(w / 2 - 58, dy, 42, 42, 4, COL_BLOCK_FILL);
+                    spr.drawRoundRect(w / 2 - 58, dy, 42, 42, 4, COL_BLOCK_EDGE);
+                    spr.fillRoundRect(w / 2 + 16, dy, 46, 42, 4, COL_BLOCK_FILL);
+                    spr.drawRoundRect(w / 2 + 16, dy, 46, 42, 4, COL_BLOCK_EDGE);
+                    spr.fillRoundRect(w / 2 + 78, dy, 58, 42, 4, COL_BLOCK_FILL);
+                    spr.drawRoundRect(w / 2 + 78, dy, 58, 42, 4, COL_BLOCK_EDGE);
                 }
             }
             for (int lane = -2; lane <= 2; lane++) {
                 if (lane == 0) continue;
                 int x0, y0, x1, y1;
-                project2D(lane * 2600.0f, -2400.0f, w, mapH, x0, y0);
-                project2D(lane * 2600.0f, 6000.0f, w, mapH, x1, y1);
-                drawSmoothSeg(spr, x0, y0, x1, y1, 2.8f, COL_ROAD_CASE, yOff);
-                drawSmoothSeg(spr, x0, y0, x1, y1, 1.8f, (abs(lane) == 1) ? COL_ROAD_SEC : COL_ROAD_MINOR, yOff);
+                project2D(lane * 72.0f, -100.0f, w, mapH, x0, y0);
+                project2D(lane * 72.0f, 220.0f, w, mapH, x1, y1);
+                drawSmoothSeg(spr, x0, y0, x1, y1, 3.6f, COL_ROAD_CASE, yOff);
+                drawSmoothSeg(spr, x0, y0, x1, y1, 2.4f, (abs(lane) == 1) ? COL_ROAD_SEC : COL_ROAD_MINOR, yOff);
             }
             for (int r = -1; r < 4; r++) {
-                float aheadM = r * 2200.0f - fmodf(scrollPhase, 2200.0f);
+                float aheadM = r * 74.0f - fmodf(scrollPhase, 74.0f);
                 int x0, y0, x1, y1;
-                project2D(-6200.0f, aheadM, w, mapH, x0, y0);
-                project2D(6200.0f, aheadM, w, mapH, x1, y1);
-                drawSmoothSeg(spr, x0, y0, x1, y1, 3.0f, COL_ROAD_CASE, yOff);
-                drawSmoothSeg(spr, x0, y0, x1, y1, 1.9f, (r % 2 == 0) ? COL_ROAD_SEC : COL_ROAD_MINOR, yOff);
+                project2D(-210.0f, aheadM, w, mapH, x0, y0);
+                project2D(210.0f, aheadM, w, mapH, x1, y1);
+                drawSmoothSeg(spr, x0, y0, x1, y1, 3.8f, COL_ROAD_CASE, yOff);
+                drawSmoothSeg(spr, x0, y0, x1, y1, 2.6f, (r % 2 == 0) ? COL_ROAD_SEC : COL_ROAD_MINOR, yOff);
             }
             int ax0, ay0, ax1, ay1;
-            project2D(0.0f, -2400.0f, w, mapH, ax0, ay0);
-            project2D(0.0f, 6000.0f, w, mapH, ax1, ay1);
-            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 5.2f, COL_ROAD_MAIN_BD, yOff);
-            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 3.6f, COL_ROAD_MAIN_C, yOff);
-            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 1.2f, COL_WHITE, yOff);
+            project2D(0.0f, -100.0f, w, mapH, ax0, ay0);
+            project2D(0.0f, 220.0f, w, mapH, ax1, ay1);
+            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 6.8f, COL_ROAD_MAIN_BD, yOff);
+            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 5.0f, COL_ROAD_MAIN_C, yOff);
+            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 1.5f, COL_WHITE, yOff);
         }
 
         // 2. Split Route Polyline: PASSED in GREY (Google Maps) + ACTIVE ahead in vivid BLUE
@@ -461,35 +463,35 @@ public:
             uint8_t split = min((uint8_t)(projPathCount - 1), activeSplit);
             if (split > 0) {
                 for (uint8_t i = 0; i < split; i++) {
-                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 5.0f, COL_ROUTE_PASS_B, yOff);
+                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 6.4f, COL_ROUTE_PASS_B, yOff);
                 }
                 for (uint8_t i = 0; i < split; i++) {
-                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 3.5f, COL_ROUTE_PASS, yOff);
+                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 4.6f, COL_ROUTE_PASS, yOff);
                 }
             }
             if (split + 1 < projPathCount) {
                 for (uint8_t i = split; i + 1 < projPathCount; i++) {
-                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 5.5f, COL_ROUTE_BD, yOff);
+                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 7.0f, COL_ROUTE_BD, yOff);
                 }
                 for (uint8_t i = split; i + 1 < projPathCount; i++) {
-                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 3.8f, COL_ROUTE_FILL, yOff);
+                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 5.0f, COL_ROUTE_FILL, yOff);
                 }
                 for (uint8_t i = split; i + 1 < projPathCount; i++) {
-                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 1.2f, COL_ROUTE_SHN, yOff);
+                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 1.6f, COL_ROUTE_SHN, yOff);
                 }
             }
         } else {
             int px0, py0, px1, py1, ax0, ay0, ax1, ay1;
-            project2D(0.0f, -2000.0f, w, mapH, px0, py0);
+            project2D(0.0f, -90.0f, w, mapH, px0, py0);
             project2D(0.0f, 0.0f, w, mapH, px1, py1);
-            drawSmoothSeg(spr, px0, py0, px1, py1, 5.0f, COL_ROUTE_PASS_B, yOff);
-            drawSmoothSeg(spr, px0, py0, px1, py1, 3.5f, COL_ROUTE_PASS, yOff);
+            drawSmoothSeg(spr, px0, py0, px1, py1, 6.4f, COL_ROUTE_PASS_B, yOff);
+            drawSmoothSeg(spr, px0, py0, px1, py1, 4.6f, COL_ROUTE_PASS, yOff);
 
             project2D(0.0f, 0.0f, w, mapH, ax0, ay0);
-            project2D(0.0f, 5200.0f, w, mapH, ax1, ay1);
-            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 5.5f, COL_ROUTE_BD, yOff);
-            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 3.8f, COL_ROUTE_FILL, yOff);
-            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 1.2f, COL_ROUTE_SHN, yOff);
+            project2D(0.0f, 190.0f, w, mapH, ax1, ay1);
+            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 7.0f, COL_ROUTE_BD, yOff);
+            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 5.0f, COL_ROUTE_FILL, yOff);
+            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 1.6f, COL_ROUTE_SHN, yOff);
         }
 
         // 3. Pre-filtered Vietnamese nearby street names (white halo, ZERO readPixel!)
@@ -502,15 +504,15 @@ public:
             String st = (data.streetVn.length() > 0) ? data.streetVn : data.street;
             if (st.length() > 0) {
                 int lx, ly;
-                project2D(0.0f, 2800.0f, w, mapH, lx, ly);
+                project2D(0.0f, 95.0f, w, mapH, lx, ly);
                 int tw = vnMeasureText(st);
                 vnDrawTextHaloSprite(spr, lx, ly, tw, yOff, st.c_str(), COL_LABEL_TEXT, COL_LABEL_HALO);
             }
         }
 
-        // 4. Camera pin dot ahead (scaled for Z12 overview)
+        // 4. Camera pin dot ahead (scaled for Z17 street-level view)
         if ((data.leftCamCount > 0 || data.camIcon >= 0) && data.cameraDist > 0 && data.cameraDist <= 600) {
-            float aheadM = 1100.0f + (min((int32_t)500, data.cameraDist) / 500.0f) * 2800.0f;
+            float aheadM = 28.0f + min(116.0f, (float)data.cameraDist * 0.35f);
             int px, py;
             project2D(0.0f, aheadM, w, mapH, px, py);
             int sy = py - yOff;
@@ -624,7 +626,7 @@ public:
 
         bool hasLiveMap = (data.mapRoadCount > 0 || data.miniPathCount >= 2 || data.miniPathZCount >= 2);
         if (!hasLiveMap && smoothSpd >= 2.0f) {
-            scrollPhase = fmodf(scrollPhase + (smoothSpd * 4.0f) * dt, 22000.0f);
+            scrollPhase = fmodf(scrollPhase + (smoothSpd / 3.6f) * dt, 22000.0f);
         }
 
         bool stateDirty = needsFullRedraw ||

@@ -956,7 +956,7 @@ public:
             }
         } else if (strcmp(type, "mpathz") == 0 && hud) {
             JsonArray p = doc["p"].as<JsonArray>();
-            float sc = doc["s"] | 60.0f;
+            float sc = doc["s"] | 3.0f;
             hud->miniPathZScale = constrain(sc, 1.0f, 200.0f);
             uint8_t n = 0;
             int8_t newX[HudData::MAX_MINI_PATH_PTS] = {0};
@@ -997,7 +997,7 @@ public:
             }
         } else if (strcmp(type, "mroad") == 0 && hud) {
             JsonArray r = doc["r"].as<JsonArray>();
-            float sc = doc["s"] | 2.0f;
+            float sc = doc["s"] | 3.0f;
             hud->mapRoadScale = constrain(sc, 1.0f, 100.0f);
             uint8_t n = 0;
             if (!r.isNull()) {
@@ -1015,7 +1015,7 @@ public:
             hud->mapRoadSeq++;
         } else if (strcmp(type, "mlbl") == 0 && hud) {
             JsonArray l = doc["l"].as<JsonArray>();
-            float sc = doc["s"] | 50.0f;
+            float sc = doc["s"] | 3.0f;
             hud->mapLabelScale = constrain(sc, 1.0f, 100.0f);
             uint8_t n = 0;
             if (!l.isNull()) {
