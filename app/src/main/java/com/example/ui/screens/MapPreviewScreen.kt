@@ -138,7 +138,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   var fallbackLayer by remember { mutableStateOf(MapLayerMode.STREET) }
   var headingUp by remember { mutableStateOf(true) }
   var espOverlayOn by remember { mutableStateOf(true) }
-  var zoom by remember { mutableIntStateOf(16) }
+  var zoom by remember { mutableIntStateOf(15) }
   var followVehicle by remember { mutableStateOf(true) }
 
   var vectorData by remember { mutableStateOf(VectorTileData()) }
@@ -469,7 +469,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               buildings = emptyList(),
               vectorMode25D = vector25dMode,
               vectorData = if (vector25dMode) vectorData else null,
-              darkNightMode = vector25dMode,
+              darkNightMode = false,
               tileRadiusX = tileRadiusX,
               tileRadiusY = tileRadiusY,
               onSizeChanged = { canvasSize = it },
@@ -544,7 +544,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               val barDistMeters = routeProgress?.distanceToTurnMeters ?: if (hud.distanceUnit.equals("km", ignoreCase = true)) hud.distanceValue * 1000 else hud.distanceValue
               val barStreetText = routeProgress?.upcomingStreetVn ?: hud.streetLabel
 
-              // Top-left: LARGE crisp GOFA speed-limit sign (66 dp) + compact dark speed chip below
+              // Top-left: EXTRA-LARGE crisp GOFA speed-limit sign (78 dp) + compact light speed chip below
               Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -553,27 +553,29 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                   .padding(start = 10.dp, top = 10.dp),
               ) {
                 if (limitIconId >= 0) {
-                  GofaVectorSign(id = limitIconId, size = 66.dp)
+                  GofaVectorSign(id = limitIconId, size = 78.dp)
                 }
-                DarkCompactSpeedChip(speedKmh = displaySpeed, overSpeed = overSpeed)
+                DarkCompactSpeedChip(speedKmh = displaySpeed, overSpeed = overSpeed, lightMode = true)
               }
 
               // Top-right: floating GOFA camera & warning icon stack with distances underneath
               DarkAlertBadgeColumn(
                 badges = alertBadges,
                 iconSize = 32.dp,
+                lightMode = true,
                 modifier = Modifier
                   .align(Alignment.TopEnd)
                   .padding(end = 10.dp, top = 10.dp),
               )
 
-              // Bottom: sleek dark rounded turn pill ("↱  814 m  Lê Lợi")
+              // Bottom: sleek light rounded turn pill ("↱  814 m  Lê Lợi")
               DarkMapTurnBottomPill(
                 maneuver = barManeuver,
                 distanceMeters = barDistMeters,
                 streetText = barStreetText,
                 onClose = if (isSimulating || pendingStartSim) { { viewModel.stopMapSimulation() } } else null,
                 compact = false,
+                lightMode = true,
                 modifier = Modifier
                   .align(Alignment.BottomCenter)
                   .padding(horizontal = 10.dp, vertical = 10.dp),

@@ -83,6 +83,7 @@ class MapNavController(
     turnProgress: Float,
   ) -> Unit,
   private val onPushBleRoads: (List<Int>) -> Unit,
+  private val onPushBleLabels: (List<EspRoadLabel>) -> Unit = {},
   private val onStopBleRoute: () -> Unit,
 ) {
   private val _state = MutableStateFlow(MapNavState())
@@ -619,6 +620,8 @@ class MapNavController(
             if (nearRoads.size >= 5) {
               onPushBleRoads(nearRoads)
             }
+            val nearLabels = buildEspNearbyLabels(roads, cur.vehiclePoint, cur.vehicleHeading)
+            onPushBleLabels(nearLabels)
           }
         }
         delay(if (cur.isSimulating) 420L else 900L)

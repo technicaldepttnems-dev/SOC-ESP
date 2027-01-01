@@ -263,6 +263,7 @@ object HudRuntime {
         )
       },
       onPushBleRoads = { roads -> sendMapRoadsToEsp(roads) },
+      onPushBleLabels = { labels -> sendMapLabelsToEsp(labels) },
       onStopBleRoute = { stopInAppRouteToEsp() },
     )
     initialized = true
@@ -1534,10 +1535,21 @@ object HudRuntime {
     sendRawPayload(navJson, silent = true)
 
     if (miniPathFlatPx.size >= 4) {
+      val capped = miniPathFlatPx.take(40)
+      var splitIdx = 0
+      var p = 0
+      while (p + 1 < capped.size) {
+        if (capped[p] == 0 && capped[p + 1] == 0) {
+          splitIdx = p / 2
+          break
+        }
+        p += 2
+      }
       val pathArr = org.json.JSONArray()
-      miniPathFlatPx.take(40).forEach { pathArr.put(it.coerceIn(-44, 44)) }
+      capped.forEach { pathArr.put(it.coerceIn(-44, 44)) }
       val pathJson = JSONObject().apply {
         put("t", "mpath")
+        put("si", splitIdx)
         put("p", pathArr)
       }.toString()
       sendRawPayload(pathJson, silent = true)
@@ -1708,14 +1720,35 @@ object HudRuntime {
     setHudLayoutMode(mode)
   }
 
-  /** Streams up to 14 nearest OSM vector road segments relative to vehicle (heading-up) over pure BLE. */
+  /** Streams up to 20 nearest OSM vector road segments (meters / 4) relative to vehicle over pure BLE. */
   fun sendMapRoadsToEsp(roadsFlat: List<Int>) {
     if (!initialized || otaBusy || roadsFlat.size < 5) return
     val arr = org.json.JSONArray()
-    roadsFlat.take(14 * 5).forEach { arr.put(it) }
+    roadsFlat.take(20 * 5).forEach { arr.put(it) }
     val json = JSONObject().apply {
       put("t", "mroad")
+      put("s", 4)
       put("r", arr)
+    }.toString()
+    sendRawPayload(json, silent = true)
+  }
+
+  /** Streams up to 7 nearby Vietnamese street name labels (meters / 4) for ESP32 2D light map. */
+  fun sendMapLabelsToEsp(labels: List<com.example.map.EspRoadLabel>) {
+    if (!initialized || otaBusy) return
+    val arr = org.json.JSONArray()
+    labels.take(7).forEach { lb ->
+      val item = org.json.JSONArray().apply {
+        put(lb.x.coerceIn(-120, 120))
+        put(lb.y.coerceIn(-120, 120))
+        put(lb.name.take(24))
+      }
+      arr.put(item)
+    }
+    val json = JSONObject().apply {
+      put("t", "mlbl")
+      put("s", 4)
+      put("l", arr)
     }.toString()
     sendRawPayload(json, silent = true)
   }

@@ -211,11 +211,19 @@ fun DarkMapTurnBottomPill(
   onClose: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
   compact: Boolean = false,
+  lightMode: Boolean = false,
 ) {
+  val bg = if (lightMode) Color(0xFAFFFFFF) else Color(0xEB0B1526)
+  val borderCol = if (lightMode) Color(0xFFB4C5CC) else Color(0xFF2A5B85)
+  val arrowCol = if (lightMode) Color(0xFF007F4B) else Color(0xFF47CFFF)
+  val distCol = if (lightMode) Color(0xFF141D1D) else Color.White
+  val streetCol = if (lightMode) Color(0xFF283545) else Color(0xFFDDECF8)
+  val closeCol = if (lightMode) Color(0xFF64748B) else Color(0xFF94A3B8)
+
   Surface(
     shape = RoundedCornerShape(if (compact) 11.dp else 14.dp),
-    color = Color(0xEB0B1526),
-    border = BorderStroke(1.2.dp, Color(0xFF2A5B85)),
+    color = bg,
+    border = BorderStroke(1.2.dp, borderCol),
     shadowElevation = 6.dp,
     modifier = modifier
       .fillMaxWidth()
@@ -232,14 +240,14 @@ fun DarkMapTurnBottomPill(
     ) {
       TurnBannerArrowGlyph(
         maneuver = maneuver,
-        color = Color(0xFF47CFFF),
+        color = arrowCol,
         modifier = Modifier.size(if (compact) 22.dp else 26.dp),
       )
       Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
       if (distanceMeters > 0) {
         Text(
           text = formatGoogleNavDistance(distanceMeters),
-          color = Color.White,
+          color = distCol,
           fontFamily = SpaceGroteskFont,
           fontWeight = FontWeight.Bold,
           fontSize = if (compact) 14.sp else 16.sp,
@@ -249,7 +257,7 @@ fun DarkMapTurnBottomPill(
       }
       Text(
         text = streetText.ifBlank { "Đang chờ lộ trình..." },
-        color = Color(0xFFDDECF8),
+        color = streetCol,
         fontWeight = FontWeight.Medium,
         fontSize = if (compact) 12.5.sp else 14.sp,
         maxLines = 1,
@@ -267,7 +275,7 @@ fun DarkMapTurnBottomPill(
           Icon(
             imageVector = Icons.Rounded.Close,
             contentDescription = "Thoát",
-            tint = Color(0xFF94A3B8),
+            tint = closeCol,
             modifier = Modifier.size(if (compact) 15.dp else 18.dp),
           )
         }
@@ -284,8 +292,12 @@ fun DarkAlertBadgeColumn(
   badges: List<com.example.model.GofaSimBadge>,
   iconSize: Dp = 32.dp,
   modifier: Modifier = Modifier,
+  lightMode: Boolean = false,
 ) {
   if (badges.isEmpty()) return
+  val bg = if (lightMode) Color(0xF5FFFFFF) else Color(0xD90B1526)
+  val borderCol = if (lightMode) Color(0xFFB4C5CC) else Color(0xFF24496B)
+  val textCol = if (lightMode) Color(0xFF141D1D) else Color.White
   Column(
     modifier = modifier,
     verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -294,8 +306,8 @@ fun DarkAlertBadgeColumn(
     badges.take(3).forEach { badge ->
       Surface(
         shape = RoundedCornerShape(10.dp),
-        color = Color(0xD90B1526),
-        border = BorderStroke(1.dp, Color(0xFF24496B)),
+        color = bg,
+        border = BorderStroke(1.dp, borderCol),
       ) {
         Column(
           horizontalAlignment = Alignment.CenterHorizontally,
@@ -309,7 +321,7 @@ fun DarkAlertBadgeColumn(
               fontFamily = JetBrainsMonoFont,
               fontSize = 9.sp,
               fontWeight = FontWeight.Bold,
-              color = Color.White,
+              color = textCol,
               maxLines = 1,
             )
           }
@@ -320,18 +332,35 @@ fun DarkAlertBadgeColumn(
 }
 
 /**
- * Compact dark speed pill tucked right beneath the large top-left GOFA speed-limit sign.
+ * Compact speed pill tucked right beneath the large top-left GOFA speed-limit sign.
  */
 @Composable
 fun DarkCompactSpeedChip(
   speedKmh: Int,
   overSpeed: Boolean,
   modifier: Modifier = Modifier,
+  lightMode: Boolean = false,
 ) {
+  val bg = when {
+    overSpeed -> Color(0xE6DC2626)
+    lightMode -> Color(0xF7FFFFFF)
+    else -> Color(0xE60B1526)
+  }
+  val borderCol = when {
+    overSpeed -> Color(0xFFFCA5A5)
+    lightMode -> Color(0xFFB4C5CC)
+    else -> Color(0xFF2A5B85)
+  }
+  val valCol = if (overSpeed || !lightMode) Color.White else Color(0xFF141D1D)
+  val unitCol = when {
+    overSpeed -> Color(0xFFFFE4E6)
+    lightMode -> Color(0xFF475569)
+    else -> Color(0xFF93C5FD)
+  }
   Surface(
     shape = RoundedCornerShape(9.dp),
-    color = if (overSpeed) Color(0xE6DC2626) else Color(0xE60B1526),
-    border = BorderStroke(1.dp, if (overSpeed) Color(0xFFFCA5A5) else Color(0xFF2A5B85)),
+    color = bg,
+    border = BorderStroke(1.dp, borderCol),
     shadowElevation = 3.dp,
     modifier = modifier.testTag("map_dark_speed_chip"),
   ) {
@@ -341,7 +370,7 @@ fun DarkCompactSpeedChip(
     ) {
       Text(
         text = "$speedKmh",
-        color = Color.White,
+        color = valCol,
         fontFamily = SpaceGroteskFont,
         fontWeight = FontWeight.Bold,
         fontSize = 13.sp,
@@ -350,7 +379,7 @@ fun DarkCompactSpeedChip(
       Spacer(Modifier.width(3.dp))
       Text(
         text = "km/h",
-        color = if (overSpeed) Color(0xFFFFE4E6) else Color(0xFF93C5FD),
+        color = unitCol,
         fontFamily = JetBrainsMonoFont,
         fontSize = 9.sp,
         fontWeight = FontWeight.Medium,
@@ -361,9 +390,10 @@ fun DarkCompactSpeedChip(
 }
 
 /**
- * Pixel-matched 320x240 landscape preview of the ESP32 `Map 2.5D` dark navigation mode (uiStyle = 2)
- * matching the user's video: midnight navy 2.5D map, glowing electric cyan-blue route ribbon,
- * red/white nav arrow, large top-left speed-limit sign, top-right alert stack, and bottom turn pill.
+ * Pixel-matched 320x240 landscape preview of the ESP32 `Map 2D` GOFA light navigation mode (uiStyle = 2):
+ * warm cream background, zoomed-out streets with nearby Vietnamese names, emerald arterial avenue,
+ * grey passed route behind vehicle + vivid blue route ahead, GOFA green chevron + halo,
+ * enlarged 68dp speed-limit sign, light alert pills, and light bottom turn pill.
  */
 @Composable
 fun MapHudPreviewContent(
@@ -391,90 +421,129 @@ fun MapHudPreviewContent(
   Box(
     modifier = Modifier
       .fillMaxSize()
-      .background(Color(0xFF0B1220)),
+      .background(Color(0xFFEDEBE8)),
   ) {
-    // Crisp flat 2D top-down dark vector map matching ESP32 map_hud_ui.h & user's video
+    // Zoomed-out flat 2D GOFA light vector map matching ESP32 map_hud_ui.h
     Canvas(modifier = Modifier.fillMaxSize()) {
       val w = size.width
       val h = size.height
-      drawRect(color = Color(0xFF060D1A), size = size)
+      drawRect(color = Color(0xFFEDEBE8), size = size)
 
-      // Flat clean city block rectangles (subtle contrast, zero clutter)
-      val blockFill = Color(0xFF0D1C31)
-      val blockEdge = Color(0xFF1A315A)
+      // Subtle flat light-beige city block footprints
+      val blockFill = Color(0xFFE4DED5)
+      val blockEdge = Color(0xFFD6CFC5)
       listOf(
-        Pair(Offset(w * 0.04f, h * 0.14f), Size(w * 0.24f, h * 0.24f)),
-        Pair(Offset(w * 0.34f, h * 0.08f), Size(w * 0.12f, h * 0.30f)),
-        Pair(Offset(w * 0.56f, h * 0.10f), Size(w * 0.20f, h * 0.28f)),
-        Pair(Offset(w * 0.04f, h * 0.48f), Size(w * 0.24f, h * 0.28f)),
-        Pair(Offset(w * 0.56f, h * 0.48f), Size(w * 0.22f, h * 0.28f)),
-        Pair(Offset(w * 0.82f, h * 0.48f), Size(w * 0.15f, h * 0.28f)),
+        Pair(Offset(w * 0.03f, h * 0.12f), Size(w * 0.21f, h * 0.22f)),
+        Pair(Offset(w * 0.29f, h * 0.08f), Size(w * 0.16f, h * 0.26f)),
+        Pair(Offset(w * 0.55f, h * 0.08f), Size(w * 0.19f, h * 0.26f)),
+        Pair(Offset(w * 0.03f, h * 0.44f), Size(w * 0.21f, h * 0.26f)),
+        Pair(Offset(w * 0.29f, h * 0.44f), Size(w * 0.16f, h * 0.26f)),
+        Pair(Offset(w * 0.55f, h * 0.44f), Size(w * 0.19f, h * 0.26f)),
+        Pair(Offset(w * 0.79f, h * 0.44f), Size(w * 0.17f, h * 0.26f)),
       ).forEach { (tl, sz) ->
         drawRoundRect(blockFill, tl, sz, CornerRadius(6f, 6f))
         drawRoundRect(blockEdge, tl, sz, CornerRadius(6f, 6f), style = Stroke(width = 1f))
       }
 
-      // High-contrast crisp 2D slate-blue street network
-      val roadCase = Color(0xFF122449)
-      val roadMinor = Color(0xFF2A4B82)
-      val roadFill = Color(0xFF34629A)
-      val roadMain = Color(0xFF4377B5)
-      fun road(a: Offset, b: Offset, width: Float, fill: Color = roadFill) {
-        drawLine(roadCase, a, b, strokeWidth = width + 3f, cap = StrokeCap.Round)
+      // Crisp slate/white streets + GOFA emerald-mint central arterial stripe
+      val roadCase = Color(0xFFA8B4C4)
+      val roadMinor = Color(0xFFB4C0D0)
+      val roadSec = Color(0xFFFFFFFF)
+      fun road(a: Offset, b: Offset, width: Float, fill: Color = roadSec, casing: Color = roadCase) {
+        drawLine(casing, a, b, strokeWidth = width + 2.6f, cap = StrokeCap.Round)
         drawLine(fill, a, b, strokeWidth = width, cap = StrokeCap.Round)
       }
-      // Side vertical streets
-      road(Offset(w * 0.30f, 0f), Offset(w * 0.30f, h), 8f, roadMinor)
-      road(Offset(w * 0.79f, 0f), Offset(w * 0.79f, h), 8f, roadMinor)
-      // Cross streets
-      road(Offset(0f, h * 0.43f), Offset(w, h * 0.43f), 11f, roadFill)
-      road(Offset(0f, h * 0.79f), Offset(w, h * 0.79f), 9f, roadMinor)
-      // Diagonal boulevard for natural city feel
-      road(Offset(0f, h * 0.26f), Offset(w * 0.50f, h * 0.43f), 7f, roadMinor)
-      // Main central avenue
-      road(Offset(w * 0.50f, 0f), Offset(w * 0.50f, h), 18f, roadMain)
+      // Surrounding zoomed-out grid streets
+      road(Offset(w * 0.26f, 0f), Offset(w * 0.26f, h), 5.5f, roadMinor)
+      road(Offset(w * 0.76f, 0f), Offset(w * 0.76f, h), 6.5f, roadSec)
+      road(Offset(0f, h * 0.39f), Offset(w, h * 0.39f), 8f, roadSec)
+      road(Offset(0f, h * 0.74f), Offset(w, h * 0.74f), 6f, roadMinor)
+      road(Offset(w * 0.04f, h * 0.18f), Offset(w * 0.50f, h * 0.39f), 4.5f, roadMinor)
+      // Main GOFA emerald-mint avenue
+      drawLine(Color(0xFF8DA6BD), Offset(w * 0.50f, 0f), Offset(w * 0.50f, h), strokeWidth = 15f, cap = StrokeCap.Round)
+      drawLine(Color(0xFF2BC696), Offset(w * 0.50f, 0f), Offset(w * 0.50f, h), strokeWidth = 10.5f, cap = StrokeCap.Round)
+      drawLine(Color.White, Offset(w * 0.50f, 0f), Offset(w * 0.50f, h), strokeWidth = 2.4f, cap = StrokeCap.Round)
 
-      // Crisp constant-width glowing electric cyan-blue 2D route polyline
-      val routePath = Path().apply {
-        moveTo(w * 0.50f, h * 0.90f)
-        lineTo(w * 0.50f, h * 0.43f)
-        lineTo(w * 0.80f, h * 0.43f)
-      }
-      drawPath(routePath, Color(0x5500A8FF), style = Stroke(width = 16f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-      drawPath(routePath, Color(0xFF007BFF), style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-      drawPath(routePath, Color(0xFF33D5FF), style = Stroke(width = 5.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-      drawPath(routePath, Color(0xFFE8FFFF), style = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-
-      // Red/white camera pin dot directly on the road ahead
-      if (hud.camIcon >= 0 || hud.leftCameras.isNotEmpty()) {
-        drawCircle(Color.White, radius = 6.5f, center = Offset(w * 0.50f, h * 0.43f))
-        drawCircle(Color(0xFFF22038), radius = 4.6f, center = Offset(w * 0.50f, h * 0.43f))
-        drawCircle(Color.White, radius = 1.6f, center = Offset(w * 0.50f, h * 0.43f))
-      }
-
-      // Red & white 2D navigation chevron arrow at bottom-center
+      // Split Route Polyline: passed tail in GREY (Google Maps style) + active route ahead in vivid BLUE
       val vx = w * 0.50f
-      val vy = h * 0.70f
-      drawOval(Color(0x66000000), topLeft = Offset(vx - 14f, vy + 9f), size = Size(28f, 8f))
+      val vy = h * 0.67f
+      val passedPath = Path().apply {
+        moveTo(vx, h * 0.90f)
+        lineTo(vx, vy)
+      }
+      drawPath(passedPath, Color(0xFF7B7D7B), style = Stroke(width = 10.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+      drawPath(passedPath, Color(0xFFACB0B5), style = Stroke(width = 7.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+      val activePath = Path().apply {
+        moveTo(vx, vy)
+        lineTo(vx, h * 0.39f)
+        lineTo(w * 0.76f, h * 0.39f)
+        lineTo(w * 0.76f, h * 0.14f)
+      }
+      drawPath(activePath, Color(0xFF0B479C), style = Stroke(width = 11.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+      drawPath(activePath, Color(0xFF1A73E8), style = Stroke(width = 8.0f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+      drawPath(activePath, Color(0xFF5BAEFF), style = Stroke(width = 2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+
+      // Camera pin dot on the active road ahead
+      if (hud.camIcon >= 0 || hud.leftCameras.isNotEmpty()) {
+        drawCircle(Color.White, radius = 6.5f, center = Offset(w * 0.50f, h * 0.39f))
+        drawCircle(Color(0xFFEF233C), radius = 4.6f, center = Offset(w * 0.50f, h * 0.39f))
+        drawCircle(Color.White, radius = 1.6f, center = Offset(w * 0.50f, h * 0.39f))
+      }
+
+      // GOFA emerald-green chevron arrow + soft sage-green translucent radar halo
+      drawCircle(Color(0x45007F4B), radius = 24f, center = Offset(vx, vy))
+      val shadowArrow = Path().apply {
+        moveTo(vx, vy - 12f)
+        lineTo(vx + 12f, vy + 12f)
+        lineTo(vx, vy + 7f)
+        lineTo(vx - 12f, vy + 12f)
+        close()
+      }
+      drawPath(shadowArrow, Color(0x40000000))
       val arrow = Path().apply {
-        moveTo(vx, vy - 16f)
-        lineTo(vx + 14f, vy + 12f)
-        lineTo(vx, vy + 5.5f)
-        lineTo(vx - 14f, vy + 12f)
+        moveTo(vx, vy - 15f)
+        lineTo(vx + 12.5f, vy + 11f)
+        lineTo(vx, vy + 5f)
+        lineTo(vx - 12.5f, vy + 11f)
         close()
       }
-      drawPath(arrow, Color.White, style = Stroke(width = 5f, join = StrokeJoin.Round, cap = StrokeCap.Round))
-      drawPath(arrow, Color(0xFFF22038))
+      drawPath(arrow, Color.White, style = Stroke(width = 4.5f, join = StrokeJoin.Round, cap = StrokeCap.Round))
+      drawPath(arrow, Color(0xFF007F4B))
       val arrowRight = Path().apply {
-        moveTo(vx, vy - 16f)
-        lineTo(vx + 14f, vy + 12f)
-        lineTo(vx, vy + 5.5f)
+        moveTo(vx, vy - 15f)
+        lineTo(vx + 12.5f, vy + 11f)
+        lineTo(vx, vy + 5f)
         close()
       }
-      drawPath(arrowRight, Color(0xFFC81228))
+      drawPath(arrowRight, Color(0xFF005D35))
     }
 
-    // Top-left: LARGE crisp GOFA speed-limit ring + compact speed chip (tap to open settings)
+    // Subtle nearby street name labels showing zoomed-out readability
+    Text(
+      text = "Nguyễn Bá Phát",
+      fontSize = 8.5.sp,
+      fontWeight = FontWeight.Bold,
+      color = Color(0xFF1A242D),
+      modifier = Modifier
+        .align(Alignment.TopCenter)
+        .padding(top = 62.dp, start = 18.dp)
+        .background(Color(0xCCFFFFFF), RoundedCornerShape(4.dp))
+        .padding(horizontal = 3.dp, vertical = 1.dp),
+    )
+    Text(
+      text = "Tự Đức",
+      fontSize = 8.sp,
+      fontWeight = FontWeight.Bold,
+      color = Color(0xFF1A242D),
+      modifier = Modifier
+        .align(Alignment.CenterStart)
+        .padding(start = 18.dp, top = 46.dp)
+        .background(Color(0xCCFFFFFF), RoundedCornerShape(4.dp))
+        .padding(horizontal = 3.dp, vertical = 1.dp),
+    )
+
+    // Top-left: ENLARGED 68dp GOFA speed-limit ring + compact white speed chip (tap to open settings)
     Column(
       horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -484,27 +553,29 @@ fun MapHudPreviewContent(
         .clickable(onClick = onOpenSettings),
     ) {
       if (limitIconId >= 0) {
-        GofaVectorSign(id = limitIconId, size = 58.dp)
+        GofaVectorSign(id = limitIconId, size = 68.dp)
       }
-      DarkCompactSpeedChip(speedKmh = hud.speedValue, overSpeed = overSpeed)
+      DarkCompactSpeedChip(speedKmh = hud.speedValue, overSpeed = overSpeed, lightMode = true)
     }
 
-    // Top-right: floating camera / warning icon stack with distances underneath
+    // Top-right: crisp white floating camera / warning icon stack with distances underneath
     DarkAlertBadgeColumn(
       badges = alertBadges,
       iconSize = 28.dp,
+      lightMode = true,
       modifier = Modifier
         .align(Alignment.TopEnd)
         .padding(end = 8.dp, top = 8.dp),
     )
 
-    // Bottom: sleek dark rounded turn pill ("↱  814 m  Lê Lợi")
+    // Bottom: sleek light rounded turn pill ("↱  814 m  Lê Lợi")
     DarkMapTurnBottomPill(
       maneuver = hud.maneuver,
       distanceMeters = distMeters,
       streetText = hud.streetLabel,
       onClose = onExitMap,
       compact = true,
+      lightMode = true,
       modifier = Modifier
         .align(Alignment.BottomCenter)
         .padding(horizontal = 8.dp, vertical = 6.dp),

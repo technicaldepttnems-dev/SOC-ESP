@@ -102,18 +102,30 @@ struct HudData {
     int8_t   miniPathX[MAX_MINI_PATH_PTS] = {0};
     int8_t   miniPathY[MAX_MINI_PATH_PTS] = {0};
     uint8_t  miniPathCount = 0;
+    uint8_t  miniPathSplit = 0;   // index of vehicle (0,0): <split = passed (grey), >=split = ahead (active)
     uint32_t miniPathSeq = 0;
-    static constexpr int MAX_MAP_ROADS = 14;
+    static constexpr int MAX_MAP_ROADS = 20;
     struct MapRoadSeg {
-        int8_t  x0; // meters / 2 relative to vehicle (+right), clamped -120..120
-        int8_t  y0; // meters / 2 relative to vehicle (+ahead), clamped -120..120
+        int8_t  x0; // meters / mapRoadScale relative to vehicle (+right)
+        int8_t  y0; // meters / mapRoadScale relative to vehicle (+ahead)
         int8_t  x1;
         int8_t  y1;
         uint8_t cls; // 0=motorway, 1=primary, 2=secondary, 3=local, 4=service
     };
     MapRoadSeg mapRoads[MAX_MAP_ROADS] = {};
     uint8_t    mapRoadCount = 0;
+    float      mapRoadScale = 2.0f;
     uint32_t   mapRoadSeq = 0;
+    static constexpr int MAX_MAP_LABELS = 8;
+    struct MapRoadLabel {
+        int8_t x;       // meters / mapLabelScale (+right)
+        int8_t y;       // meters / mapLabelScale (+ahead)
+        char   name[28];
+    };
+    MapRoadLabel mapLabels[MAX_MAP_LABELS] = {};
+    uint8_t      mapLabelCount = 0;
+    float        mapLabelScale = 4.0f;
+    uint32_t     mapLabelSeq = 0;
     double   gpsLat = 0.0;
     double   gpsLon = 0.0;
     bool     hasGpsPos = false;

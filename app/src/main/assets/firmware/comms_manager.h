@@ -649,6 +649,7 @@ public:
                     hud->eta = "--:--";
                     hud->remain = "--";
                     hud->miniPathCount = 0;
+                    hud->miniPathSplit = 0;
                     hud->miniPathSeq++;
                     Serial.println("[NAV] APK nav=0 -> GOFA takeover");
                 }
@@ -918,7 +919,18 @@ public:
                     n++;
                 }
             }
-            bool changed = (n != hud->miniPathCount);
+            int splitIdx = doc["si"] | -1;
+            if (splitIdx < 0) {
+                splitIdx = 0;
+                for (uint8_t i = 0; i < n; i++) {
+                    if (newX[i] == 0 && newY[i] == 0) {
+                        splitIdx = i;
+                        break;
+                    }
+                }
+            }
+            if (splitIdx >= (int)n) splitIdx = (n > 0) ? (int)(n - 1) : 0;
+            bool changed = (n != hud->miniPathCount) || ((uint8_t)splitIdx != hud->miniPathSplit);
             if (!changed) {
                 for (uint8_t i = 0; i < n; i++) {
                     if (newX[i] != hud->miniPathX[i] || newY[i] != hud->miniPathY[i]) {
@@ -933,6 +945,7 @@ public:
                     hud->miniPathY[i] = newY[i];
                 }
                 hud->miniPathCount = n;
+                hud->miniPathSplit = (uint8_t)splitIdx;
                 hud->miniPathSeq++;
             }
             if (n >= 2) {
@@ -940,6 +953,8 @@ public:
             }
         } else if (strcmp(type, "mroad") == 0 && hud) {
             JsonArray r = doc["r"].as<JsonArray>();
+            float sc = doc["s"] | 2.0f;
+            hud->mapRoadScale = constrain(sc, 1.0f, 10.0f);
             uint8_t n = 0;
             if (!r.isNull()) {
                 int segs = min((int)(r.size() / 5), HudData::MAX_MAP_ROADS);
@@ -954,6 +969,37 @@ public:
             }
             hud->mapRoadCount = n;
             hud->mapRoadSeq++;
+        } else if (strcmp(type, "mlbl") == 0 && hud) {
+            JsonArray l = doc["l"].as<JsonArray>();
+            float sc = doc["s"] | 4.0f;
+            hud->mapLabelScale = constrain(sc, 1.0f, 12.0f);
+            uint8_t n = 0;
+            if (!l.isNull()) {
+                int cnt = min((int)l.size(), HudData::MAX_MAP_LABELS);
+                for (int i = 0; i < cnt; i++) {
+                    JsonArray item = l[i].as<JsonArray>();
+                    if (item.isNull() || item.size() < 3) continue;
+                    const char* rawName = item[2].as<const char*>();
+                    if (!rawName || rawName[0] == '\0') continue;
+                    hud->mapLabels[n].x = (int8_t)constrain(item[0].as<int>(), -120, 120);
+                    hud->mapLabels[n].y = (int8_t)constrain(item[1].as<int>(), -120, 120);
+                    // UTF-8 safe copy into char name[28]
+                    size_t dst = 0, src = 0;
+                    while (rawName[src] != '\0') {
+                        uint8_t b = (uint8_t)rawName[src];
+                        size_t clen = (b < 0x80) ? 1 : ((b & 0xE0) == 0xC0 ? 2 : ((b & 0xF0) == 0xE0 ? 3 : 4));
+                        if (dst + clen >= sizeof(hud->mapLabels[n].name)) break;
+                        for (size_t k = 0; k < clen && rawName[src + k] != '\0'; k++) {
+                            hud->mapLabels[n].name[dst++] = rawName[src + k];
+                        }
+                        src += clen;
+                    }
+                    hud->mapLabels[n].name[dst] = '\0';
+                    n++;
+                }
+            }
+            hud->mapLabelCount = n;
+            hud->mapLabelSeq++;
         } else if (strcmp(type, "pos") == 0 && hud) {
             if (doc["lat"].is<double>() || doc["lat"].is<float>()) hud->gpsLat = doc["lat"].as<double>();
             if (doc["lon"].is<double>() || doc["lon"].is<float>()) hud->gpsLon = doc["lon"].as<double>();
