@@ -201,61 +201,169 @@ fun FloatingSpeedCircle(
 }
 
 /**
- * Light frosted rounded bottom ETA bar ("×  12 phút · 4,2 km · 15:22") matching the photo.
+ * Sleek dark rounded bottom turn pill matching the user's video: "[↱]  814 m  Lê Lợi".
  */
 @Composable
-fun AndroidAutoBottomEtaBar(
-  summaryText: String,
+fun DarkMapTurnBottomPill(
+  maneuver: ManeuverType,
+  distanceMeters: Int,
+  streetText: String,
   onClose: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
   compact: Boolean = false,
 ) {
   Surface(
-    shape = RoundedCornerShape(if (compact) 10.dp else 13.dp),
-    color = Color(0xEBEDF2EE),
-    border = BorderStroke(1.dp, Color(0xCCD0DBD4)),
-    shadowElevation = 3.dp,
+    shape = RoundedCornerShape(if (compact) 11.dp else 14.dp),
+    color = Color(0xEB0B1526),
+    border = BorderStroke(1.2.dp, Color(0xFF2A5B85)),
+    shadowElevation = 6.dp,
     modifier = modifier
       .fillMaxWidth()
-      .testTag("android_auto_bottom_bar"),
+      .testTag("dark_map_turn_pill"),
   ) {
     Row(
       verticalAlignment = Alignment.CenterVertically,
       modifier = Modifier
         .fillMaxWidth()
-        .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 5.dp else 8.dp),
+        .padding(
+          horizontal = if (compact) 10.dp else 12.dp,
+          vertical = if (compact) 7.dp else 9.dp,
+        ),
     ) {
-      Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-          .size(if (compact) 24.dp else 30.dp)
-          .let { m -> if (onClose != null) m.clickable(onClick = onClose) else m },
-      ) {
-        Icon(
-          imageVector = Icons.Rounded.Close,
-          contentDescription = "Thoát chế độ Map",
-          tint = Color(0xFF1F2933),
-          modifier = Modifier.size(if (compact) 16.dp else 20.dp),
+      TurnBannerArrowGlyph(
+        maneuver = maneuver,
+        color = Color(0xFF47CFFF),
+        modifier = Modifier.size(if (compact) 22.dp else 26.dp),
+      )
+      Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
+      if (distanceMeters > 0) {
+        Text(
+          text = formatGoogleNavDistance(distanceMeters),
+          color = Color.White,
+          fontFamily = SpaceGroteskFont,
+          fontWeight = FontWeight.Bold,
+          fontSize = if (compact) 14.sp else 16.sp,
+          maxLines = 1,
         )
+        Spacer(Modifier.width(if (compact) 7.dp else 9.dp))
       }
-      Spacer(Modifier.width(4.dp))
       Text(
-        text = summaryText,
-        color = Color(0xFF1F2933),
-        fontFamily = SpaceGroteskFont,
+        text = streetText.ifBlank { "Đang chờ lộ trình..." },
+        color = Color(0xFFDDECF8),
         fontWeight = FontWeight.Medium,
-        fontSize = if (compact) 11.5.sp else 13.5.sp,
+        fontSize = if (compact) 12.5.sp else 14.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f),
+      )
+      if (onClose != null) {
+        Spacer(Modifier.width(4.dp))
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier = Modifier
+            .size(if (compact) 24.dp else 28.dp)
+            .clickable(onClick = onClose),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Close,
+            contentDescription = "Thoát",
+            tint = Color(0xFF94A3B8),
+            modifier = Modifier.size(if (compact) 15.dp else 18.dp),
+          )
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Top-right compact vertical alert stack matching the video (icon + distance right below).
+ */
+@Composable
+fun DarkAlertBadgeColumn(
+  badges: List<com.example.model.GofaSimBadge>,
+  iconSize: Dp = 32.dp,
+  modifier: Modifier = Modifier,
+) {
+  if (badges.isEmpty()) return
+  Column(
+    modifier = modifier,
+    verticalArrangement = Arrangement.spacedBy(5.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+  ) {
+    badges.take(3).forEach { badge ->
+      Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xD90B1526),
+        border = BorderStroke(1.dp, Color(0xFF24496B)),
+      ) {
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp),
+        ) {
+          GofaVectorSign(id = badge.iconId, size = iconSize)
+          if (badge.distanceMeters > 0) {
+            Spacer(Modifier.height(1.dp))
+            Text(
+              text = formatGofaDistance(badge.distanceMeters),
+              fontFamily = JetBrainsMonoFont,
+              fontSize = 9.sp,
+              fontWeight = FontWeight.Bold,
+              color = Color.White,
+              maxLines = 1,
+            )
+          }
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Compact dark speed pill tucked right beneath the large top-left GOFA speed-limit sign.
+ */
+@Composable
+fun DarkCompactSpeedChip(
+  speedKmh: Int,
+  overSpeed: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  Surface(
+    shape = RoundedCornerShape(9.dp),
+    color = if (overSpeed) Color(0xE6DC2626) else Color(0xE60B1526),
+    border = BorderStroke(1.dp, if (overSpeed) Color(0xFFFCA5A5) else Color(0xFF2A5B85)),
+    shadowElevation = 3.dp,
+    modifier = modifier.testTag("map_dark_speed_chip"),
+  ) {
+    Row(
+      verticalAlignment = Alignment.CenterVertically,
+      modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+    ) {
+      Text(
+        text = "$speedKmh",
+        color = Color.White,
+        fontFamily = SpaceGroteskFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = 13.sp,
+        maxLines = 1,
+      )
+      Spacer(Modifier.width(3.dp))
+      Text(
+        text = "km/h",
+        color = if (overSpeed) Color(0xFFFFE4E6) else Color(0xFF93C5FD),
+        fontFamily = JetBrainsMonoFont,
+        fontSize = 9.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
       )
     }
   }
 }
 
 /**
- * Pixel-matched 320x240 landscape preview of the new ESP32 `Map 2.5D` mode (uiStyle = 2)
- * used inside CydDisplayPreview so users see exactly what renders on the 2.8" CYD screen.
+ * Pixel-matched 320x240 landscape preview of the ESP32 `Map 2.5D` dark navigation mode (uiStyle = 2)
+ * matching the user's video: midnight navy 2.5D map, glowing electric cyan-blue route ribbon,
+ * red/white nav arrow, large top-left speed-limit sign, top-right alert stack, and bottom turn pill.
  */
 @Composable
 fun MapHudPreviewContent(
@@ -265,139 +373,136 @@ fun MapHudPreviewContent(
 ) {
   val distMeters = if (hud.distanceUnit.equals("km", ignoreCase = true)) hud.distanceValue * 1000 else hud.distanceValue
   val overSpeed = hud.speedLimit > 0 && hud.speedValue > hud.speedLimit
-  val shieldCode = parseVietnameseRoadShield(hud.streetLabel)
-  val etaSummary = buildString {
-    if (hud.remainingText.isNotBlank() && hud.remainingText != "--") {
-      append(hud.remainingText)
-    } else {
-      append("-- km")
+  val limitIconId = GofaIcons.speedIcon(hud.speedLimit)
+
+  val alertBadges = buildList {
+    if (hud.leftCameras.isNotEmpty()) {
+      addAll(hud.leftCameras.take(2))
+    } else if (hud.camIcon >= 0) {
+      add(com.example.model.GofaSimBadge(hud.camIcon, hud.cameraDistanceMeters))
     }
-    append("  •  ")
-    append(if (hud.etaText.isNotBlank() && hud.etaText != "--:--") hud.etaText else hud.clockText)
+    if (hud.rightSigns.isNotEmpty()) {
+      addAll(hud.rightSigns.take((3 - size).coerceAtLeast(0)))
+    } else if (hud.signIcon >= 0 && size < 3) {
+      add(com.example.model.GofaSimBadge(hud.signIcon, hud.signDistanceMeters))
+    }
   }
 
   Box(
     modifier = Modifier
       .fillMaxSize()
-      .background(Color(0xFFDCE6DB)),
+      .background(Color(0xFF0B1220)),
   ) {
-    // 2.5D perspective road canvas matching ESP32 map_hud_ui.h & user's reference photo
+    // Crisp flat 2D top-down dark vector map matching ESP32 map_hud_ui.h & user's video
     Canvas(modifier = Modifier.fillMaxSize()) {
       val w = size.width
       val h = size.height
-      drawRect(
-        brush = Brush.verticalGradient(
-          colors = listOf(Color(0xFFEAF0EC), Color(0xFFD7E3D8), Color(0xFFCDE0D1)),
-          startY = 0f,
-          endY = h,
-        )
-      )
-      // Subtle side streets in 2.5D perspective
-      val roadCase = Color(0xFFB5C1B9)
-      val roadFill = Color(0xFFEFF4F0)
-      val hz = h * 0.28f
-      fun drawPerspRoad(xTop: Float, xBot: Float, width: Float) {
-        drawLine(roadCase, Offset(xTop, hz), Offset(xBot, h), strokeWidth = width + 3f)
-        drawLine(roadFill, Offset(xTop, hz), Offset(xBot, h), strokeWidth = width)
-      }
-      drawPerspRoad(w * 0.22f, -w * 0.08f, 10f)
-      drawPerspRoad(w * 0.78f, w * 1.08f, 10f)
-      drawLine(roadCase, Offset(0f, h * 0.50f), Offset(w, h * 0.44f), strokeWidth = 10f)
-      drawLine(roadFill, Offset(0f, h * 0.50f), Offset(w, h * 0.44f), strokeWidth = 7f)
-      drawLine(roadCase, Offset(0f, h * 0.67f), Offset(w, h * 0.63f), strokeWidth = 11f)
-      drawLine(roadFill, Offset(0f, h * 0.67f), Offset(w, h * 0.63f), strokeWidth = 8f)
+      drawRect(color = Color(0xFF060D1A), size = size)
 
-      // Central avenue + bold royal-blue route ribbon
-      drawPerspRoad(w * 0.52f, w * 0.50f, 24f)
+      // Flat clean city block rectangles (subtle contrast, zero clutter)
+      val blockFill = Color(0xFF0D1C31)
+      val blockEdge = Color(0xFF1A315A)
+      listOf(
+        Pair(Offset(w * 0.04f, h * 0.14f), Size(w * 0.24f, h * 0.24f)),
+        Pair(Offset(w * 0.34f, h * 0.08f), Size(w * 0.12f, h * 0.30f)),
+        Pair(Offset(w * 0.56f, h * 0.10f), Size(w * 0.20f, h * 0.28f)),
+        Pair(Offset(w * 0.04f, h * 0.48f), Size(w * 0.24f, h * 0.28f)),
+        Pair(Offset(w * 0.56f, h * 0.48f), Size(w * 0.22f, h * 0.28f)),
+        Pair(Offset(w * 0.82f, h * 0.48f), Size(w * 0.15f, h * 0.28f)),
+      ).forEach { (tl, sz) ->
+        drawRoundRect(blockFill, tl, sz, CornerRadius(6f, 6f))
+        drawRoundRect(blockEdge, tl, sz, CornerRadius(6f, 6f), style = Stroke(width = 1f))
+      }
+
+      // High-contrast crisp 2D slate-blue street network
+      val roadCase = Color(0xFF122449)
+      val roadMinor = Color(0xFF2A4B82)
+      val roadFill = Color(0xFF34629A)
+      val roadMain = Color(0xFF4377B5)
+      fun road(a: Offset, b: Offset, width: Float, fill: Color = roadFill) {
+        drawLine(roadCase, a, b, strokeWidth = width + 3f, cap = StrokeCap.Round)
+        drawLine(fill, a, b, strokeWidth = width, cap = StrokeCap.Round)
+      }
+      // Side vertical streets
+      road(Offset(w * 0.30f, 0f), Offset(w * 0.30f, h), 8f, roadMinor)
+      road(Offset(w * 0.79f, 0f), Offset(w * 0.79f, h), 8f, roadMinor)
+      // Cross streets
+      road(Offset(0f, h * 0.43f), Offset(w, h * 0.43f), 11f, roadFill)
+      road(Offset(0f, h * 0.79f), Offset(w, h * 0.79f), 9f, roadMinor)
+      // Diagonal boulevard for natural city feel
+      road(Offset(0f, h * 0.26f), Offset(w * 0.50f, h * 0.43f), 7f, roadMinor)
+      // Main central avenue
+      road(Offset(w * 0.50f, 0f), Offset(w * 0.50f, h), 18f, roadMain)
+
+      // Crisp constant-width glowing electric cyan-blue 2D route polyline
       val routePath = Path().apply {
         moveTo(w * 0.50f, h * 0.90f)
-        lineTo(w * 0.515f, h * 0.56f)
-        quadraticTo(w * 0.52f, h * 0.44f, w * 0.56f, hz)
+        lineTo(w * 0.50f, h * 0.43f)
+        lineTo(w * 0.80f, h * 0.43f)
       }
-      drawPath(routePath, Color(0xFF0F2C6B), style = Stroke(width = 14f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-      drawPath(routePath, Color(0xFF2563EB), style = Stroke(width = 9.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+      drawPath(routePath, Color(0x5500A8FF), style = Stroke(width = 16f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+      drawPath(routePath, Color(0xFF007BFF), style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+      drawPath(routePath, Color(0xFF33D5FF), style = Stroke(width = 5.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+      drawPath(routePath, Color(0xFFE8FFFF), style = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
 
-      // Vehicle avatar (car or scooter matching vehicleMode)
+      // Red/white camera pin dot directly on the road ahead
+      if (hud.camIcon >= 0 || hud.leftCameras.isNotEmpty()) {
+        drawCircle(Color.White, radius = 6.5f, center = Offset(w * 0.50f, h * 0.43f))
+        drawCircle(Color(0xFFF22038), radius = 4.6f, center = Offset(w * 0.50f, h * 0.43f))
+        drawCircle(Color.White, radius = 1.6f, center = Offset(w * 0.50f, h * 0.43f))
+      }
+
+      // Red & white 2D navigation chevron arrow at bottom-center
       val vx = w * 0.50f
-      val vy = h * 0.74f
-      drawOval(Color(0x44000000), topLeft = Offset(vx - 12f, vy + 9f), size = Size(24f, 8f))
-      if (hud.vehicleMode == VehicleMode.CAR) {
-        drawRoundRect(Color(0xFF64748B), Offset(vx - 10f, vy - 15f), Size(20f, 28f), CornerRadius(6f, 6f))
-        drawRoundRect(Color(0xFFF8FAFC), Offset(vx - 8.5f, vy - 13.5f), Size(17f, 25f), CornerRadius(5f, 5f))
-        drawRoundRect(Color(0xFF334155), Offset(vx - 6f, vy - 6f), Size(12f, 8f), CornerRadius(2f, 2f))
-        drawRoundRect(Color(0xFF334155), Offset(vx - 6f, vy + 5f), Size(12f, 5f), CornerRadius(2f, 2f))
-      } else {
-        drawCircle(Color.White, radius = 13f, center = Offset(vx, vy))
-        drawCircle(Color(0xFFCBD5E1), radius = 13f, center = Offset(vx, vy), style = Stroke(width = 1.4f))
-        val dart = Path().apply {
-          moveTo(vx, vy - 9f)
-          lineTo(vx + 7f, vy + 6f)
-          lineTo(vx, vy + 2.5f)
-          lineTo(vx - 7f, vy + 6f)
-          close()
-        }
-        drawPath(dart, Color(0xFF1D4ED8))
+      val vy = h * 0.70f
+      drawOval(Color(0x66000000), topLeft = Offset(vx - 14f, vy + 9f), size = Size(28f, 8f))
+      val arrow = Path().apply {
+        moveTo(vx, vy - 16f)
+        lineTo(vx + 14f, vy + 12f)
+        lineTo(vx, vy + 5.5f)
+        lineTo(vx - 14f, vy + 12f)
+        close()
       }
+      drawPath(arrow, Color.White, style = Stroke(width = 5f, join = StrokeJoin.Round, cap = StrokeCap.Round))
+      drawPath(arrow, Color(0xFFF22038))
+      val arrowRight = Path().apply {
+        moveTo(vx, vy - 16f)
+        lineTo(vx + 14f, vy + 12f)
+        lineTo(vx, vy + 5.5f)
+        close()
+      }
+      drawPath(arrowRight, Color(0xFFC81228))
     }
 
-    // Floating highway shield badge beside the blue route (matches photo!)
-    if (shieldCode != null) {
-      Surface(
-        shape = RoundedCornerShape(5.dp),
-        color = Color(0xFF2563EB),
-        border = BorderStroke(1.2.dp, Color.White),
-        shadowElevation = 2.dp,
-        modifier = Modifier
-          .align(Alignment.Center)
-          .padding(start = 74.dp, bottom = 12.dp),
-      ) {
-        Text(
-          text = shieldCode,
-          color = Color.White,
-          fontSize = 10.sp,
-          fontWeight = FontWeight.Bold,
-          modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
+    // Top-left: LARGE crisp GOFA speed-limit ring + compact speed chip (tap to open settings)
+    Column(
+      horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(5.dp),
+      modifier = Modifier
+        .align(Alignment.TopStart)
+        .padding(start = 8.dp, top = 8.dp)
+        .clickable(onClick = onOpenSettings),
+    ) {
+      if (limitIconId >= 0) {
+        GofaVectorSign(id = limitIconId, size = 58.dp)
       }
+      DarkCompactSpeedChip(speedKmh = hud.speedValue, overSpeed = overSpeed)
     }
 
-    // Top deep-teal rounded banner (tap left arrow area to open settings)
-    AndroidAutoTurnBanner(
+    // Top-right: floating camera / warning icon stack with distances underneath
+    DarkAlertBadgeColumn(
+      badges = alertBadges,
+      iconSize = 28.dp,
+      modifier = Modifier
+        .align(Alignment.TopEnd)
+        .padding(end = 8.dp, top = 8.dp),
+    )
+
+    // Bottom: sleek dark rounded turn pill ("↱  814 m  Lê Lợi")
+    DarkMapTurnBottomPill(
       maneuver = hud.maneuver,
       distanceMeters = distMeters,
       streetText = hud.streetLabel,
-      compact = true,
-      modifier = Modifier
-        .align(Alignment.TopCenter)
-        .padding(horizontal = 8.dp, vertical = 6.dp)
-        .clickable(onClick = onOpenSettings),
-    )
-
-    // Bottom-left floating white circular speed pill
-    FloatingSpeedCircle(
-      speedKmh = hud.speedValue,
-      overSpeed = overSpeed,
-      size = 44.dp,
-      modifier = Modifier
-        .align(Alignment.BottomStart)
-        .padding(start = 10.dp, bottom = 46.dp),
-    )
-
-    // Bottom-right prominent GOFA speed-limit ring
-    val limitIconId = GofaIcons.speedIcon(hud.speedLimit)
-    if (limitIconId >= 0) {
-      Box(
-        modifier = Modifier
-          .align(Alignment.BottomEnd)
-          .padding(end = 8.dp, bottom = 46.dp),
-      ) {
-        GofaVectorSign(id = limitIconId, size = 56.dp)
-      }
-    }
-
-    // Bottom frosted ETA bar (tap X to return to REPINAV)
-    AndroidAutoBottomEtaBar(
-      summaryText = etaSummary,
       onClose = onExitMap,
       compact = true,
       modifier = Modifier

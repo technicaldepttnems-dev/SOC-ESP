@@ -34,6 +34,36 @@ static inline void gofaDrawIcon(TFT_eSPI& tft, int id, int cx, int cy, int d, ui
     }
 }
 
+// Flicker-free sprite version: draws 2x2 supersampled 16-bit GOFA icon straight into a TFT_eSprite
+static inline void gofaDrawIconSprite(TFT_eSprite& spr, int id, int cx, int cy, int d, uint16_t bg = 0xFFFF) {
+    if (id < 0 || id >= GOFA_ICON_COUNT) return;
+    const uint8_t* pix = GOFA_PIX[id];
+    int sprW = spr.width();
+    int sprH = spr.height();
+    int left = cx - d / 2;
+    int top = cy - d / 2;
+    for (int y = 0; y < d; y++) {
+        int dy = top + y;
+        if (dy < 0 || dy >= sprH) continue;
+        for (int x = 0; x < d; x++) {
+            int dx = left + x;
+            if (dx < 0 || dx >= sprW) continue;
+            int r = 0, g = 0, b = 0, solid = 0;
+            for (int s = 0; s < 4; s++) {
+                int sx = ((x * 4 + 1 + (s & 1) * 2) * GOFA_ICON_SRC) / (d * 4);
+                int sy = ((y * 4 + 1 + (s >> 1) * 2) * GOFA_ICON_SRC) / (d * 4);
+                int k = sy * GOFA_ICON_SRC + sx;
+                uint8_t v = pgm_read_byte(&pix[k >> 1]);
+                v = (k & 1) ? (v & 0x0F) : (v >> 4);
+                uint16_t c = v ? pgm_read_word(&GOFA_PAL[id][v]) : bg;
+                if (v) solid++;
+                r += c >> 11; g += (c >> 5) & 0x3F; b += c & 0x1F;
+            }
+            if (solid) spr.drawPixel(dx, dy, ((r / 4) << 11) | ((g / 4) << 5) | (b / 4));
+        }
+    }
+}
+
 static inline uint16_t gofaAccentColor(int id) {
     if (id == 11) return GOFA_COL_BLUE;   // urban_start
     if (id == 10 || id == 12) return GOFA_COL_SLATE; // end_no_overtaking, urban_end

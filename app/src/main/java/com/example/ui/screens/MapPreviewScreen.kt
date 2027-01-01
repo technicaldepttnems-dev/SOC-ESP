@@ -85,11 +85,11 @@ import com.example.map.WebMercator
 import com.example.model.EspConnectionState
 import com.example.model.GofaIcons
 import com.example.model.GofaSimBadge
-import com.example.ui.components.AndroidAutoBottomEtaBar
-import com.example.ui.components.AndroidAutoTurnBanner
 import com.example.ui.components.CockpitCard
+import com.example.ui.components.DarkAlertBadgeColumn
+import com.example.ui.components.DarkCompactSpeedChip
+import com.example.ui.components.DarkMapTurnBottomPill
 import com.example.ui.components.EspQuickControlsRow
-import com.example.ui.components.FloatingSpeedCircle
 import com.example.ui.components.GofaVectorSign
 import com.example.ui.components.InteractiveMapCanvas
 import com.example.ui.components.MapSearchCard
@@ -322,12 +322,12 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "Vector Offline 2.5D",
+              text = "Vector Offline 2D",
               style = MaterialTheme.typography.headlineSmall,
               color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
-              text = "Tải bản đồ Vector 2.5D trong APK • Liên kết Google Maps & BLE REPINAV",
+              text = "Tải bản đồ Vector 2D rõ nét • Liên kết Google Maps & BLE REPINAV",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -336,7 +336,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             text = if (vectorStats.cellCount > 0) "${vectorStats.cellCount} vùng offline" else "Chưa tải vùng",
             color = if (vectorStats.cellCount > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
             backgroundColor = if (vectorStats.cellCount > 0) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
-            contentDesc = "Trạng thái dữ liệu bản đồ vector 2.5D offline",
+            contentDesc = "Trạng thái dữ liệu bản đồ vector 2D offline",
           )
         }
       }
@@ -454,10 +454,10 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             InteractiveMapCanvas(
               modifier = Modifier.fillMaxSize(),
               layerMode = fallbackLayer,
-              is3DMode = vector25dMode,
-              pitchDeg = if (vector25dMode) 50f else 0f,
+              is3DMode = false,
+              pitchDeg = 0f,
               headingUp = headingUp,
-              showBuildings3D = vector25dMode,
+              showBuildings3D = false,
               centerPoint = centerPoint,
               vehiclePoint = vehiclePoint,
               vehicleHeading = vehicleHeading,
@@ -466,9 +466,10 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               destination = destination,
               activeRoute = activeRoute,
               tileBitmaps = tileBitmaps,
-              buildings = if (vector25dMode) vectorData.buildings else emptyList(),
+              buildings = emptyList(),
               vectorMode25D = vector25dMode,
               vectorData = if (vector25dMode) vectorData else null,
+              darkNightMode = vector25dMode,
               tileRadiusX = tileRadiusX,
               tileRadiusY = tileRadiusY,
               onSizeChanged = { canvasSize = it },
@@ -488,7 +489,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 isSimulating && isRouting -> "Mô phỏng GPS • Đang chỉnh tuyến..."
                 isSimulating -> "Mô phỏng GPS"
                 isRouting -> "Đang tự chỉnh tuyến..."
-                else -> "Đang tải Vector 2.5D..."
+                else -> "Đang tải Vector 2D..."
               }
               val badgeColor = when {
                 isSimulating -> Color(0xE6D97706)
@@ -500,7 +501,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 color = badgeColor,
                 modifier = Modifier
                   .align(Alignment.TopCenter)
-                  .padding(top = if (espOverlayOn) 64.dp else 8.dp)
+                  .padding(top = 10.dp)
                   .testTag("map_tile_status_pill"),
               ) {
                 Row(
@@ -517,127 +518,65 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               }
             }
 
-            // Android Auto / Google Maps 2.5D overlay matching reference photo + live GOFA signs
+            // Dark night-mode navigation overlay matching the user's video
             if (espOverlayOn) {
               val displaySpeed = effectiveSpeedKmh
               val displayLimit = hud.speedLimit
               val overSpeed = displayLimit > 0 && displaySpeed > displayLimit
               val limitIconId = GofaIcons.speedIcon(displayLimit)
 
-              val liveCameras = remember(hud.leftCameras, hud.camIcon, hud.cameraDistanceMeters) {
-                if (hud.leftCameras.isNotEmpty()) hud.leftCameras.take(2)
-                else if (hud.camIcon >= 0) listOf(GofaSimBadge(hud.camIcon, hud.cameraDistanceMeters))
-                else emptyList()
-              }
-              val liveSigns = remember(hud.rightSigns, hud.signIcon, hud.signDistanceMeters) {
-                if (hud.rightSigns.isNotEmpty()) hud.rightSigns.take(3)
-                else if (hud.signIcon >= 0) listOf(GofaSimBadge(hud.signIcon, hud.signDistanceMeters))
-                else emptyList()
+              val alertBadges = remember(hud.leftCameras, hud.camIcon, hud.cameraDistanceMeters, hud.rightSigns, hud.signIcon, hud.signDistanceMeters) {
+                buildList {
+                  if (hud.leftCameras.isNotEmpty()) {
+                    addAll(hud.leftCameras.take(2))
+                  } else if (hud.camIcon >= 0) {
+                    add(GofaSimBadge(hud.camIcon, hud.cameraDistanceMeters))
+                  }
+                  if (hud.rightSigns.isNotEmpty()) {
+                    addAll(hud.rightSigns.take((3 - size).coerceAtLeast(0)))
+                  } else if (hud.signIcon >= 0 && size < 3) {
+                    add(GofaSimBadge(hud.signIcon, hud.signDistanceMeters))
+                  }
+                }
               }
 
               val barManeuver = routeProgress?.upcomingManeuver ?: hud.maneuver
               val barDistMeters = routeProgress?.distanceToTurnMeters ?: if (hud.distanceUnit.equals("km", ignoreCase = true)) hud.distanceValue * 1000 else hud.distanceValue
               val barStreetText = routeProgress?.upcomingStreetVn ?: hud.streetLabel
-              val barEtaText = routeProgress?.etaClockText ?: hud.etaText
-              val barSummary = if (routeProgress != null) {
-                if (routeProgress.hasArrived) {
-                  "Đã đến điểm đến  •  ${routeProgress.etaClockText}"
-                } else {
-                  "${formatCompactDurationVi(routeProgress.remainingDurationSeconds)}  •  ${routeProgress.remainingText}  •  ${routeProgress.etaClockText}"
-                }
-              } else {
-                val rm = hud.remainingText.ifBlank { "--" }
-                "$rm  •  $barEtaText"
-              }
 
-              // Top rounded deep-teal navigation banner (arrow + distance + highway shield + VN street)
-              AndroidAutoTurnBanner(
-                maneuver = barManeuver,
-                distanceMeters = barDistMeters,
-                streetText = barStreetText,
-                compact = true,
-                modifier = Modifier
-                  .align(Alignment.TopCenter)
-                  .padding(horizontal = 8.dp, vertical = 8.dp),
-              )
-
-              // Right-side compact GOFA speed-limit sign (enlarged for easy riding glance) + warning signs column
+              // Top-left: LARGE crisp GOFA speed-limit sign (66 dp) + compact dark speed chip below
               Column(
-                modifier = Modifier
-                  .align(Alignment.CenterEnd)
-                  .padding(end = 8.dp, top = 66.dp, bottom = 52.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                  .align(Alignment.TopStart)
+                  .padding(start = 10.dp, top = 10.dp),
               ) {
                 if (limitIconId >= 0) {
                   GofaVectorSign(id = limitIconId, size = 66.dp)
                 }
-                liveSigns.take(2).forEach { badge ->
-                  Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    GofaVectorSign(id = badge.iconId, size = 32.dp)
-                    if (badge.distanceMeters > 0) {
-                      Surface(shape = RoundedCornerShape(6.dp), color = Color(0xDD0F172A)) {
-                        Text(
-                          text = formatGofaDistance(badge.distanceMeters),
-                          fontFamily = JetBrainsMonoFont,
-                          fontSize = 8.sp,
-                          fontWeight = FontWeight.Bold,
-                          color = Color.White,
-                          modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                        )
-                      }
-                    }
-                  }
-                }
+                DarkCompactSpeedChip(speedKmh = displaySpeed, overSpeed = overSpeed)
               }
 
-              // Left-side compact GOFA cameras stacked neatly above speed circle
-              if (liveCameras.isNotEmpty()) {
-                Column(
-                  modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 10.dp, bottom = 108.dp),
-                  verticalArrangement = Arrangement.spacedBy(4.dp),
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                  liveCameras.forEach { badge ->
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                      GofaVectorSign(id = badge.iconId, size = 34.dp)
-                      if (badge.distanceMeters > 0) {
-                        Surface(shape = RoundedCornerShape(6.dp), color = Color(0xDD0F172A)) {
-                          Text(
-                            text = formatGofaDistance(badge.distanceMeters),
-                            fontFamily = JetBrainsMonoFont,
-                            fontSize = 8.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-                          )
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-
-              // Bottom-left floating white circular speed badge ("8 km/h")
-              FloatingSpeedCircle(
-                speedKmh = displaySpeed,
-                overSpeed = overSpeed,
-                size = 50.dp,
+              // Top-right: floating GOFA camera & warning icon stack with distances underneath
+              DarkAlertBadgeColumn(
+                badges = alertBadges,
+                iconSize = 32.dp,
                 modifier = Modifier
-                  .align(Alignment.BottomStart)
-                  .padding(start = 10.dp, bottom = 52.dp),
+                  .align(Alignment.TopEnd)
+                  .padding(end = 10.dp, top = 10.dp),
               )
 
-              // Bottom frosted light ETA summary bar ("×  12 phút · 4.2 km · 15:22")
-              AndroidAutoBottomEtaBar(
-                summaryText = barSummary,
-                compact = true,
+              // Bottom: sleek dark rounded turn pill ("↱  814 m  Lê Lợi")
+              DarkMapTurnBottomPill(
+                maneuver = barManeuver,
+                distanceMeters = barDistMeters,
+                streetText = barStreetText,
                 onClose = if (isSimulating || pendingStartSim) { { viewModel.stopMapSimulation() } } else null,
+                compact = false,
                 modifier = Modifier
                   .align(Alignment.BottomCenter)
-                  .padding(horizontal = 8.dp, vertical = 6.dp),
+                  .padding(horizontal = 10.dp, vertical = 10.dp),
               )
             }
 
@@ -674,7 +613,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               icon = { Icon(Icons.Rounded.LocationCity, contentDescription = null, modifier = Modifier.size(16.dp)) },
               modifier = Modifier.heightIn(min = 48.dp).testTag("map_layer_vec25d"),
             ) {
-              Text("Vector 2.5D", maxLines = 1, overflow = TextOverflow.Ellipsis)
+              Text("Vector 2D", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             SegmentedButton(
               selected = !vector25dMode && fallbackLayer == MapLayerMode.SATELLITE,

@@ -185,6 +185,7 @@ fun InteractiveMapCanvas(
   buildings: List<BuildingFootprint>,
   vectorMode25D: Boolean = false,
   vectorData: VectorTileData? = null,
+  darkNightMode: Boolean = true,
   tileRadiusX: Int,
   tileRadiusY: Int,
   onSizeChanged: (IntSize) -> Unit,
@@ -196,23 +197,23 @@ fun InteractiveMapCanvas(
     Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
   }
   val tileMatrix = remember { Matrix() }
-  val roadLabelPaint = remember {
+  val roadLabelPaint = remember(darkNightMode) {
     Paint(Paint.ANTI_ALIAS_FLAG).apply {
       textAlign = Paint.Align.CENTER
       typeface = android.graphics.Typeface.DEFAULT_BOLD
-      textSize = 25f
-      color = android.graphics.Color.rgb(55, 65, 81)
+      textSize = if (darkNightMode) 27f else 24f
+      color = if (darkNightMode) android.graphics.Color.rgb(240, 246, 255) else android.graphics.Color.rgb(55, 65, 81)
       style = Paint.Style.FILL
     }
   }
-  val roadLabelHaloPaint = remember {
+  val roadLabelHaloPaint = remember(darkNightMode) {
     Paint(Paint.ANTI_ALIAS_FLAG).apply {
       textAlign = Paint.Align.CENTER
       typeface = android.graphics.Typeface.DEFAULT_BOLD
-      textSize = 25f
-      color = android.graphics.Color.argb(235, 255, 255, 255)
+      textSize = if (darkNightMode) 27f else 24f
+      color = if (darkNightMode) android.graphics.Color.argb(235, 6, 13, 26) else android.graphics.Color.argb(235, 255, 255, 255)
       style = Paint.Style.STROKE
-      strokeWidth = 6f
+      strokeWidth = 7f
       strokeJoin = Paint.Join.ROUND
     }
   }
@@ -282,6 +283,7 @@ fun InteractiveMapCanvas(
     if (is3DMode) {
       val horizonEnd = (proj.horizonY.coerceIn(0f, size.height * 0.48f)) + 36f
       val skyColors = when {
+        useVectorLayer && darkNightMode -> listOf(Color(0xFF060B15), Color(0xFF091120), Color(0xFF0D182C))
         useVectorLayer -> listOf(Color(0xFF7CB7E8), Color(0xFFB6D8F3), Color(0xFFEAF2F8))
         layerMode == MapLayerMode.SATELLITE -> listOf(Color(0xFF061321), Color(0xFF13334C), Color(0xFF2B5876))
         else -> listOf(Color(0xFF5FA2DC), Color(0xFF9EC7EA), Color(0xFFDDEAF5))
@@ -296,6 +298,7 @@ fun InteractiveMapCanvas(
       )
       // Ground base color below horizon
       val groundBase = when {
+        useVectorLayer && darkNightMode -> Color(0xFF060D1A) // Deep crisp midnight navy matching video
         useVectorLayer -> Color(0xFFF5F3EA) // Warm Google Maps pastel cream
         layerMode == MapLayerMode.SATELLITE -> Color(0xFF14272D)
         else -> Color(0xFFDDE6EE)
@@ -308,6 +311,7 @@ fun InteractiveMapCanvas(
     } else {
       drawRect(
         color = when {
+          useVectorLayer && darkNightMode -> Color(0xFF060D1A)
           useVectorLayer -> Color(0xFFF5F3EA)
           layerMode == MapLayerMode.SATELLITE -> Color(0xFF102027)
           else -> Color(0xFFE5ECF2)
@@ -316,7 +320,7 @@ fun InteractiveMapCanvas(
       )
     }
 
-    // 2. Map tiles OR crisp offline 2.5D Vector layer (Google Maps pastel style!)
+    // 2. Map tiles OR crisp offline 2.5D Vector layer
     if (useVectorLayer && vectorData != null) {
       drawVector25DLayer(
         vectorData = vectorData,
@@ -325,6 +329,7 @@ fun InteractiveMapCanvas(
         centerTileY = centerTileY,
         tilePx = tilePx,
         zoom = zoom,
+        darkNightMode = darkNightMode,
         roadLabelPaint = roadLabelPaint,
         roadLabelHaloPaint = roadLabelHaloPaint,
       )
@@ -393,6 +398,7 @@ fun InteractiveMapCanvas(
     if (is3DMode) {
       val hzTop = proj.horizonY.coerceAtLeast(0f)
       val hazeColor = when {
+        useVectorLayer && darkNightMode -> Color(0xFF091120)
         useVectorLayer -> Color(0xFFEAF2F8)
         layerMode == MapLayerMode.SATELLITE -> Color(0xFF2B5876)
         else -> Color(0xFFDDEAF5)
@@ -498,32 +504,55 @@ fun InteractiveMapCanvas(
         }
       }
 
-      // Draw traveled segment first (muted silver-grey with crisp dark casing)
+      // Draw traveled segment first (muted slate tail behind vehicle)
       if (traveledStarted) {
         drawPath(
           path = traveledPath,
-          color = Color(0xFF334155).copy(alpha = 0.88f),
+          color = if (darkNightMode && useVectorLayer) Color(0xFF15253E) else Color(0xFF334155).copy(alpha = 0.88f),
           style = Stroke(width = 16f, cap = StrokeCap.Butt, join = StrokeJoin.Round),
         )
         drawPath(
           path = traveledPath,
-          color = Color(0xFFC9CED4),
-          style = Stroke(width = 11.5f, cap = StrokeCap.Butt, join = StrokeJoin.Round),
+          color = if (darkNightMode && useVectorLayer) Color(0xFF475C7A) else Color(0xFFC9CED4),
+          style = Stroke(width = 10.5f, cap = StrokeCap.Butt, join = StrokeJoin.Round),
         )
       }
 
-      // Draw upcoming segment boldly on top (electric royal-blue / indigo with dark navy casing)
+      // Draw upcoming segment boldly on top (glowing electric cyan-blue route matching video!)
       if (upcomingStarted) {
-        drawPath(
-          path = upcomingPath,
-          color = Color(0xFF0F123D),
-          style = Stroke(width = 17f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-        drawPath(
-          path = upcomingPath,
-          color = Color(0xFF3B1DF5),
-          style = Stroke(width = 12f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
+        if (darkNightMode && useVectorLayer) {
+          drawPath(
+            path = upcomingPath,
+            color = Color(0x5500A8FF),
+            style = Stroke(width = 24f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+          )
+          drawPath(
+            path = upcomingPath,
+            color = Color(0xFF007BFF),
+            style = Stroke(width = 15f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+          )
+          drawPath(
+            path = upcomingPath,
+            color = Color(0xFF33D1FF),
+            style = Stroke(width = 8.5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+          )
+          drawPath(
+            path = upcomingPath,
+            color = Color(0xFFE0F8FF),
+            style = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+          )
+        } else {
+          drawPath(
+            path = upcomingPath,
+            color = Color(0xFF0F123D),
+            style = Stroke(width = 17f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+          )
+          drawPath(
+            path = upcomingPath,
+            color = Color(0xFF3B1DF5),
+            style = Stroke(width = 12f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+          )
+        }
       }
     }
 
@@ -539,6 +568,7 @@ fun InteractiveMapCanvas(
         tilePx = tilePx,
         zoom = zoom,
         isSatellite = !useVectorLayer && layerMode == MapLayerMode.SATELLITE,
+        darkNightMode = darkNightMode && useVectorLayer,
       )
     }
 
@@ -566,61 +596,95 @@ fun InteractiveMapCanvas(
       }
     }
 
-    // 7. Google Maps-style vehicle puck: solid white circle disc + crisp solid royal-blue dart arrow
+    // 7. Vehicle marker: crisp red-and-white navigation chevron arrow in dark mode (matches video!)
     val (vx, vy) = WebMercator.latLonToTileFrac(vehiclePoint.lat, vehiclePoint.lon, zoom)
     val vgx = ((vx - centerTileX) * tilePx).toFloat()
     val vgy = ((vy - centerTileY) * tilePx).toFloat()
     val vCenter = proj.projectGround(vgx, vgy, elevPx = if (is3DMode) 3f else 0f)
     if (vCenter != null) {
-      val puckRadius = if (is3DMode) 28f else 25f
-      // Soft drop shadow beneath the white disc
-      drawCircle(
-        color = Color.Black.copy(alpha = 0.26f),
-        radius = puckRadius + 1.5f,
-        center = Offset(vCenter.x, vCenter.y + 2.5f),
-      )
-      // Solid crisp white circular puck
-      drawCircle(
-        color = Color.White.copy(alpha = 0.96f),
-        radius = puckRadius,
-        center = Offset(vCenter.x, vCenter.y),
-      )
-      drawCircle(
-        color = Color(0xFFD5DCE4),
-        radius = puckRadius,
-        center = Offset(vCenter.x, vCenter.y),
-        style = Stroke(width = 1.2f),
-      )
-
-      // Inside white puck: solid blue dot when stationary, royal-blue arrow dart when moving
-      if (!isMoving) {
-        drawCircle(
-          color = Color(0xFF165DFC),
-          radius = if (is3DMode) 11f else 9.5f,
-          center = Offset(vCenter.x, vCenter.y),
-        )
-      } else {
+      if (darkNightMode && useVectorLayer) {
         val headRad = Math.toRadians(vehicleHeading.toDouble())
         val fX = sin(headRad).toFloat()
         val fY = -cos(headRad).toFloat()
         val rX = cos(headRad).toFloat()
         val rY = sin(headRad).toFloat()
-        val arrowScale = if (is3DMode) 1.08f else 1.0f
+        val s = if (is3DMode) 1.55f else 1.25f
 
-        val tip = proj.projectGround(vgx + fX * 16.5f * arrowScale, vgy + fY * 16.5f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
-        val right = proj.projectGround(vgx - fX * 11.5f * arrowScale + rX * 11.5f * arrowScale, vgy - fY * 11.5f * arrowScale + rY * 11.5f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
-        val tail = proj.projectGround(vgx - fX * 6.0f * arrowScale, vgy - fY * 6.0f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
-        val left = proj.projectGround(vgx - fX * 11.5f * arrowScale - rX * 11.5f * arrowScale, vgy - fY * 11.5f * arrowScale - rY * 11.5f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
+        val tip = proj.projectGround(vgx + fX * 19f * s, vgy + fY * 19f * s, elevPx = if (is3DMode) 5f else 0f)
+        val right = proj.projectGround(vgx - fX * 13f * s + rX * 13f * s, vgy - fY * 13f * s + rY * 13f * s, elevPx = if (is3DMode) 5f else 0f)
+        val tail = proj.projectGround(vgx - fX * 6f * s, vgy - fY * 6f * s, elevPx = if (is3DMode) 5f else 0f)
+        val left = proj.projectGround(vgx - fX * 13f * s - rX * 13f * s, vgy - fY * 13f * s - rY * 13f * s, elevPx = if (is3DMode) 5f else 0f)
 
+        drawCircle(
+          color = Color(0x55000000),
+          radius = 22f,
+          center = Offset(vCenter.x, vCenter.y + 4f),
+        )
         if (tip != null && right != null && tail != null && left != null) {
-          val dart = Path().apply {
+          val chevron = Path().apply {
             moveTo(tip.x, tip.y)
             lineTo(right.x, right.y)
             lineTo(tail.x, tail.y)
             lineTo(left.x, left.y)
             close()
           }
-          drawPath(path = dart, color = Color(0xFF165DFC))
+          drawPath(path = chevron, color = Color.White, style = Stroke(width = 7f, join = StrokeJoin.Round, cap = StrokeCap.Round))
+          drawPath(path = chevron, color = Color(0xFFF22038))
+          val rightHalf = Path().apply {
+            moveTo(tip.x, tip.y)
+            lineTo(right.x, right.y)
+            lineTo(tail.x, tail.y)
+            close()
+          }
+          drawPath(path = rightHalf, color = Color(0xFFD6142A))
+        }
+      } else {
+        val puckRadius = if (is3DMode) 28f else 25f
+        drawCircle(
+          color = Color.Black.copy(alpha = 0.26f),
+          radius = puckRadius + 1.5f,
+          center = Offset(vCenter.x, vCenter.y + 2.5f),
+        )
+        drawCircle(
+          color = Color.White.copy(alpha = 0.96f),
+          radius = puckRadius,
+          center = Offset(vCenter.x, vCenter.y),
+        )
+        drawCircle(
+          color = Color(0xFFD5DCE4),
+          radius = puckRadius,
+          center = Offset(vCenter.x, vCenter.y),
+          style = Stroke(width = 1.2f),
+        )
+        if (!isMoving) {
+          drawCircle(
+            color = Color(0xFF165DFC),
+            radius = if (is3DMode) 11f else 9.5f,
+            center = Offset(vCenter.x, vCenter.y),
+          )
+        } else {
+          val headRad = Math.toRadians(vehicleHeading.toDouble())
+          val fX = sin(headRad).toFloat()
+          val fY = -cos(headRad).toFloat()
+          val rX = cos(headRad).toFloat()
+          val rY = sin(headRad).toFloat()
+          val arrowScale = if (is3DMode) 1.08f else 1.0f
+
+          val tip = proj.projectGround(vgx + fX * 16.5f * arrowScale, vgy + fY * 16.5f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
+          val right = proj.projectGround(vgx - fX * 11.5f * arrowScale + rX * 11.5f * arrowScale, vgy - fY * 11.5f * arrowScale + rY * 11.5f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
+          val tail = proj.projectGround(vgx - fX * 6.0f * arrowScale, vgy - fY * 6.0f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
+          val left = proj.projectGround(vgx - fX * 11.5f * arrowScale - rX * 11.5f * arrowScale, vgy - fY * 11.5f * arrowScale - rY * 11.5f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
+
+          if (tip != null && right != null && tail != null && left != null) {
+            val dart = Path().apply {
+              moveTo(tip.x, tip.y)
+              lineTo(right.x, right.y)
+              lineTo(tail.x, tail.y)
+              lineTo(left.x, left.y)
+              close()
+            }
+            drawPath(path = dart, color = Color(0xFF165DFC))
+          }
         }
       }
     }
@@ -636,6 +700,7 @@ private fun DrawScope.drawBuildings3D(
   tilePx: Float,
   zoom: Int,
   isSatellite: Boolean,
+  darkNightMode: Boolean = false,
 ) {
   val metersPerPx = WebMercator.metersPerPixel(centerLat, zoom).toFloat().coerceAtLeast(0.05f)
   val renderList = ArrayList<RenderBuilding>(buildings.size)
@@ -689,13 +754,24 @@ private fun DrawScope.drawBuildings3D(
   // Painter's algorithm: draw farthest buildings first
   renderList.sortByDescending { it.depth }
 
-  val wallBaseColor = if (isSatellite) Color(0xFFD6DEE8) else Color(0xFFE7EFF7)
-  val roofBaseColor = if (isSatellite) Color(0xFFEEF4FA) else Color(0xFFF6FAFD)
-  val edgeColor = if (isSatellite) Color(0xFF475569) else Color(0xFF94A3B8)
+  val wallBaseColor = when {
+    darkNightMode -> Color(0xFF121E36)
+    isSatellite -> Color(0xFFD6DEE8)
+    else -> Color(0xFFE7EFF7)
+  }
+  val roofBaseColor = when {
+    darkNightMode -> Color(0xFF1A2A47)
+    isSatellite -> Color(0xFFEEF4FA)
+    else -> Color(0xFFF6FAFD)
+  }
+  val edgeColor = when {
+    darkNightMode -> Color(0xFF2D4670)
+    isSatellite -> Color(0xFF475569)
+    else -> Color(0xFF94A3B8)
+  }
 
-  val alpha = if (isSatellite) 0.76f else 0.88f
+  val alpha = if (darkNightMode) 0.72f else if (isSatellite) 0.76f else 0.88f
   for (rb in renderList) {
-    // Tall landmark subtle cool-blue tint
     val tallMix = ((rb.heightMeters - 12f) / 48f).coerceIn(0f, 1f)
     for (w in rb.walls) {
       val p = Path().apply {
@@ -705,9 +781,9 @@ private fun DrawScope.drawBuildings3D(
         lineTo(w.x3, w.y3)
         close()
       }
-      val r = ((wallBaseColor.red * (1f - tallMix * 0.25f) + 0.12f * tallMix) * w.shade).coerceIn(0f, 1f)
-      val g = ((wallBaseColor.green * (1f - tallMix * 0.12f) + 0.30f * tallMix) * w.shade).coerceIn(0f, 1f)
-      val bl = ((wallBaseColor.blue + 0.10f * tallMix) * w.shade).coerceIn(0f, 1f)
+      val r = if (darkNightMode) (wallBaseColor.red * w.shade).coerceIn(0f, 1f) else ((wallBaseColor.red * (1f - tallMix * 0.25f) + 0.12f * tallMix) * w.shade).coerceIn(0f, 1f)
+      val g = if (darkNightMode) ((wallBaseColor.green + 0.04f * tallMix) * w.shade).coerceIn(0f, 1f) else ((wallBaseColor.green * (1f - tallMix * 0.12f) + 0.30f * tallMix) * w.shade).coerceIn(0f, 1f)
+      val bl = if (darkNightMode) ((wallBaseColor.blue + 0.08f * tallMix) * w.shade).coerceIn(0f, 1f) else ((wallBaseColor.blue + 0.10f * tallMix) * w.shade).coerceIn(0f, 1f)
       drawPath(path = p, color = Color(r, g, bl, alpha))
     }
     val roofPath = Path().apply {
@@ -716,17 +792,15 @@ private fun DrawScope.drawBuildings3D(
       }
       close()
     }
-    val rr = (roofBaseColor.red - tallMix * 0.10f).coerceIn(0f, 1f)
-    val rg = (roofBaseColor.green - tallMix * 0.04f).coerceIn(0f, 1f)
-    drawPath(path = roofPath, color = Color(rr, rg, roofBaseColor.blue, alpha.coerceAtLeast(0.84f)))
-    drawPath(path = roofPath, color = edgeColor.copy(alpha = 0.50f), style = Stroke(width = 1.2f))
+    val rr = if (darkNightMode) roofBaseColor.red else (roofBaseColor.red - tallMix * 0.10f).coerceIn(0f, 1f)
+    val rg = if (darkNightMode) (roofBaseColor.green + 0.03f * tallMix).coerceIn(0f, 1f) else (roofBaseColor.green - tallMix * 0.04f).coerceIn(0f, 1f)
+    drawPath(path = roofPath, color = Color(rr, rg, roofBaseColor.blue, alpha.coerceAtLeast(if (darkNightMode) 0.78f else 0.84f)))
+    drawPath(path = roofPath, color = edgeColor.copy(alpha = if (darkNightMode) 0.60f else 0.50f), style = Stroke(width = 1.1f))
   }
 }
 
 /**
- * Draws real OpenStreetMap offline vector polygons & roads in true pinhole 2.5D perspective,
- * matching the crisp Google Maps pastel palette (warm cream land, sage parks, sky-blue rivers,
- * clean cased roads, and haloed Vietnamese street names).
+ * Draws real OpenStreetMap offline vector polygons & roads in true pinhole 2.5D perspective.
  */
 private fun DrawScope.drawVector25DLayer(
   vectorData: VectorTileData,
@@ -735,11 +809,12 @@ private fun DrawScope.drawVector25DLayer(
   centerTileY: Double,
   tilePx: Float,
   zoom: Int,
+  darkNightMode: Boolean,
   roadLabelPaint: Paint,
   roadLabelHaloPaint: Paint,
 ) {
   // 1. Parks & green spaces
-  val parkColor = Color(0xFFD6ECD2)
+  val parkColor = if (darkNightMode) Color(0xFF0E2326) else Color(0xFFD6ECD2)
   for (park in vectorData.parks) {
     val path = Path()
     var started = false
@@ -760,7 +835,7 @@ private fun DrawScope.drawVector25DLayer(
   }
 
   // 2. Rivers, lakes & canals
-  val waterColor = Color(0xFFA2E0F9)
+  val waterColor = if (darkNightMode) Color(0xFF0A2A4A) else Color(0xFFA2E0F9)
   for (water in vectorData.waters) {
     val path = Path()
     var started = false
@@ -826,14 +901,24 @@ private fun DrawScope.drawVector25DLayer(
     else -> 0.58f
   }
 
-  // Pass A: subtle crisp grey casing
+  // Pass A: subtle crisp road casing
   for ((road, path, _) in roadPaths) {
-    val (casingW, casingColor) = when (road.roadClass) {
-      VectorRoadClass.MOTORWAY -> (16f * zoomScale) to Color(0xFFD99A36)
-      VectorRoadClass.PRIMARY -> (14f * zoomScale) to Color(0xFFD6B96D)
-      VectorRoadClass.SECONDARY -> (11.5f * zoomScale) to Color(0xFFCDD5DF)
-      VectorRoadClass.LOCAL -> (8.5f * zoomScale) to Color(0xFFD1D8E0)
-      VectorRoadClass.SERVICE -> (5.5f * zoomScale) to Color(0xFFDCE1E7)
+    val (casingW, casingColor) = if (darkNightMode) {
+      when (road.roadClass) {
+        VectorRoadClass.MOTORWAY -> (18f * zoomScale) to Color(0xFF13264D)
+        VectorRoadClass.PRIMARY -> (15.5f * zoomScale) to Color(0xFF122449)
+        VectorRoadClass.SECONDARY -> (12.5f * zoomScale) to Color(0xFF10203F)
+        VectorRoadClass.LOCAL -> (9.5f * zoomScale) to Color(0xFF0D1B36)
+        VectorRoadClass.SERVICE -> (6.2f * zoomScale) to Color(0xFF0B162C)
+      }
+    } else {
+      when (road.roadClass) {
+        VectorRoadClass.MOTORWAY -> (16f * zoomScale) to Color(0xFFD99A36)
+        VectorRoadClass.PRIMARY -> (14f * zoomScale) to Color(0xFFD6B96D)
+        VectorRoadClass.SECONDARY -> (11.5f * zoomScale) to Color(0xFFCDD5DF)
+        VectorRoadClass.LOCAL -> (8.5f * zoomScale) to Color(0xFFD1D8E0)
+        VectorRoadClass.SERVICE -> (5.5f * zoomScale) to Color(0xFFDCE1E7)
+      }
     }
     drawPath(
       path = path,
@@ -842,14 +927,24 @@ private fun DrawScope.drawVector25DLayer(
     )
   }
 
-  // Pass B: clean Google Maps road fill
+  // Pass B: high-contrast crisp road fill matching video
   for ((road, path, _) in roadPaths) {
-    val (fillW, fillColor) = when (road.roadClass) {
-      VectorRoadClass.MOTORWAY -> (12f * zoomScale) to Color(0xFFFCD97F)
-      VectorRoadClass.PRIMARY -> (10.5f * zoomScale) to Color(0xFFFFF3C7)
-      VectorRoadClass.SECONDARY -> (8.5f * zoomScale) to Color(0xFFFFFFFF)
-      VectorRoadClass.LOCAL -> (6.0f * zoomScale) to Color(0xFFFFFFFF)
-      VectorRoadClass.SERVICE -> (3.6f * zoomScale) to Color(0xFFF9FAFB)
+    val (fillW, fillColor) = if (darkNightMode) {
+      when (road.roadClass) {
+        VectorRoadClass.MOTORWAY -> (13.5f * zoomScale) to Color(0xFF4F87C6)
+        VectorRoadClass.PRIMARY -> (11.5f * zoomScale) to Color(0xFF4377B5)
+        VectorRoadClass.SECONDARY -> (9.2f * zoomScale) to Color(0xFF34629A)
+        VectorRoadClass.LOCAL -> (6.8f * zoomScale) to Color(0xFF2A4B82)
+        VectorRoadClass.SERVICE -> (4.2f * zoomScale) to Color(0xFF1F3862)
+      }
+    } else {
+      when (road.roadClass) {
+        VectorRoadClass.MOTORWAY -> (12f * zoomScale) to Color(0xFFFCD97F)
+        VectorRoadClass.PRIMARY -> (10.5f * zoomScale) to Color(0xFFFFF3C7)
+        VectorRoadClass.SECONDARY -> (8.5f * zoomScale) to Color(0xFFFFFFFF)
+        VectorRoadClass.LOCAL -> (6.0f * zoomScale) to Color(0xFFFFFFFF)
+        VectorRoadClass.SERVICE -> (3.6f * zoomScale) to Color(0xFFF9FAFB)
+      }
     }
     drawPath(
       path = path,

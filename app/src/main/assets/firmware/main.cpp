@@ -185,13 +185,42 @@ void ensureSpriteMatchesScreen(bool wantCard16) {
     }
 }
 
+void ensureMapSprite16() {
+    int targetW = screenW;
+    int targetH = (screenW > screenH) ? 68 : 80; // ~43-46 KB in true 16-bit RGB565!
+    if (spr.created() && curSprW == targetW && curSprH == targetH && sprIs16Bit) {
+        return;
+    }
+    if (spr.created()) {
+        spr.deleteSprite();
+    }
+    spr.setColorDepth(16);
+    void* ptr = spr.createSprite(targetW, targetH);
+    if (ptr != nullptr) {
+        curSprW = targetW;
+        curSprH = targetH;
+        sprIs16Bit = true;
+    } else {
+        spr.setColorDepth(8);
+        void* fb = spr.createSprite(screenW, screenH);
+        curSprW = (fb != nullptr) ? screenW : 0;
+        curSprH = (fb != nullptr) ? screenH : 0;
+        sprIs16Bit = false;
+        Serial.printf("[TFT] Map 16-bit strip fallback to 8-bit, free heap=%u\n", ESP.getFreeHeap());
+    }
+}
+
 void applyRotation(uint8_t rot) {
     settings.rotation = rot & 3;
     tft.setRotation(settings.rotation);
     ts.setRotation(settings.rotation);
     screenW = tft.width();
     screenH = tft.height();
-    ensureSpriteMatchesScreen(settings.uiStyle == 0 && touchUi.currentScreen == SCR_HUD);
+    if (touchUi.currentScreen == SCR_HUD && settings.uiStyle == 2) {
+        ensureMapSprite16();
+    } else {
+        ensureSpriteMatchesScreen(settings.uiStyle == 0 && touchUi.currentScreen == SCR_HUD);
+    }
     repinavRenderer.invalidate();
     hudRenderer.invalidateClassic();
     mapHudRenderer.invalidate();
@@ -373,7 +402,7 @@ void loop() {
 
         if (touchUi.currentScreen == SCR_HUD) {
             if (settings.uiStyle == 2) {
-                ensureSpriteMatchesScreen(false);
+                ensureMapSprite16();
                 if (modeChanged) mapHudRenderer.invalidate();
                 mapHudRenderer.render(tft, spr, screenW, screenH, hudData, hudRenderer.smoothSpeed);
             } else if (settings.uiStyle == 1) {
