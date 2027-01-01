@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -189,6 +190,7 @@ fun CydDisplayPreview(
             when {
               current == CydTouchPage.HUD && mode == HudLayoutMode.MAP -> MapHudPreviewContent(
                 hud = hud,
+                bleConnected = bleConnected,
                 onExitMap = onToggleLayout,
                 onOpenSettings = { onSelectPage(CydTouchPage.SETTINGS) },
               )
@@ -1142,7 +1144,8 @@ fun ManeuverArrowCanvas(
     val h = this.size.height
     val cx = w / 2f
     val cy = h / 2f
-    val stroke = w * 0.14f
+    val stroke = w * 0.145f
+    val shaftStroke = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
     fun drawHead(tip: Offset, angleDeg: Float, len: Float = w * 0.28f) {
       val a1 = (angleDeg + 145f) * PI / 180.0
@@ -1158,57 +1161,87 @@ fun ManeuverArrowCanvas(
 
     when (maneuver) {
       ManeuverType.STRAIGHT -> {
-        drawLine(color, Offset(cx, h * 0.88f), Offset(cx, h * 0.22f), stroke, StrokeCap.Round)
+        drawLine(color, Offset(cx, h * 0.88f), Offset(cx, h * 0.26f), stroke, StrokeCap.Round)
         drawHead(Offset(cx, h * 0.10f), -90f)
       }
       ManeuverType.SLIGHT_LEFT -> {
-        drawLine(color, Offset(cx + w * 0.16f, h * 0.88f), Offset(cx + w * 0.16f, cy), stroke, StrokeCap.Round)
-        drawLine(color, Offset(cx + w * 0.16f, cy), Offset(w * 0.26f, h * 0.24f), stroke, StrokeCap.Round)
-        drawHead(Offset(w * 0.18f, h * 0.16f), -135f)
+        val shaft = Path().apply {
+          moveTo(cx + w * 0.18f, h * 0.88f)
+          lineTo(cx + w * 0.18f, h * 0.60f)
+          quadraticTo(cx + w * 0.18f, h * 0.44f, cx + w * 0.04f, h * 0.34f)
+          lineTo(w * 0.27f, h * 0.24f)
+        }
+        drawPath(shaft, color = color, style = shaftStroke)
+        drawHead(Offset(w * 0.16f, h * 0.15f), -135f)
       }
       ManeuverType.LEFT -> {
-        drawLine(color, Offset(cx + w * 0.18f, h * 0.88f), Offset(cx + w * 0.18f, h * 0.36f), stroke, StrokeCap.Round)
-        drawLine(color, Offset(cx + w * 0.18f, h * 0.36f), Offset(w * 0.26f, h * 0.36f), stroke, StrokeCap.Round)
-        drawHead(Offset(w * 0.12f, h * 0.36f), 180f)
+        val shaft = Path().apply {
+          moveTo(w * 0.66f, h * 0.88f)
+          lineTo(w * 0.66f, h * 0.50f)
+          quadraticTo(w * 0.66f, h * 0.28f, w * 0.44f, h * 0.28f)
+          lineTo(w * 0.30f, h * 0.28f)
+        }
+        drawPath(shaft, color = color, style = shaftStroke)
+        drawHead(Offset(w * 0.12f, h * 0.28f), 180f)
       }
       ManeuverType.SHARP_LEFT -> {
-        drawLine(color, Offset(cx + w * 0.22f, h * 0.86f), Offset(cx + w * 0.22f, h * 0.26f), stroke, StrokeCap.Round)
-        drawLine(color, Offset(cx + w * 0.22f, h * 0.26f), Offset(w * 0.22f, h * 0.60f), stroke, StrokeCap.Round)
+        val shaft = Path().apply {
+          moveTo(cx + w * 0.22f, h * 0.86f)
+          lineTo(cx + w * 0.22f, h * 0.42f)
+          quadraticTo(cx + w * 0.22f, h * 0.18f, cx - w * 0.02f, h * 0.34f)
+          lineTo(w * 0.24f, h * 0.58f)
+        }
+        drawPath(shaft, color = color, style = shaftStroke)
         drawHead(Offset(w * 0.14f, h * 0.68f), 135f)
       }
       ManeuverType.SLIGHT_RIGHT -> {
-        drawLine(color, Offset(cx - w * 0.16f, h * 0.88f), Offset(cx - w * 0.16f, cy), stroke, StrokeCap.Round)
-        drawLine(color, Offset(cx - w * 0.16f, cy), Offset(w * 0.74f, h * 0.24f), stroke, StrokeCap.Round)
-        drawHead(Offset(w * 0.82f, h * 0.16f), -45f)
+        val shaft = Path().apply {
+          moveTo(cx - w * 0.18f, h * 0.88f)
+          lineTo(cx - w * 0.18f, h * 0.60f)
+          quadraticTo(cx - w * 0.18f, h * 0.44f, cx - w * 0.04f, h * 0.34f)
+          lineTo(w * 0.73f, h * 0.24f)
+        }
+        drawPath(shaft, color = color, style = shaftStroke)
+        drawHead(Offset(w * 0.84f, h * 0.15f), -45f)
       }
       ManeuverType.RIGHT -> {
-        drawLine(color, Offset(cx - w * 0.18f, h * 0.88f), Offset(cx - w * 0.18f, h * 0.36f), stroke, StrokeCap.Round)
-        drawLine(color, Offset(cx - w * 0.18f, h * 0.36f), Offset(w * 0.74f, h * 0.36f), stroke, StrokeCap.Round)
-        drawHead(Offset(w * 0.88f, h * 0.36f), 0f)
+        val shaft = Path().apply {
+          moveTo(w * 0.34f, h * 0.88f)
+          lineTo(w * 0.34f, h * 0.50f)
+          quadraticTo(w * 0.34f, h * 0.28f, w * 0.56f, h * 0.28f)
+          lineTo(w * 0.70f, h * 0.28f)
+        }
+        drawPath(shaft, color = color, style = shaftStroke)
+        drawHead(Offset(w * 0.88f, h * 0.28f), 0f)
       }
       ManeuverType.SHARP_RIGHT -> {
-        drawLine(color, Offset(cx - w * 0.22f, h * 0.86f), Offset(cx - w * 0.22f, h * 0.26f), stroke, StrokeCap.Round)
-        drawLine(color, Offset(cx - w * 0.22f, h * 0.26f), Offset(w * 0.78f, h * 0.60f), stroke, StrokeCap.Round)
+        val shaft = Path().apply {
+          moveTo(cx - w * 0.22f, h * 0.86f)
+          lineTo(cx - w * 0.22f, h * 0.42f)
+          quadraticTo(cx - w * 0.22f, h * 0.18f, cx + w * 0.02f, h * 0.34f)
+          lineTo(w * 0.76f, h * 0.58f)
+        }
+        drawPath(shaft, color = color, style = shaftStroke)
         drawHead(Offset(w * 0.86f, h * 0.68f), 45f)
       }
       ManeuverType.UTURN -> {
-        drawLine(color, Offset(cx + w * 0.22f, h * 0.86f), Offset(cx + w * 0.22f, h * 0.38f), stroke, StrokeCap.Round)
-        drawArc(
-          color = color,
-          startAngle = 180f,
-          sweepAngle = 180f,
-          useCenter = false,
-          topLeft = Offset(cx - w * 0.22f, h * 0.16f),
-          size = Size(w * 0.44f, h * 0.44f),
-          style = Stroke(stroke, cap = StrokeCap.Round),
-        )
-        drawLine(color, Offset(cx - w * 0.22f, h * 0.38f), Offset(cx - w * 0.22f, h * 0.62f), stroke, StrokeCap.Round)
-        drawHead(Offset(cx - w * 0.22f, h * 0.76f), 90f)
+        val shaft = Path().apply {
+          moveTo(w * 0.68f, h * 0.86f)
+          lineTo(w * 0.68f, h * 0.36f)
+          cubicTo(w * 0.68f, h * 0.12f, w * 0.30f, h * 0.12f, w * 0.30f, h * 0.36f)
+          lineTo(w * 0.30f, h * 0.60f)
+        }
+        drawPath(shaft, color = color, style = shaftStroke)
+        drawHead(Offset(w * 0.30f, h * 0.78f), 90f)
       }
       ManeuverType.ROUNDABOUT -> {
-        drawLine(color, Offset(cx, h * 0.90f), Offset(cx, h * 0.66f), stroke, StrokeCap.Round)
-        drawCircle(color, radius = w * 0.22f, center = Offset(cx, cy - h * 0.04f), style = Stroke(stroke * 0.9f))
-        drawLine(color, Offset(cx + w * 0.16f, cy - h * 0.18f), Offset(w * 0.78f, h * 0.20f), stroke * 0.9f, StrokeCap.Round)
+        drawLine(color, Offset(cx, h * 0.90f), Offset(cx, h * 0.68f), stroke, StrokeCap.Round)
+        drawCircle(color, radius = w * 0.20f, center = Offset(cx, cy - h * 0.02f), style = Stroke(stroke * 0.88f))
+        val exit = Path().apply {
+          moveTo(cx + w * 0.10f, cy - h * 0.18f)
+          quadraticTo(cx + w * 0.20f, h * 0.24f, w * 0.76f, h * 0.18f)
+        }
+        drawPath(exit, color = color, style = shaftStroke)
         drawHead(Offset(w * 0.86f, h * 0.12f), -45f, w * 0.24f)
       }
       ManeuverType.ARRIVE -> {

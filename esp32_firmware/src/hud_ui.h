@@ -127,7 +127,7 @@ struct HudData {
     struct MapRoadLabel {
         int8_t x;       // meters / mapLabelScale (+right)
         int8_t y;       // meters / mapLabelScale (+ahead)
-        char   name[28];
+        char   name[64];
     };
     MapRoadLabel mapLabels[MAX_MAP_LABELS] = {};
     uint8_t      mapLabelCount = 0;

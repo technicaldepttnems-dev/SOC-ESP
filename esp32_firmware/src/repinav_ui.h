@@ -267,26 +267,91 @@ public:
     }
 
     static void drawMiniArrow(TFT_eSPI& tft, int cx, int cy, int r, uint8_t m, uint16_t col, uint16_t bgCol) {
-        auto tl = [&](int x0, int y0, int x1, int y1) {
-            tft.drawWideLine(x0, y0, x1, y1, 2, col, bgCol);
+        auto tl = [&](float x0, float y0, float x1, float y1) {
+            tft.drawWideLine(x0, y0, x1, y1, 2.4f, col, bgCol);
         };
-        auto head = [&](int tx, int ty, float angDeg) {
+        auto quadCurve = [&](float x0, float y0, float ctrlX, float ctrlY, float x2, float y2) {
+            constexpr int STEPS = 8;
+            float px = x0, py = y0;
+            for (int i = 1; i <= STEPS; i++) {
+                float t = (float)i / (float)STEPS;
+                float u = 1.0f - t;
+                float qx = u * u * x0 + 2.0f * u * t * ctrlX + t * t * x2;
+                float qy = u * u * y0 + 2.0f * u * t * ctrlY + t * t * y2;
+                tft.drawWideLine(px, py, qx, qy, 2.4f, col, bgCol);
+                px = qx;
+                py = qy;
+            }
+        };
+        auto head = [&](float tx, float ty, float angDeg, float size = 5.4f) {
+            float rad = angDeg * DEG_TO_RAD;
             float a1 = (angDeg + 148.0f) * DEG_TO_RAD;
             float a2 = (angDeg - 148.0f) * DEG_TO_RAD;
-            tft.drawLine(tx, ty, tx + (int)roundf(cosf(a1) * 6.5f), ty + (int)roundf(sinf(a1) * 6.5f), col);
-            tft.drawLine(tx, ty, tx + (int)roundf(cosf(a2) * 6.5f), ty + (int)roundf(sinf(a2) * 6.5f), col);
+            int tipX = (int)lroundf(tx + cosf(rad) * 1.2f);
+            int tipY = (int)lroundf(ty + sinf(rad) * 1.2f);
+            int b1x  = (int)lroundf(tx + cosf(a1) * size);
+            int b1y  = (int)lroundf(ty + sinf(a1) * size);
+            int b2x  = (int)lroundf(tx + cosf(a2) * size);
+            int b2y  = (int)lroundf(ty + sinf(a2) * size);
+            tft.fillTriangle(tipX, tipY, b1x, b1y, b2x, b2y, col);
         };
+        float rf = (float)r;
         switch (m) {
-            case 0: tl(cx, cy + r, cx, cy - r + 4); head(cx, cy - r, -90); break;
-            case 1: tl(cx + 3, cy + r, cx + 3, cy); tl(cx + 3, cy, cx - r + 4, cy - r + 4); head(cx - r + 2, cy - r + 2, -135); break;
-            case 2: tl(cx + 4, cy + r, cx + 4, cy - 3); tl(cx + 4, cy - 3, cx - r + 5, cy - 3); head(cx - r + 1, cy - 3, 180); break;
-            case 3: tl(cx + 4, cy + r, cx + 4, cy - 5); tl(cx + 4, cy - 5, cx - r + 4, cy + 4); head(cx - r + 2, cy + 6, 135); break;
-            case 4: tl(cx - 3, cy + r, cx - 3, cy); tl(cx - 3, cy, cx + r - 4, cy - r + 4); head(cx + r - 2, cy - r + 2, -45); break;
-            case 5: tl(cx - 4, cy + r, cx - 4, cy - 3); tl(cx - 4, cy - 3, cx + r - 5, cy - 3); head(cx + r - 1, cy - 3, 0); break;
-            case 6: tl(cx - 4, cy + r, cx - 4, cy - 5); tl(cx - 4, cy - 5, cx + r - 4, cy + 4); head(cx + r - 2, cy + 6, 45); break;
-            case 7: tl(cx + 4, cy + r, cx + 4, cy - 3); tft.drawArc(cx, cy - 3, 5, 3, 90, 270, col, bgCol, true); tl(cx - 4, cy - 3, cx - 4, cy + 4); head(cx - 4, cy + r - 1, 90); break;
-            case 8: tft.drawArc(cx, cy - 1, 6, 4, 0, 360, col, bgCol, true); tl(cx + 4, cy - 4, cx + r - 2, cy - r + 2); head(cx + r, cy - r, -45); break;
-            default: tft.fillCircle(cx, cy - 2, 6, col); tft.fillCircle(cx, cy - 2, 2, bgCol); tft.fillTriangle(cx - 4, cy, cx + 4, cy, cx, cy + r, col); break;
+            case 0: // STRAIGHT
+                tl(cx, cy + rf, cx, cy - rf + 3.0f);
+                head(cx, cy - rf + 0.5f, -90.0f, 5.8f);
+                break;
+            case 1: // SLIGHT_LEFT (smooth curved bend)
+                tl(cx + 3.0f, cy + rf, cx + 3.0f, cy + 2.0f);
+                quadCurve(cx + 3.0f, cy + 2.0f, cx + 3.0f, cy - 2.0f, cx - 2.0f, cy - 5.5f);
+                head(cx - 4.0f, cy - 6.8f, -135.0f);
+                break;
+            case 2: // LEFT (rounded elbow matching Map)
+                tl(cx + 4.0f, cy + rf, cx + 4.0f, cy + 1.0f);
+                quadCurve(cx + 4.0f, cy + 1.0f, cx + 4.0f, cy - 3.5f, cx - 0.5f, cy - 3.5f);
+                tl(cx - 0.5f, cy - 3.5f, cx - rf + 4.0f, cy - 3.5f);
+                head(cx - rf + 1.5f, cy - 3.5f, 180.0f);
+                break;
+            case 3: // SHARP_LEFT (rounded hairpin corner)
+                tl(cx + 4.0f, cy + rf, cx + 4.0f, cy - 1.5f);
+                quadCurve(cx + 4.0f, cy - 1.5f, cx + 4.0f, cy - 7.5f, cx - 1.0f, cy - 3.0f);
+                tl(cx - 1.0f, cy - 3.0f, cx - rf + 4.0f, cy + 3.0f);
+                head(cx - rf + 2.0f, cy + 5.0f, 135.0f);
+                break;
+            case 4: // SLIGHT_RIGHT (smooth curved bend)
+                tl(cx - 3.0f, cy + rf, cx - 3.0f, cy + 2.0f);
+                quadCurve(cx - 3.0f, cy + 2.0f, cx - 3.0f, cy - 2.0f, cx + 2.0f, cy - 5.5f);
+                head(cx + 4.0f, cy - 6.8f, -45.0f);
+                break;
+            case 5: // RIGHT (rounded elbow matching Map)
+                tl(cx - 4.0f, cy + rf, cx - 4.0f, cy + 1.0f);
+                quadCurve(cx - 4.0f, cy + 1.0f, cx - 4.0f, cy - 3.5f, cx + 0.5f, cy - 3.5f);
+                tl(cx + 0.5f, cy - 3.5f, cx + rf - 4.0f, cy - 3.5f);
+                head(cx + rf - 1.5f, cy - 3.5f, 0.0f);
+                break;
+            case 6: // SHARP_RIGHT (rounded hairpin corner)
+                tl(cx - 4.0f, cy + rf, cx - 4.0f, cy - 1.5f);
+                quadCurve(cx - 4.0f, cy - 1.5f, cx - 4.0f, cy - 7.5f, cx + 1.0f, cy - 3.0f);
+                tl(cx + 1.0f, cy - 3.0f, cx + rf - 4.0f, cy + 3.0f);
+                head(cx + rf - 2.0f, cy + 5.0f, 45.0f);
+                break;
+            case 7: // UTURN (smooth arch)
+                tl(cx + 4.0f, cy + rf, cx + 4.0f, cy - 2.0f);
+                tft.drawArc(cx, cy - 2, 5, 3, 90, 270, col, bgCol, true);
+                tl(cx - 4.0f, cy - 2.0f, cx - 4.0f, cy + 4.5f);
+                head(cx - 4.0f, cy + rf - 1.5f, 90.0f);
+                break;
+            case 8: // ROUNDABOUT (circle + smooth rounded exit)
+                tl(cx, cy + rf, cx, cy + 4.5f);
+                tft.drawArc(cx, cy - 0.5f, 5, 3, 0, 360, col, bgCol, true);
+                quadCurve(cx + 2.5f, cy - 3.5f, cx + 4.5f, cy - 5.5f, cx + rf - 2.5f, cy - rf + 3.0f);
+                head(cx + rf - 1.0f, cy - rf + 1.5f, -45.0f, 4.8f);
+                break;
+            default: // ARRIVE pin
+                tft.fillSmoothCircle(cx, cy - 2, 5, col, bgCol);
+                tft.fillSmoothCircle(cx, cy - 2, 2, bgCol, col);
+                tft.fillTriangle(cx - 4, cy + 1, cx + 4, cy + 1, cx, cy + r, col);
+                break;
         }
     }
 

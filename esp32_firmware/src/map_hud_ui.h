@@ -68,6 +68,9 @@ public:
     int32_t       lastSignDist    = -99;
     uint8_t       lastLeftCamCnt  = 255;
     uint8_t       lastRightSgnCnt = 255;
+    uint8_t       lastGofaConn    = 255;
+    int           streetScrollPx  = 0;
+    unsigned long lastStreetScrollMs = 0;
     float         scrollPhase     = 0.0f;
     unsigned long lastAnimMs      = 0;
     unsigned long lastPushMs      = 0;
@@ -86,12 +89,14 @@ public:
         lastDist = -1;
         lastDistUnit = "";
         lastStreetVn = "";
+        streetScrollPx = 0;
         lastRoadSeq = 0xFFFFFFFFUL;
         lastLabelSeq = 0xFFFFFFFFUL;
         lastPathSeq = 0xFFFFFFFFUL;
         lastPathZSeq = 0xFFFFFFFFUL;
         lastSpdInt = -999;
         lastSpeedLimit = 65535;
+        lastGofaConn = 255;
     }
 
     static int speedLimitToGofaIcon(uint16_t lim) {
@@ -113,10 +118,29 @@ public:
         if (meters <= 0) return "";
         if (meters >= 1000) {
             char b[16];
-            snprintf(b, sizeof(b), "%.1f km", meters / 1000.0f);
+            snprintf(b, sizeof(b), "%.1fkm", meters / 1000.0f);
             return String(b);
         }
-        return String(meters) + " m";
+        return String(meters) + "m";
+    }
+
+    static uint16_t pillColorForGofa(int id) {
+        if (id >= 23 && id <= 26) return 0xF280; // Vivid orange for cameras / red-light cams
+        if (id == 11) return 0x2CDD;             // Blue for urban_start
+        if (id == 10 || id == 12) return 0x320A; // Slate for end of restriction / urban_end
+        return 0xD145;                           // Crimson for speed limits & bans
+    }
+
+    static void drawPillSprite(TFT_eSprite& spr, int cx, int topY, int pw, int ph, int32_t distMeters, uint16_t pillBg, int yOff) {
+        if (distMeters <= 0) return;
+        int py = topY - yOff;
+        if (py + ph < 0 || py > spr.height()) return;
+        int px = cx - pw / 2;
+        spr.fillRoundRect(px, py, pw, ph, ph / 2, pillBg);
+        String dStr = formatCompactDist(distMeters);
+        spr.setTextDatum(MC_DATUM);
+        spr.setTextColor(COL_WHITE, pillBg);
+        spr.drawString(dStr, cx, py + ph / 2, 1);
     }
 
     // Fast strip-culled smooth quad segment (uniform width, zero dotted lines!)
@@ -293,7 +317,7 @@ public:
         spr.fillTriangle(cx, sy - 11, cx + 9, sy + 8, cx, sy + 3, COL_ARROW_SHADE);
     }
 
-    void drawBottomTurnPill(TFT_eSPI& tft, int w, int h, int barH, const HudData& data) {
+    void drawBottomTurnPill(TFT_eSPI& tft, int w, int h, int barH, const HudData& data, int scrollPx = 0) {
         int pillY = h - barH - 4;
         tft.fillRect(0, pillY - 2, w, h - pillY + 2, COL_BG);
         int bx = 8, by = pillY, bw = w - 16, bh = barH;
@@ -316,7 +340,9 @@ public:
             tft.drawString(distText, textX, cy, 2);
             textX += (int)distText.length() * 9 + 10;
         }
-        vnDrawText(tft, textX, cy + 5, textX, bx + bw - 8, street, COL_PILL_TEXT, COL_PILL_BG);
+        int clipX0 = textX;
+        int clipX1 = bx + bw - 8;
+        vnDrawText(tft, clipX0 - scrollPx, cy + 5, clipX0, clipX1, street, COL_PILL_TEXT, COL_PILL_BG);
     }
 
     // Pre-projects roads, route points, and collision-free Vietnamese labels ONCE per frame
@@ -356,8 +382,8 @@ public:
         struct PlacedBox { int x0, y0, x1, y1; };
         PlacedBox placed[12];
         int placedCnt = 0;
-        placed[placedCnt++] = {0, 0, 86, (data.speedLimit > 0) ? 108 : 38}; // top-left sign + speed pill
-        placed[placedCnt++] = {w - 58, 0, w, 128};                         // top-right alert stack
+        placed[placedCnt++] = {0, 0, 86, (data.speedLimit > 0) ? 168 : 42}; // top-left GOFA dot + sign + speed + left cam
+        placed[placedCnt++] = {w - 66, 0, w, 190};                         // right REPINAV adaptive sign column
         int vy = vehicleScreenY(mapH);
         placed[placedCnt++] = {w / 2 - 28, vy - 26, w / 2 + 28, vy + 24};  // vehicle arrow zone
 
@@ -457,41 +483,41 @@ public:
             drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 1.5f, COL_WHITE, yOff);
         }
 
-        // 2. Split Route Polyline: PASSED in GREY (Google Maps) + ACTIVE ahead in vivid BLUE
+        // 2. Split Route Polyline: PASSED in GREY (Google Maps) + ACTIVE ahead in vivid BLUE (-15% slimmer!)
         if (projPathCount >= 2) {
             uint8_t activeSplit = (data.miniPathZCount >= 2) ? data.miniPathZSplit : data.miniPathSplit;
             uint8_t split = min((uint8_t)(projPathCount - 1), activeSplit);
             if (split > 0) {
                 for (uint8_t i = 0; i < split; i++) {
-                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 6.4f, COL_ROUTE_PASS_B, yOff);
+                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 5.4f, COL_ROUTE_PASS_B, yOff);
                 }
                 for (uint8_t i = 0; i < split; i++) {
-                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 4.6f, COL_ROUTE_PASS, yOff);
+                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 3.9f, COL_ROUTE_PASS, yOff);
                 }
             }
             if (split + 1 < projPathCount) {
                 for (uint8_t i = split; i + 1 < projPathCount; i++) {
-                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 7.0f, COL_ROUTE_BD, yOff);
+                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 5.9f, COL_ROUTE_BD, yOff);
                 }
                 for (uint8_t i = split; i + 1 < projPathCount; i++) {
-                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 5.0f, COL_ROUTE_FILL, yOff);
+                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 4.2f, COL_ROUTE_FILL, yOff);
                 }
                 for (uint8_t i = split; i + 1 < projPathCount; i++) {
-                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 1.6f, COL_ROUTE_SHN, yOff);
+                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 1.3f, COL_ROUTE_SHN, yOff);
                 }
             }
         } else {
             int px0, py0, px1, py1, ax0, ay0, ax1, ay1;
             project2D(0.0f, -90.0f, w, mapH, px0, py0);
             project2D(0.0f, 0.0f, w, mapH, px1, py1);
-            drawSmoothSeg(spr, px0, py0, px1, py1, 6.4f, COL_ROUTE_PASS_B, yOff);
-            drawSmoothSeg(spr, px0, py0, px1, py1, 4.6f, COL_ROUTE_PASS, yOff);
+            drawSmoothSeg(spr, px0, py0, px1, py1, 5.4f, COL_ROUTE_PASS_B, yOff);
+            drawSmoothSeg(spr, px0, py0, px1, py1, 3.9f, COL_ROUTE_PASS, yOff);
 
             project2D(0.0f, 0.0f, w, mapH, ax0, ay0);
             project2D(0.0f, 190.0f, w, mapH, ax1, ay1);
-            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 7.0f, COL_ROUTE_BD, yOff);
-            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 5.0f, COL_ROUTE_FILL, yOff);
-            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 1.6f, COL_ROUTE_SHN, yOff);
+            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 5.9f, COL_ROUTE_BD, yOff);
+            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 4.2f, COL_ROUTE_FILL, yOff);
+            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 1.3f, COL_ROUTE_SHN, yOff);
         }
 
         // 3. Pre-filtered Vietnamese nearby street names (white halo, ZERO readPixel!)
@@ -526,17 +552,26 @@ public:
         // 5. GOFA emerald-green chevron arrow + soft sage-green halo
         drawGofaGreenArrow(spr, w / 2, vehicleScreenY(mapH), yOff);
 
-        // 6. Top-left: EXTRA-LARGE 70px fast GOFA speed-limit sign IN-SPRITE
+        // 6. Top-left: GOFA connection status dot ON top of speed-limit sign (matching REPINAV!)
+        int lcx = 42;
+        int dotY = 10 - yOff;
+        if (dotY + 8 >= 0 && dotY - 8 <= bandH) {
+            uint16_t dotCol = data.gofaConnected ? 0x262B : 0xEA28; // #22C55E green / #EF4444 red
+            spr.fillCircle(lcx, dotY, 7, 0xEF7D);
+            spr.fillCircle(lcx, dotY, 5, dotCol);
+        }
+
+        // Top-left: Large 66px GOFA speed-limit sign IN-SPRITE
         if (data.speedLimit > 0) {
-            int lcx = 42, lcy = 42 - yOff;
-            if (lcy + 38 >= 0 && lcy - 38 <= bandH) {
+            int lcy = 48 - yOff;
+            if (lcy + 36 >= 0 && lcy - 36 <= bandH) {
                 int iconId = speedLimitToGofaIcon(data.speedLimit);
-                spr.fillCircle(lcx, lcy + 2, 35, 0xBDF7);
+                spr.fillCircle(lcx, lcy + 2, 33, 0xBDF7);
                 if (iconId >= 0) {
-                    gofaDrawIconSprite(spr, iconId, lcx, lcy, 70, COL_BG);
+                    gofaDrawIconSprite(spr, iconId, lcx, lcy, 66, COL_BG);
                 } else {
-                    spr.fillCircle(lcx, lcy, 35, COL_RED);
-                    spr.fillCircle(lcx, lcy, 27, COL_WHITE);
+                    spr.fillCircle(lcx, lcy, 33, COL_RED);
+                    spr.fillCircle(lcx, lcy, 25, COL_WHITE);
                     spr.setTextDatum(MC_DATUM);
                     spr.setTextColor(COL_INK, COL_WHITE);
                     char lmBuf[8];
@@ -545,12 +580,18 @@ public:
                     spr.drawString(lmBuf, lcx, lcy + 1, lmFont);
                 }
             }
+            // Re-stamp tiny GOFA connection dot right over the top border of the speed-limit sign
+            if (dotY + 8 >= 0 && dotY - 8 <= bandH) {
+                uint16_t dotCol = data.gofaConnected ? 0x262B : 0xEA28;
+                spr.fillCircle(lcx, dotY, 7, COL_WHITE);
+                spr.fillCircle(lcx, dotY, 5, dotCol);
+            }
         }
 
         // Compact high-contrast speed pill below sign
         bool overSpd = (data.speedLimit > 0 && spdInt > (int32_t)data.speedLimit);
-        int spY = ((data.speedLimit > 0) ? 81 : 12) - yOff;
-        int spW = 62, spH = 22, spX = 11;
+        int spY = ((data.speedLimit > 0) ? 84 : 22) - yOff;
+        int spW = 62, spH = 20, spX = 11;
         if (spY + spH >= 0 && spY <= bandH) {
             uint16_t spBg = overSpd ? COL_RED : COL_PILL_BG;
             uint16_t spBd = overSpd ? COL_WHITE : COL_PILL_BD;
@@ -564,52 +605,85 @@ public:
             spr.drawString(spBuf, spX + spW / 2, spY + spH / 2, 1);
         }
 
-        // 7. Top-right alert stack
-        int8_t ids[3] = {-1, -1, -1};
-        int32_t dists[3] = {0, 0, 0};
-        int count = 0;
-        for (int i = 0; i < data.leftCamCount && count < 3; i++) {
+        // 7A. LEFT column (under speed pill): Borderless REPINAV-style cameras with orange distance pills
+        int8_t camIds[HudData::MAX_LEFT_CAMS] = {-1, -1};
+        int32_t camDists[HudData::MAX_LEFT_CAMS] = {0, 0};
+        int camCnt = 0;
+        for (int i = 0; i < data.leftCamCount && camCnt < HudData::MAX_LEFT_CAMS; i++) {
             if (data.leftCamIcons[i] >= 0) {
-                ids[count] = data.leftCamIcons[i];
-                dists[count] = data.leftCamDists[i] > 0 ? data.leftCamDists[i] : data.cameraDist;
-                count++;
+                camIds[camCnt] = data.leftCamIcons[i];
+                camDists[camCnt] = data.leftCamDists[i] > 0 ? data.leftCamDists[i] : data.cameraDist;
+                camCnt++;
             }
         }
-        if (count == 0 && data.camIcon >= 0) {
-            ids[count] = data.camIcon;
-            dists[count] = data.cameraDist;
-            count++;
+        if (camCnt == 0 && data.camIcon >= 0) {
+            camIds[0] = data.camIcon;
+            camDists[0] = data.cameraDist;
+            camCnt = 1;
         }
-        for (int i = 0; i < data.rightSignCount && count < 3; i++) {
-            if (data.rightSignIcons[i] >= 0) {
-                ids[count] = data.rightSignIcons[i];
-                dists[count] = data.rightSignDists[i] > 0 ? data.rightSignDists[i] : data.signDist;
-                count++;
+        int camBaseY = (data.speedLimit > 0) ? 132 : 76;
+        if (camCnt == 1) {
+            int diam = 44;
+            int cy = camBaseY;
+            if (cy + diam / 2 - yOff >= -4 && cy - diam / 2 - yOff <= bandH + 4) {
+                gofaDrawIconSprite(spr, camIds[0], lcx, cy - yOff, diam, COL_BG);
             }
-        }
-        if (count < 3 && data.rightSignCount == 0 && data.signIcon >= 0) {
-            ids[count] = data.signIcon;
-            dists[count] = data.signDist;
-            count++;
-        }
-
-        int cx = w - 28;
-        int cy = 26;
-        for (int i = 0; i < count; i++) {
-            int ph = dists[i] > 0 ? 48 : 36;
-            int pTop = cy - 18 - yOff;
-            if (cy + 28 <= mapH && pTop + ph >= 0 && pTop <= bandH) {
-                spr.fillRoundRect(cx - 21, pTop, 42, ph, 9, COL_PILL_BG);
-                spr.drawRoundRect(cx - 21, pTop, 42, ph, 9, COL_PILL_BD);
-                gofaDrawIconSprite(spr, ids[i], cx, cy - 1 - yOff, 28, COL_PILL_BG);
-                if (dists[i] > 0) {
-                    String dStr = formatCompactDist(dists[i]);
-                    spr.setTextDatum(MC_DATUM);
-                    spr.setTextColor(COL_PILL_TEXT, COL_PILL_BG);
-                    spr.drawString(dStr, cx, cy + 21 - yOff, 1);
+            if (camDists[0] > 0) {
+                drawPillSprite(spr, lcx, cy + diam / 2 + 2, 48, 15, camDists[0], pillColorForGofa(camIds[0]), yOff);
+            }
+        } else if (camCnt >= 2) {
+            const int cxs[2] = {24, 62};
+            int diam = 34;
+            int cy = camBaseY;
+            for (int i = 0; i < 2; i++) {
+                if (cy + diam / 2 - yOff >= -4 && cy - diam / 2 - yOff <= bandH + 4) {
+                    gofaDrawIconSprite(spr, camIds[i], cxs[i], cy - yOff, diam, COL_BG);
+                }
+                if (camDists[i] > 0) {
+                    drawPillSprite(spr, cxs[i], cy + diam / 2 + 2, 36, 14, camDists[i], pillColorForGofa(camIds[i]), yOff);
                 }
             }
-            cy += (dists[i] > 0) ? 54 : 42;
+        }
+
+        // 7B. RIGHT column: Borderless REPINAV-style adaptive 1/2/3 traffic signs with colored distance pills
+        int8_t sgnIds[HudData::MAX_RIGHT_SIGNS] = {-1, -1, -1};
+        int32_t sgnDists[HudData::MAX_RIGHT_SIGNS] = {0, 0, 0};
+        int sgnCnt = 0;
+        for (int i = 0; i < data.rightSignCount && sgnCnt < HudData::MAX_RIGHT_SIGNS; i++) {
+            if (data.rightSignIcons[i] >= 0) {
+                sgnIds[sgnCnt] = data.rightSignIcons[i];
+                sgnDists[sgnCnt] = data.rightSignDists[i] > 0 ? data.rightSignDists[i] : data.signDist;
+                sgnCnt++;
+            }
+        }
+        if (sgnCnt == 0 && data.signIcon >= 0) {
+            sgnIds[0] = data.signIcon;
+            sgnDists[0] = data.signDist;
+            sgnCnt = 1;
+        }
+        if (sgnCnt > 0) {
+            int rcx = w - 34;
+            int diam = 58, pillW = 50, pillH = 15;
+            int cyArr[3] = {54, 120, 156};
+            if (sgnCnt == 1) {
+                diam = 58; pillW = 50; pillH = 15;
+                cyArr[0] = 56;
+            } else if (sgnCnt == 2) {
+                diam = 48; pillW = 46; pillH = 15;
+                cyArr[0] = 42; cyArr[1] = 122;
+            } else {
+                diam = 40; pillW = 44; pillH = 14;
+                cyArr[0] = 28; cyArr[1] = 92; cyArr[2] = 156;
+            }
+            for (int i = 0; i < sgnCnt; i++) {
+                int cy = cyArr[i];
+                if (cy + diam / 2 - yOff >= -4 && cy - diam / 2 - yOff <= bandH + 4) {
+                    gofaDrawIconSprite(spr, sgnIds[i], rcx, cy - yOff, diam, COL_BG);
+                }
+                if (sgnDists[i] > 0) {
+                    drawPillSprite(spr, rcx, cy + diam / 2 + 2, pillW, pillH, sgnDists[i], pillColorForGofa(sgnIds[i]), yOff);
+                }
+            }
         }
     }
 
@@ -629,6 +703,7 @@ public:
             scrollPhase = fmodf(scrollPhase + (smoothSpd / 3.6f) * dt, 22000.0f);
         }
 
+        uint8_t curGofaConn = data.gofaConnected ? 1 : 0;
         bool stateDirty = needsFullRedraw ||
             data.mapRoadSeq != lastRoadSeq ||
             data.mapLabelSeq != lastLabelSeq ||
@@ -641,13 +716,43 @@ public:
             data.signIcon != lastSignIcon ||
             data.signDist != lastSignDist ||
             data.leftCamCount != lastLeftCamCnt ||
-            data.rightSignCount != lastRightSgnCnt;
+            data.rightSignCount != lastRightSgnCnt ||
+            curGofaConn != lastGofaConn;
+
+        bool streetChanged = (streetNow != lastStreetVn);
+        if (streetChanged) {
+            streetScrollPx = 0;
+            lastStreetScrollMs = now;
+        }
+        String distText = (data.distValue > 0)
+            ? (String(data.distValue) + " " + (data.distUnit.length() > 0 ? data.distUnit : "m"))
+            : "";
+        int pillAvailW = (w - 16) - 38 - 8 - (distText.length() > 0 ? (int)distText.length() * 9 + 10 : 0);
+        bool scrollDirty = false;
+        int clampedScroll = 0;
+        if (streetNow.length() > 0 && pillAvailW > 20) {
+            int tw = vnMeasureText(streetNow);
+            if (tw > pillAvailW) {
+                int maxScroll = tw - pillAvailW + 6;
+                if (now - lastStreetScrollMs >= 130UL) {
+                    lastStreetScrollMs = now;
+                    streetScrollPx += 2;
+                    if (streetScrollPx > maxScroll + 18) streetScrollPx = 0;
+                    scrollDirty = true;
+                }
+                clampedScroll = min(streetScrollPx, maxScroll);
+            } else if (streetScrollPx != 0) {
+                streetScrollPx = 0;
+                scrollDirty = true;
+            }
+        }
 
         bool barDirty = needsFullRedraw ||
             data.maneuver != lastManeuver ||
             data.distValue != lastDist ||
             data.distUnit != lastDistUnit ||
-            streetNow != lastStreetVn;
+            streetChanged ||
+            scrollDirty;
 
         // Dirty-gated throttling stops SPI saturation so BLE callbacks & animation stay silky smooth!
         unsigned long minInterval = hasLiveMap ? 55UL : 80UL;
@@ -675,10 +780,11 @@ public:
             lastSignDist = data.signDist;
             lastLeftCamCnt = data.leftCamCount;
             lastRightSgnCnt = data.rightSignCount;
+            lastGofaConn = curGofaConn;
         }
 
         if (barDirty) {
-            drawBottomTurnPill(tft, w, h, barH, data);
+            drawBottomTurnPill(tft, w, h, barH, data, clampedScroll);
             lastManeuver = data.maneuver;
             lastDist = data.distValue;
             lastDistUnit = data.distUnit;

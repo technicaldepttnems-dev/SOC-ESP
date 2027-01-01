@@ -1764,7 +1764,7 @@ object HudRuntime {
       val item = org.json.JSONArray().apply {
         put(lb.x.coerceIn(-120, 120))
         put(lb.y.coerceIn(-120, 120))
-        put(lb.name.take(24))
+        put(lb.name.take(48))
       }
       arr.put(item)
     }

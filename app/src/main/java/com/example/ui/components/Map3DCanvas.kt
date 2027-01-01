@@ -524,38 +524,38 @@ fun InteractiveMapCanvas(
           drawPath(
             path = upcomingPath,
             color = Color(0x5500A8FF),
-            style = Stroke(width = 24f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            style = Stroke(width = 20.4f, cap = StrokeCap.Round, join = StrokeJoin.Round),
           )
           drawPath(
             path = upcomingPath,
             color = Color(0xFF007BFF),
-            style = Stroke(width = 15f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            style = Stroke(width = 12.8f, cap = StrokeCap.Round, join = StrokeJoin.Round),
           )
           drawPath(
             path = upcomingPath,
             color = Color(0xFF33D1FF),
-            style = Stroke(width = 8.5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            style = Stroke(width = 7.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
           )
           drawPath(
             path = upcomingPath,
             color = Color(0xFFE0F8FF),
-            style = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            style = Stroke(width = 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
           )
         } else {
           drawPath(
             path = upcomingPath,
             color = Color(0xFF0B479C),
-            style = Stroke(width = 17f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            style = Stroke(width = 14.5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
           )
           drawPath(
             path = upcomingPath,
             color = Color(0xFF1A73E8),
-            style = Stroke(width = 11.8f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            style = Stroke(width = 10.0f, cap = StrokeCap.Round, join = StrokeJoin.Round),
           )
           drawPath(
             path = upcomingPath,
             color = Color(0xFF5BAEFF),
-            style = Stroke(width = 3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            style = Stroke(width = 2.7f, cap = StrokeCap.Round, join = StrokeJoin.Round),
           )
         }
       }
@@ -992,7 +992,7 @@ private fun DrawScope.drawVector25DLayer(
       }
       for ((road, _, pts2d) in prioritized) {
         val label = road.name
-        if (label.isBlank() || label.length > 26 || !drawnNames.add(label)) continue
+        if (label.isBlank() || label.length > 48 || !drawnNames.add(label)) continue
         // Pick longest visible segment near screen center
         var bestA: Offset? = null
         var bestB: Offset? = null

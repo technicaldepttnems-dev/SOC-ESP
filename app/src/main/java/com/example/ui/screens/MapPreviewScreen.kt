@@ -77,32 +77,30 @@ import com.example.map.MapSearchRepository
 import com.example.map.MapTileRepository
 import com.example.map.PlaceSearchResult
 import com.example.map.TileKey
-import com.example.map.VectorCacheStats
-import com.example.map.VectorDownloadProgress
 import com.example.map.VectorMapRepository
 import com.example.map.VectorTileData
 import com.example.map.WebMercator
 import com.example.model.EspConnectionState
 import com.example.model.GofaIcons
-import com.example.model.GofaSimBadge
 import com.example.ui.components.CockpitCard
-import com.example.ui.components.DarkAlertBadgeColumn
 import com.example.ui.components.DarkCompactSpeedChip
 import com.example.ui.components.DarkMapTurnBottomPill
 import com.example.ui.components.EspQuickControlsRow
 import com.example.ui.components.GofaVectorSign
 import com.example.ui.components.InteractiveMapCanvas
 import com.example.ui.components.MapSearchCard
-import com.example.ui.components.OfflineVectorMapCard
+import com.example.ui.components.RepinavMapLeftCameras
+import com.example.ui.components.RepinavMapRightColumn
+import com.example.ui.components.RepinavMapStatusDot
 import com.example.ui.components.RouteStepsList
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatCompactDurationVi
-import com.example.ui.components.formatGofaDistance
+import com.example.ui.components.resolveMapCameras
+import com.example.ui.components.resolveMapRightSigns
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.SpaceGroteskFont
 import com.example.viewmodel.MainViewModel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -142,10 +140,6 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   var followVehicle by remember { mutableStateOf(true) }
 
   var vectorData by remember { mutableStateOf(VectorTileData()) }
-  var vectorStats by remember { mutableStateOf(VectorCacheStats()) }
-  var vectorDownloadProgress by remember { mutableStateOf(VectorDownloadProgress()) }
-  var vectorDownloadNote by remember { mutableStateOf<String?>(null) }
-  var vectorDownloadJob by remember { mutableStateOf<Job?>(null) }
   var vectorLoading by remember { mutableStateOf(false) }
 
   // Read live navigation & simulation state from process-scoped HudRuntime (persists with screen OFF)
@@ -186,7 +180,6 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
 
   LaunchedEffect(Unit) {
     MapTileRepository.purgeStaleCartoCacheIfNeeded(context)
-    vectorStats = VectorMapRepository.getCacheStats(context)
     viewModel.bootstrapMapNav()
   }
 
@@ -210,7 +203,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
 
   // Offline-first 2.5D vector loader (reads local disk instantly, fetches once if missing)
   val vectorCell = remember(centerPoint) { VectorMapRepository.cellCoords(centerPoint) }
-  LaunchedEffect(vector25dMode, vectorCell, vectorStats.cellCount) {
+  LaunchedEffect(vector25dMode, vectorCell) {
     val cached = VectorMapRepository.loadCachedAround(context, centerPoint, ringRadius = 1)
     if (!cached.isEmpty) {
       vectorData = cached
@@ -223,7 +216,6 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
       if (!loaded.isEmpty) {
         vectorData = loaded
         viewModel.updateMapVectorRoads(loaded.roads)
-        vectorStats = VectorMapRepository.getCacheStats(context)
       }
     }
   }
@@ -327,16 +319,16 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
-              text = "Tải bản đồ Vector 2D rõ nét • Liên kết Google Maps & BLE REPINAV",
+              text = "Bản đồ Vector 2D rõ nét • Liên kết Google Maps & BLE REPINAV",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
           StatusPill(
-            text = if (vectorStats.cellCount > 0) "${vectorStats.cellCount} vùng offline" else "Chưa tải vùng",
-            color = if (vectorStats.cellCount > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-            backgroundColor = if (vectorStats.cellCount > 0) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
-            contentDesc = "Trạng thái dữ liệu bản đồ vector 2D offline",
+            text = if (vector25dMode) "Vector 2D" else "Vệ tinh",
+            color = if (vector25dMode) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+            backgroundColor = if (vector25dMode) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
+            contentDesc = "Chế độ hiển thị bản đồ",
           )
         }
       }
@@ -525,44 +517,46 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               val overSpeed = displayLimit > 0 && displaySpeed > displayLimit
               val limitIconId = GofaIcons.speedIcon(displayLimit)
 
-              val alertBadges = remember(hud.leftCameras, hud.camIcon, hud.cameraDistanceMeters, hud.rightSigns, hud.signIcon, hud.signDistanceMeters) {
-                buildList {
-                  if (hud.leftCameras.isNotEmpty()) {
-                    addAll(hud.leftCameras.take(2))
-                  } else if (hud.camIcon >= 0) {
-                    add(GofaSimBadge(hud.camIcon, hud.cameraDistanceMeters))
-                  }
-                  if (hud.rightSigns.isNotEmpty()) {
-                    addAll(hud.rightSigns.take((3 - size).coerceAtLeast(0)))
-                  } else if (hud.signIcon >= 0 && size < 3) {
-                    add(GofaSimBadge(hud.signIcon, hud.signDistanceMeters))
-                  }
-                }
+              val effectiveCams = remember(hud.leftCameras, hud.camIcon, hud.cameraDistanceMeters, hud.roadSign) {
+                resolveMapCameras(hud)
+              }
+              val effectiveRightSigns = remember(hud.rightSigns, hud.signIcon, hud.signDistanceMeters, hud.roadSign) {
+                resolveMapRightSigns(hud)
               }
 
               val barManeuver = routeProgress?.upcomingManeuver ?: hud.maneuver
               val barDistMeters = routeProgress?.distanceToTurnMeters ?: if (hud.distanceUnit.equals("km", ignoreCase = true)) hud.distanceValue * 1000 else hud.distanceValue
               val barStreetText = routeProgress?.upcomingStreetVn ?: hud.streetLabel
 
-              // Top-left: EXTRA-LARGE crisp GOFA speed-limit sign (78 dp) + compact light speed chip below
+              // Top-left: GOFA connection status dot + EXTRA-LARGE 78dp speed-limit sign + speed chip + REPINAV-style cameras
               Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
                 modifier = Modifier
                   .align(Alignment.TopStart)
-                  .padding(start = 10.dp, top = 10.dp),
+                  .padding(start = 10.dp, top = 6.dp),
               ) {
+                RepinavMapStatusDot(connected = bleConnected, dotSize = 10.dp, haloPadding = 2.5.dp)
                 if (limitIconId >= 0) {
                   GofaVectorSign(id = limitIconId, size = 78.dp)
                 }
                 DarkCompactSpeedChip(speedKmh = displaySpeed, overSpeed = overSpeed, lightMode = true)
+                if (effectiveCams.isNotEmpty()) {
+                  Spacer(Modifier.height(2.dp))
+                  RepinavMapLeftCameras(
+                    cameras = effectiveCams,
+                    singleIconSize = 44.dp,
+                    dualIconSize = 33.dp,
+                    singleFontSize = 10.sp,
+                    dualFontSize = 8.sp,
+                  )
+                }
               }
 
-              // Top-right: floating GOFA camera & warning icon stack with distances underneath
-              DarkAlertBadgeColumn(
-                badges = alertBadges,
-                iconSize = 32.dp,
-                lightMode = true,
+              // Top-right: REPINAV-style borderless non-camera warning signs with colored distance capsules
+              RepinavMapRightColumn(
+                signs = effectiveRightSigns,
+                compact = false,
                 modifier = Modifier
                   .align(Alignment.TopEnd)
                   .padding(end = 10.dp, top = 10.dp),
@@ -842,56 +836,6 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             RouteStepsList(steps = route.steps)
           }
         }
-      }
-
-      // Offline 2.5D Vector Map Downloader Card (main offline storage manager)
-      item {
-        OfflineVectorMapCard(
-          cacheStats = vectorStats,
-          progress = vectorDownloadProgress,
-          statusNote = vectorDownloadNote,
-          isVector25dActive = vector25dMode,
-          onEnableVector25d = {
-            vector25dMode = true
-            if (zoom < 15) zoom = 16
-          },
-          onDownloadPreset = { preset ->
-            vectorDownloadJob?.cancel()
-            vectorDownloadNote = null
-            preset.center?.let { target ->
-              followVehicle = false
-              centerPoint = target
-              if (zoom < 15) zoom = 16
-            }
-            vectorDownloadJob = scope.launch {
-              try {
-                val res = VectorMapRepository.downloadPreset(
-                  context = context,
-                  preset = preset,
-                  centerFallback = centerPoint,
-                ) { prog ->
-                  vectorDownloadProgress = prog
-                }
-                vectorStats = VectorMapRepository.getCacheStats(context)
-                vectorData = VectorMapRepository.loadCachedAround(context, centerPoint, ringRadius = 1)
-                vectorDownloadNote = "Đã tải xong ${res.label}: ${res.done - res.failed}/${res.total} vùng (${res.skipped} có sẵn, ${res.failed} lỗi)."
-              } catch (_: CancellationException) {
-                vectorDownloadProgress = VectorDownloadProgress(active = false)
-                vectorStats = VectorMapRepository.getCacheStats(context)
-                vectorDownloadNote = "Đã hủy tải bản đồ Vector 2.5D."
-              }
-            }
-          },
-          onCancelDownload = { vectorDownloadJob?.cancel() },
-          onClearCache = {
-            scope.launch {
-              VectorMapRepository.clearCache(context)
-              vectorData = VectorTileData()
-              vectorStats = VectorCacheStats()
-              vectorDownloadNote = "Đã xóa dữ liệu Vector 2.5D offline."
-            }
-          },
-        )
       }
     }
   }

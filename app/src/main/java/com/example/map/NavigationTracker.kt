@@ -630,7 +630,7 @@ fun buildEspNearbyLabels(
 
   for (road in roads) {
     val cleanName = road.name.trim()
-    if (cleanName.length < 2 || cleanName.length > 24) continue
+    if (cleanName.length < 2 || cleanName.length > 52) continue
     val clsBias = when (road.roadClass) {
       VectorRoadClass.MOTORWAY -> 0.0
       VectorRoadClass.PRIMARY -> 15.0

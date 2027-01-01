@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -36,15 +38,21 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.GofaIcons
+import com.example.model.GofaSimBadge
 import com.example.model.HudState
 import com.example.model.ManeuverType
+import com.example.model.RoadSignType
 import com.example.model.VehicleMode
+import com.example.ui.theme.BeVietnamProFont
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.SpaceGroteskFont
 import kotlin.math.roundToInt
@@ -261,8 +269,9 @@ fun DarkMapTurnBottomPill(
         fontWeight = FontWeight.Medium,
         fontSize = if (compact) 12.5.sp else 14.sp,
         maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.weight(1f),
+        modifier = Modifier
+          .weight(1f)
+          .basicMarquee(iterations = Int.MAX_VALUE),
       )
       if (onClose != null) {
         Spacer(Modifier.width(4.dp))
@@ -389,34 +398,180 @@ fun DarkCompactSpeedChip(
   }
 }
 
+/** Resolves up to 2 camera / traffic-light badges matching REPINAV logic. */
+fun resolveMapCameras(hud: HudState): List<GofaSimBadge> = when {
+  hud.leftCameras.isNotEmpty() -> hud.leftCameras.take(2)
+  hud.camIcon >= 0 -> listOf(GofaSimBadge(hud.camIcon, hud.cameraDistanceMeters))
+  hud.roadSign.isCameraAlert() -> {
+    val id = gofaFallbackIconId(hud.roadSign)
+    if (id >= 0) listOf(GofaSimBadge(id, hud.cameraDistanceMeters)) else emptyList()
+  }
+  else -> emptyList()
+}
+
+/** Resolves up to 3 non-camera traffic sign badges matching REPINAV logic. */
+fun resolveMapRightSigns(hud: HudState): List<GofaSimBadge> = when {
+  hud.rightSigns.isNotEmpty() -> hud.rightSigns.take(3)
+  hud.signIcon >= 0 -> listOf(GofaSimBadge(hud.signIcon, hud.signDistanceMeters))
+  hud.roadSign != RoadSignType.NONE && !hud.roadSign.isCameraAlert() -> {
+    val id = gofaFallbackIconId(hud.roadSign)
+    if (id >= 0) listOf(GofaSimBadge(id, hud.signDistanceMeters)) else emptyList()
+  }
+  else -> emptyList()
+}
+
+/** Green/red GOFA connection status dot with halo ring matching REPINAV. */
+@Composable
+fun RepinavMapStatusDot(
+  connected: Boolean,
+  dotSize: Dp = 9.dp,
+  haloPadding: Dp = 2.dp,
+  modifier: Modifier = Modifier,
+) {
+  Box(
+    modifier = modifier
+      .size(dotSize + haloPadding * 2)
+      .clip(CircleShape)
+      .background(Color(0xFFE8EDF2))
+      .semantics {
+        contentDescription = if (connected) "Đã kết nối GOFA" else "Chưa kết nối GOFA"
+      },
+    contentAlignment = Alignment.Center,
+  ) {
+    Box(
+      modifier = Modifier
+        .size(dotSize)
+        .clip(CircleShape)
+        .background(if (connected) Color(0xFF22C55E) else Color(0xFFEF4444)),
+    )
+  }
+}
+
+/** Borderless GOFA traffic sign/camera icon with colored distance capsule matching REPINAV. */
+@Composable
+fun RepinavMapAlertBadge(
+  badge: GofaSimBadge,
+  iconSize: Dp,
+  fontSize: TextUnit,
+  pillHPad: Dp,
+  modifier: Modifier = Modifier,
+) {
+  Column(
+    modifier = modifier,
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(2.dp),
+  ) {
+    GofaIconImage(badge.iconId, iconSize)
+    if (badge.distanceMeters > 0) {
+      Box(
+        modifier = Modifier
+          .clip(RoundedCornerShape(50))
+          .background(repinavPillColor(badge.iconId))
+          .padding(horizontal = pillHPad, vertical = 1.dp),
+      ) {
+        Text(
+          text = formatGofaDistance(badge.distanceMeters),
+          fontFamily = BeVietnamProFont,
+          fontWeight = FontWeight.Bold,
+          fontSize = fontSize,
+          lineHeight = fontSize,
+          color = Color.White,
+          maxLines = 1,
+        )
+      }
+    }
+  }
+}
+
+/** Left camera cluster below speed-limit sign (1 big or 2 side-by-side) matching REPINAV. */
+@Composable
+fun RepinavMapLeftCameras(
+  cameras: List<GofaSimBadge>,
+  singleIconSize: Dp,
+  dualIconSize: Dp,
+  singleFontSize: TextUnit,
+  dualFontSize: TextUnit,
+  modifier: Modifier = Modifier,
+) {
+  when {
+    cameras.size == 1 -> RepinavMapAlertBadge(
+      badge = cameras[0],
+      iconSize = singleIconSize,
+      fontSize = singleFontSize,
+      pillHPad = 5.dp,
+      modifier = modifier,
+    )
+    cameras.size >= 2 -> Row(
+      modifier = modifier,
+      horizontalArrangement = Arrangement.spacedBy(4.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      cameras.take(2).forEach { cam ->
+        RepinavMapAlertBadge(
+          badge = cam,
+          iconSize = dualIconSize,
+          fontSize = dualFontSize,
+          pillHPad = 3.dp,
+        )
+      }
+    }
+  }
+}
+
+/** Right adaptive 1/2/3 non-camera sign column matching REPINAV. */
+@Composable
+fun RepinavMapRightColumn(
+  signs: List<GofaSimBadge>,
+  compact: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  if (signs.isEmpty()) return
+  val n = signs.size.coerceAtMost(3)
+  val signSize = when (n) {
+    1 -> if (compact) 46.dp else 56.dp
+    2 -> if (compact) 38.dp else 46.dp
+    else -> if (compact) 32.dp else 38.dp
+  }
+  val fontSz = when (n) {
+    1 -> if (compact) 8.5.sp else 11.sp
+    2 -> if (compact) 7.5.sp else 9.5.sp
+    else -> if (compact) 7.sp else 8.5.sp
+  }
+  Column(
+    modifier = modifier,
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 7.dp),
+  ) {
+    signs.take(3).forEach { badge ->
+      RepinavMapAlertBadge(
+        badge = badge,
+        iconSize = signSize,
+        fontSize = fontSz,
+        pillHPad = if (n >= 3) 4.dp else 6.dp,
+      )
+    }
+  }
+}
+
 /**
  * Pixel-matched 320x240 landscape preview of the ESP32 `Map 2D` GOFA light navigation mode (uiStyle = 2):
  * warm cream background, zoomed-out streets with nearby Vietnamese names, emerald arterial avenue,
- * grey passed route behind vehicle + vivid blue route ahead, GOFA green chevron + halo,
- * enlarged 68dp speed-limit sign, light alert pills, and light bottom turn pill.
+ * grey passed route behind vehicle + vivid blue route ahead (-15% slimmer), GOFA green chevron + halo,
+ * GOFA connection dot above enlarged speed-limit sign, REPINAV-style borderless signs & cameras,
+ * and light bottom turn pill with full scrolling street name.
  */
 @Composable
 fun MapHudPreviewContent(
   hud: HudState,
   onExitMap: () -> Unit,
   onOpenSettings: () -> Unit,
+  bleConnected: Boolean = false,
 ) {
   val distMeters = if (hud.distanceUnit.equals("km", ignoreCase = true)) hud.distanceValue * 1000 else hud.distanceValue
   val overSpeed = hud.speedLimit > 0 && hud.speedValue > hud.speedLimit
   val limitIconId = GofaIcons.speedIcon(hud.speedLimit)
-
-  val alertBadges = buildList {
-    if (hud.leftCameras.isNotEmpty()) {
-      addAll(hud.leftCameras.take(2))
-    } else if (hud.camIcon >= 0) {
-      add(com.example.model.GofaSimBadge(hud.camIcon, hud.cameraDistanceMeters))
-    }
-    if (hud.rightSigns.isNotEmpty()) {
-      addAll(hud.rightSigns.take((3 - size).coerceAtLeast(0)))
-    } else if (hud.signIcon >= 0 && size < 3) {
-      add(com.example.model.GofaSimBadge(hud.signIcon, hud.signDistanceMeters))
-    }
-  }
+  val effectiveCams = resolveMapCameras(hud)
+  val effectiveRightSigns = resolveMapRightSigns(hud)
 
   Box(
     modifier = Modifier
@@ -471,8 +626,8 @@ fun MapHudPreviewContent(
         moveTo(vx, h * 0.90f)
         lineTo(vx, vy)
       }
-      drawPath(passedPath, Color(0xFF7B7D7B), style = Stroke(width = 10.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-      drawPath(passedPath, Color(0xFFACB0B5), style = Stroke(width = 7.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+      drawPath(passedPath, Color(0xFF7B7D7B), style = Stroke(width = 8.9f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+      drawPath(passedPath, Color(0xFFACB0B5), style = Stroke(width = 6.1f, cap = StrokeCap.Round, join = StrokeJoin.Round))
 
       val activePath = Path().apply {
         moveTo(vx, vy)
@@ -480,9 +635,9 @@ fun MapHudPreviewContent(
         lineTo(w * 0.76f, h * 0.39f)
         lineTo(w * 0.76f, h * 0.14f)
       }
-      drawPath(activePath, Color(0xFF0B479C), style = Stroke(width = 11.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-      drawPath(activePath, Color(0xFF1A73E8), style = Stroke(width = 8.0f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-      drawPath(activePath, Color(0xFF5BAEFF), style = Stroke(width = 2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+      drawPath(activePath, Color(0xFF0B479C), style = Stroke(width = 9.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+      drawPath(activePath, Color(0xFF1A73E8), style = Stroke(width = 6.8f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+      drawPath(activePath, Color(0xFF5BAEFF), style = Stroke(width = 2.1f, cap = StrokeCap.Round, join = StrokeJoin.Round))
 
       // Camera pin dot on the active road ahead
       if (hud.camIcon >= 0 || hud.leftCameras.isNotEmpty()) {
@@ -543,26 +698,36 @@ fun MapHudPreviewContent(
         .padding(horizontal = 3.dp, vertical = 1.dp),
     )
 
-    // Top-left: ENLARGED 68dp GOFA speed-limit ring + compact white speed chip (tap to open settings)
+    // Top-left: GOFA connection status dot + ENLARGED 68dp speed-limit ring + speed chip + REPINAV-style cameras
     Column(
       horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(5.dp),
+      verticalArrangement = Arrangement.spacedBy(3.dp),
       modifier = Modifier
         .align(Alignment.TopStart)
-        .padding(start = 8.dp, top = 8.dp)
+        .padding(start = 8.dp, top = 4.dp)
         .clickable(onClick = onOpenSettings),
     ) {
+      RepinavMapStatusDot(connected = bleConnected, dotSize = 8.5.dp, haloPadding = 2.dp)
       if (limitIconId >= 0) {
-        GofaVectorSign(id = limitIconId, size = 68.dp)
+        GofaVectorSign(id = limitIconId, size = 66.dp)
       }
       DarkCompactSpeedChip(speedKmh = hud.speedValue, overSpeed = overSpeed, lightMode = true)
+      if (effectiveCams.isNotEmpty()) {
+        Spacer(Modifier.height(1.dp))
+        RepinavMapLeftCameras(
+          cameras = effectiveCams,
+          singleIconSize = 36.dp,
+          dualIconSize = 27.dp,
+          singleFontSize = 8.sp,
+          dualFontSize = 6.5.sp,
+        )
+      }
     }
 
-    // Top-right: crisp white floating camera / warning icon stack with distances underneath
-    DarkAlertBadgeColumn(
-      badges = alertBadges,
-      iconSize = 28.dp,
-      lightMode = true,
+    // Top-right: REPINAV-style borderless non-camera warning signs with colored distance capsules
+    RepinavMapRightColumn(
+      signs = effectiveRightSigns,
+      compact = true,
       modifier = Modifier
         .align(Alignment.TopEnd)
         .padding(end = 8.dp, top = 8.dp),

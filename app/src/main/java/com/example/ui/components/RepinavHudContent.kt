@@ -121,7 +121,7 @@ private fun repinavPalette(mode: RepinavBgMode): RepinavPalette = when (mode) {
   )
 }
 
-private fun repinavPillColor(iconId: Int): Color = when {
+fun repinavPillColor(iconId: Int): Color = when {
   iconId in 23..26 -> Color(0xFFEA580C) // Camera / traffic-light
   iconId == 11 -> Color(0xFF2563EB)     // urban_start
   iconId == 10 || iconId == 12 -> Color(0xFF475569) // end of restriction / urban_end
