@@ -104,6 +104,7 @@ import com.example.ui.components.OfflineMapManagerCard
 import com.example.ui.components.RouteStepsList
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
+import com.example.ui.components.WifiMapStreamCard
 import com.example.ui.components.formatArrivalClock
 import com.example.ui.components.formatGofaDistance
 import com.example.ui.theme.JetBrainsMonoFont
@@ -132,6 +133,12 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   val bleState by viewModel.bleConnectionState.collectAsStateWithLifecycle()
   val espMapMode by viewModel.espMapMode.collectAsStateWithLifecycle()
   val lastNonZeroEspMapMode by viewModel.lastNonZeroEspMapMode.collectAsStateWithLifecycle()
+  val appSettings by viewModel.settings.collectAsStateWithLifecycle()
+  val wifiMapConnState by viewModel.wifiMapConnState.collectAsStateWithLifecycle()
+  val wifiMapEspIp by viewModel.wifiMapEspIp.collectAsStateWithLifecycle()
+  val wifiMapFramesSent by viewModel.wifiMapFramesSent.collectAsStateWithLifecycle()
+  val wifiMapLastKb by viewModel.wifiMapLastKb.collectAsStateWithLifecycle()
+  val wifiMapLastError by viewModel.wifiMapLastError.collectAsStateWithLifecycle()
   val bleConnected = bleState is EspConnectionState.Connected
   val scope = rememberCoroutineScope()
 
@@ -205,6 +212,21 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
       } else {
         "Chưa có ô ${layerMode.label} nào trong bộ nhớ đệm — hãy xem hoặc tải offline trước."
       }
+    }
+  }
+
+  // Keep background Wi-Fi Live Map renderer synced with active route, layer, zoom & simulation
+  LaunchedEffect(activeRoute, destinationLabel, headingUp) {
+    viewModel.setSharedWifiMapRoute(activeRoute, destinationLabel, headingUp)
+  }
+  LaunchedEffect(layerMode, zoom) {
+    viewModel.setWifiMapView(if (layerMode == MapLayerMode.SATELLITE) 1 else 0, zoom)
+  }
+  LaunchedEffect(isSimulating, vehiclePoint, vehicleHeading, simSpeedKmh) {
+    if (isSimulating) {
+      viewModel.setSharedWifiSimState(vehiclePoint, vehicleHeading, simSpeedKmh)
+    } else {
+      viewModel.setSharedWifiSimState(null, null, null)
     }
   }
 
@@ -684,6 +706,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               centerPoint = centerPoint,
               vehiclePoint = vehiclePoint,
               vehicleHeading = vehicleHeading,
+              isMoving = (if (isSimulating) simSpeedKmh else hud.speedValue) >= 3,
               zoom = zoom,
               destination = destination,
               activeRoute = activeRoute,
@@ -1238,6 +1261,29 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             RouteStepsList(steps = route.steps)
           }
         }
+      }
+
+      // Cardless Wi-Fi Live Map (320x240 JPEG over Mobile Hotspot, works with screen OFF in pocket!)
+      item {
+        WifiMapStreamCard(
+          enabled = appSettings.wifiMapEnabled,
+          savedSsid = appSettings.wifiMapSsid,
+          savedPassword = appSettings.wifiMapPassword,
+          connState = wifiMapConnState,
+          espIp = wifiMapEspIp,
+          framesSent = wifiMapFramesSent,
+          lastKb = wifiMapLastKb,
+          lastError = wifiMapLastError,
+          bleConnected = bleConnected,
+          onSaveAndToggle = { en, ssid, pw ->
+            if (en) {
+              sdMapMode = 5
+              viewModel.setWifiMapView(if (layerMode == MapLayerMode.SATELLITE) 1 else 0, zoom)
+              viewModel.setSharedWifiMapRoute(activeRoute, destinationLabel, headingUp)
+            }
+            viewModel.configureWifiMap(en, ssid, pw)
+          },
+        )
       }
 
       // Offline Vietnam & City Map Downloader Card

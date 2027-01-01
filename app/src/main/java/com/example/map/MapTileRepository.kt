@@ -290,8 +290,8 @@ object MapTileRepository {
    */
   private fun tileUrls(key: TileKey): List<String> = when (key.layer) {
     MapLayerMode.STREET -> listOf(
-      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${key.z}/${key.y}/${key.x}",
       "https://basemaps.cartocdn.com/rastertiles/voyager/${key.z}/${key.x}/${key.y}.png",
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${key.z}/${key.y}/${key.x}",
       "https://tile.openstreetmap.org/${key.z}/${key.x}/${key.y}.png",
     )
     MapLayerMode.SATELLITE -> listOf(

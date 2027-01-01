@@ -167,6 +167,7 @@ fun InteractiveMapCanvas(
   centerPoint: GeoPoint,
   vehiclePoint: GeoPoint,
   vehicleHeading: Float,
+  isMoving: Boolean = true,
   zoom: Int,
   destination: GeoPoint?,
   activeRoute: RouteResult?,
@@ -540,28 +541,36 @@ fun InteractiveMapCanvas(
         style = Stroke(width = 1.2f),
       )
 
-      // Solid royal-blue navigation arrow dart centered inside the white puck
-      val headRad = Math.toRadians(vehicleHeading.toDouble())
-      val fX = sin(headRad).toFloat()
-      val fY = -cos(headRad).toFloat()
-      val rX = cos(headRad).toFloat()
-      val rY = sin(headRad).toFloat()
-      val arrowScale = if (is3DMode) 1.08f else 1.0f
+      // Inside white puck: solid blue dot when stationary, royal-blue arrow dart when moving
+      if (!isMoving) {
+        drawCircle(
+          color = Color(0xFF165DFC),
+          radius = if (is3DMode) 11f else 9.5f,
+          center = Offset(vCenter.x, vCenter.y),
+        )
+      } else {
+        val headRad = Math.toRadians(vehicleHeading.toDouble())
+        val fX = sin(headRad).toFloat()
+        val fY = -cos(headRad).toFloat()
+        val rX = cos(headRad).toFloat()
+        val rY = sin(headRad).toFloat()
+        val arrowScale = if (is3DMode) 1.08f else 1.0f
 
-      val tip = proj.projectGround(vgx + fX * 16.5f * arrowScale, vgy + fY * 16.5f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
-      val right = proj.projectGround(vgx - fX * 11.5f * arrowScale + rX * 11.5f * arrowScale, vgy - fY * 11.5f * arrowScale + rY * 11.5f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
-      val tail = proj.projectGround(vgx - fX * 6.0f * arrowScale, vgy - fY * 6.0f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
-      val left = proj.projectGround(vgx - fX * 11.5f * arrowScale - rX * 11.5f * arrowScale, vgy - fY * 11.5f * arrowScale - rY * 11.5f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
+        val tip = proj.projectGround(vgx + fX * 16.5f * arrowScale, vgy + fY * 16.5f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
+        val right = proj.projectGround(vgx - fX * 11.5f * arrowScale + rX * 11.5f * arrowScale, vgy - fY * 11.5f * arrowScale + rY * 11.5f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
+        val tail = proj.projectGround(vgx - fX * 6.0f * arrowScale, vgy - fY * 6.0f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
+        val left = proj.projectGround(vgx - fX * 11.5f * arrowScale - rX * 11.5f * arrowScale, vgy - fY * 11.5f * arrowScale - rY * 11.5f * arrowScale, elevPx = if (is3DMode) 4f else 0f)
 
-      if (tip != null && right != null && tail != null && left != null) {
-        val dart = Path().apply {
-          moveTo(tip.x, tip.y)
-          lineTo(right.x, right.y)
-          lineTo(tail.x, tail.y)
-          lineTo(left.x, left.y)
-          close()
+        if (tip != null && right != null && tail != null && left != null) {
+          val dart = Path().apply {
+            moveTo(tip.x, tip.y)
+            lineTo(right.x, right.y)
+            lineTo(tail.x, tail.y)
+            lineTo(left.x, left.y)
+            close()
+          }
+          drawPath(path = dart, color = Color(0xFF165DFC))
         }
-        drawPath(path = dart, color = Color(0xFF165DFC))
       }
     }
   }

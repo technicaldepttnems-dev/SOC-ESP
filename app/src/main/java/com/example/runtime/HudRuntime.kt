@@ -15,7 +15,12 @@ import com.example.data.GoogleMapsShareParser
 import com.example.data.PreferencesRepository
 import com.example.data.StoredSettings
 import com.example.hardware.Esp32BleClient
+import com.example.hardware.EspWifiMapClient
 import com.example.hardware.GpsTelemetryEngine
+import com.example.map.GeoPoint
+import com.example.map.MapLayerMode
+import com.example.map.RouteResult
+import com.example.map.WifiMapFrameRenderer
 import com.example.model.ApOtaInfo
 import com.example.model.BleDeviceItem
 import com.example.model.CustomAlertCategory
@@ -129,10 +134,30 @@ object HudRuntime {
   private val _simulatedPopup = MutableStateFlow<GofaPopupEvent?>(null)
   val simulatedPopup: StateFlow<GofaPopupEvent?> = _simulatedPopup.asStateFlow()
 
-  private val _espMapMode = MutableStateFlow(0) // 0=REPINAV/HUD, 1..4=ESP32 Map mode
+  private val _espMapMode = MutableStateFlow(0) // 0=REPINAV/HUD, 1..4=SD/Sim Map, 5=Wi-Fi Live Map
   val espMapMode: StateFlow<Int> = _espMapMode.asStateFlow()
   private val _lastNonZeroEspMapMode = MutableStateFlow(3) // Default: 3 = Sim Sat 2D
   val lastNonZeroEspMapMode: StateFlow<Int> = _lastNonZeroEspMapMode.asStateFlow()
+
+  private val wifiMapClient = EspWifiMapClient()
+  private var wifiMapRenderer: WifiMapFrameRenderer? = null
+  private var wifiMapStreamJob: Job? = null
+  private val _wifiMapConnState = MutableStateFlow(0) // 0=off/idle, 1=connecting, 2=connected
+  val wifiMapConnState: StateFlow<Int> = _wifiMapConnState.asStateFlow()
+  private val _wifiMapEspIp = MutableStateFlow("")
+  val wifiMapEspIp: StateFlow<String> = _wifiMapEspIp.asStateFlow()
+  private val _wifiMapFramesSent = MutableStateFlow(0)
+  val wifiMapFramesSent: StateFlow<Int> = _wifiMapFramesSent.asStateFlow()
+  private val _wifiMapLastKb = MutableStateFlow(0f)
+  val wifiMapLastKb: StateFlow<Float> = _wifiMapLastKb.asStateFlow()
+  private val _wifiMapLastError = MutableStateFlow<String?>(null)
+  val wifiMapLastError: StateFlow<String?> = _wifiMapLastError.asStateFlow()
+  @Volatile private var sharedWifiRoute: RouteResult? = null
+  @Volatile private var sharedWifiDestLabel: String? = null
+  @Volatile private var sharedWifiHeadingUp: Boolean = false
+  @Volatile private var sharedSimPoint: GeoPoint? = null
+  @Volatile private var sharedSimHeading: Float? = null
+  @Volatile private var sharedSimSpeedKmh: Int? = null
 
   private var simLimitIdx = 0
   private var simCamIdx = 0
@@ -224,6 +249,16 @@ object HudRuntime {
           )
         }
         voiceSpeaker.setMuted(stored.hudVoiceMuted)
+        if (stored.wifiMapEspIp.isNotBlank() && _wifiMapEspIp.value.isBlank()) {
+          _wifiMapEspIp.value = stored.wifiMapEspIp
+        }
+        if (stored.wifiMapEnabled && wifiMapStreamJob?.isActive != true) {
+          _espMapMode.value = 5
+          _lastNonZeroEspMapMode.value = 5
+          startWifiMapStreamLoop()
+        } else if (!stored.wifiMapEnabled && wifiMapStreamJob?.isActive == true) {
+          stopWifiMapStreamLoop()
+        }
       }
     }
 
@@ -416,6 +451,20 @@ object HudRuntime {
               statusText = "ESP32 đang khởi động lại sang Wi-Fi AP ($ssid)...",
             )
             _toastMessage.value = "ESP32 đang chuyển sang Wi-Fi AP: $ssid"
+            return@collect
+          }
+          if (obj.optString("t") == "wmap") {
+            val st = obj.optInt("st", 0).coerceIn(0, 2)
+            val ip = obj.optString("ip", "").trim()
+            _wifiMapConnState.value = st
+            if (ip.isNotBlank()) {
+              _wifiMapEspIp.value = ip
+              prefsRepo.updateWifiMapEspIp(ip)
+              if (_settings.value.wifiMapEnabled) {
+                _wifiMapLastError.value = null
+                startWifiMapStreamLoop()
+              }
+            }
             return@collect
           }
           val th = obj.optInt("th", _hudState.value.themePreset.code)
@@ -1472,7 +1521,7 @@ object HudRuntime {
     }
 
     if (lat != null && lon != null) {
-      val mode = sdMapMode.coerceIn(0, 4)
+      val mode = sdMapMode.coerceIn(0, 5)
       _espMapMode.value = mode
       if (mode > 0) _lastNonZeroEspMapMode.value = mode
       val posJson = JSONObject().apply {
@@ -1496,7 +1545,7 @@ object HudRuntime {
     sdMapMode: Int,
   ) {
     if (!initialized || otaBusy) return
-    val mode = sdMapMode.coerceIn(0, 4)
+    val mode = sdMapMode.coerceIn(0, 5)
     _espMapMode.value = mode
     if (mode > 0) _lastNonZeroEspMapMode.value = mode
     val posJson = JSONObject().apply {
@@ -1534,7 +1583,7 @@ object HudRuntime {
     }
   }
 
-  /** Immediately switches the ESP32 display to Map mode (SD or Simulation). */
+  /** Immediately switches the ESP32 display to Map mode (SD, Simulation, or Cardless Wi-Fi Live). */
   fun switchEspDisplayToMap(
     mode: Int = _lastNonZeroEspMapMode.value,
     lat: Double? = null,
@@ -1543,9 +1592,12 @@ object HudRuntime {
     zoom: Int = 16,
   ) {
     if (!initialized || otaBusy) return
-    val targetMode = mode.coerceIn(1, 4)
+    val targetMode = mode.coerceIn(1, 5)
     _lastNonZeroEspMapMode.value = targetMode
     _espMapMode.value = targetMode
+    if (targetMode == 5 && _settings.value.wifiMapEnabled) {
+      startWifiMapStreamLoop()
+    }
     val gps = gpsEngine.telemetry.value
     val useLat = lat ?: gps.latitude ?: 10.7769
     val useLon = lon ?: gps.longitude ?: 106.7009
@@ -1564,13 +1616,141 @@ object HudRuntime {
       1 -> "Bản đồ Vệ tinh (SD)"
       2 -> "Bản đồ Đường phố (SD)"
       3 -> "Bản đồ Mô phỏng Vệ tinh"
-      else -> "Bản đồ Mô phỏng Đường phố"
+      4 -> "Bản đồ Mô phỏng Đường phố"
+      else -> "Bản đồ Wi-Fi Live (không thẻ nhớ)"
     }
     _toastMessage.value = if (bleConnected) {
       "Đã chuyển màn hình ESP32 sang $label"
     } else {
       "Chưa kết nối Bluetooth — đã chọn $label"
     }
+  }
+
+  /** Saves Wi-Fi Hotspot credentials (no hardcoded passwords), sends to ESP32 over BLE, and toggles live JPEG streaming. */
+  fun configureWifiMap(enabled: Boolean, ssid: String, password: String) {
+    if (!initialized) return
+    val cleanSsid = ssid.trim()
+    scope.launch {
+      prefsRepo.updateWifiMapConfig(enabled, cleanSsid, password)
+    }
+    val payload = JSONObject().apply {
+      put("t", "wmap_cfg")
+      put("en", if (enabled) 1 else 0)
+      put("ssid", cleanSsid)
+      put("pw", password)
+    }.toString()
+    val sent = if (isConnected()) bleClient.sendJson(payload) else false
+    if (sent) logPacket("BLE", "TX", "{\"t\":\"wmap_cfg\",\"en\":${if (enabled) 1 else 0},\"ssid\":\"$cleanSsid\"}", true)
+
+    if (enabled) {
+      if (cleanSsid.isBlank()) {
+        _toastMessage.value = "Vui lòng nhập tên Wi-Fi phát sóng (SSID)"
+        return
+      }
+      _lastNonZeroEspMapMode.value = 5
+      _espMapMode.value = 5
+      _wifiMapLastError.value = null
+      _wifiMapConnState.value = 1
+      startWifiMapStreamLoop()
+      _toastMessage.value = if (sent) {
+        "Đã gửi cấu hình Wi-Fi '$cleanSsid' sang ESP32 — chờ nhận IP..."
+      } else {
+        "Đã lưu Wi-Fi '$cleanSsid' — hãy kết nối Bluetooth để gửi sang ESP32"
+      }
+    } else {
+      stopWifiMapStreamLoop()
+      _wifiMapConnState.value = 0
+      if (_espMapMode.value == 5) {
+        _espMapMode.value = 0
+      }
+      sendRawPayload("{\"t\":\"pos\",\"mm\":0}", silent = true)
+      _toastMessage.value = "Đã tắt truyền bản đồ Wi-Fi (không thẻ nhớ)"
+    }
+  }
+
+  fun setWifiMapView(layer: Int, zoom: Int) {
+    if (!initialized) return
+    scope.launch {
+      prefsRepo.updateWifiMapView(layer, zoom)
+    }
+  }
+
+  fun setSharedWifiMapRoute(
+    route: RouteResult?,
+    destLabel: String?,
+    headingUp: Boolean = sharedWifiHeadingUp,
+  ) {
+    sharedWifiRoute = route
+    sharedWifiDestLabel = destLabel
+    sharedWifiHeadingUp = headingUp
+  }
+
+  fun setSharedWifiSimState(point: GeoPoint?, headingDeg: Float?, speedKmh: Int?) {
+    sharedSimPoint = point
+    sharedSimHeading = headingDeg
+    sharedSimSpeedKmh = speedKmh
+  }
+
+  private fun startWifiMapStreamLoop() {
+    if (wifiMapStreamJob?.isActive == true) return
+    wifiMapStreamJob = scope.launch {
+      val ctx = appContext ?: return@launch
+      val renderer = wifiMapRenderer ?: WifiMapFrameRenderer().also { wifiMapRenderer = it }
+      while (_settings.value.wifiMapEnabled) {
+        val ip = _wifiMapEspIp.value.trim()
+        val mode = _espMapMode.value
+        if (ip.isBlank() || mode != 5 || otaBusy) {
+          delay(900L)
+          continue
+        }
+        val gps = gpsEngine.telemetry.value
+        val curPoint = sharedSimPoint
+          ?: if (gps.hasFix && gps.latitude != null && gps.longitude != null) {
+            GeoPoint(gps.latitude, gps.longitude)
+          } else {
+            GeoPoint(10.7769, 106.7009)
+          }
+        val curHeading = sharedSimHeading ?: gps.headingDeg
+        val hud = _hudState.value
+        val curSpeed = sharedSimSpeedKmh ?: hud.speedValue
+        val layer = if (_settings.value.wifiMapLayer == 1) MapLayerMode.SATELLITE else MapLayerMode.STREET
+        val zoom = _settings.value.wifiMapZoom.coerceIn(5, 18)
+        val route = sharedWifiRoute
+
+        val jpeg = runCatching {
+          renderer.renderJpeg(
+            context = ctx,
+            layerMode = layer,
+            zoom = zoom,
+            vehiclePoint = curPoint,
+            vehicleHeading = curHeading,
+            speedKmh = curSpeed,
+            hud = hud,
+            activeRoute = route,
+            headingUp = sharedWifiHeadingUp,
+          )
+        }.getOrNull()
+
+        if (jpeg != null && jpeg.size > 200) {
+          val ok = wifiMapClient.postJpegFrame(ip, jpeg)
+          _wifiMapLastKb.value = jpeg.size / 1024f
+          if (ok) {
+            _wifiMapFramesSent.value = _wifiMapFramesSent.value + 1
+            _wifiMapLastError.value = null
+            if (_wifiMapConnState.value != 2) _wifiMapConnState.value = 2
+          } else {
+            _wifiMapLastError.value = "Chưa gửi được tới $ip — kiểm tra Hotspot 2.4GHz"
+          }
+        }
+        // Adaptive cadence: ~2.6 fps while moving, 1 frame / 2.2s when stopped (saves battery & heat!)
+        delay(if (curSpeed >= 3) 380L else 2200L)
+      }
+    }
+  }
+
+  private fun stopWifiMapStreamLoop() {
+    wifiMapStreamJob?.cancel()
+    wifiMapStreamJob = null
   }
 
   /** One-tap toggle between ESP32 Map mode and REPINAV. */

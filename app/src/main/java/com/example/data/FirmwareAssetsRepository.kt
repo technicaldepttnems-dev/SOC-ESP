@@ -17,6 +17,8 @@ class FirmwareAssetsRepository(private val context: Context) {
       Triple("gofa_draw.h", "Vẽ biển & popup 3 giây", "Phóng to cảnh báo giữa màn hình"),
       Triple("comms_manager.h", "Bluetooth BLE Manager (OTA & AP trigger)", "GATT Server Nordic UART + BLE/AP OTA trigger"),
       Triple("ap_ota.h", "Wi-Fi AP Web OTA Server", "Chế độ AP CYD-HUD-OTA / 192.168.4.1 nạp nhanh"),
+      Triple("sd_map_renderer.h", "Bản đồ 2D/Vệ tinh (Thẻ nhớ SD)", "Strip buffer 16-bit chống nhấp nháy & icon tròn"),
+      Triple("wifi_map_stream.h", "Bản đồ Wi-Fi Live (không thẻ nhớ)", "Nhận khung ảnh 320×240 JPEG qua Hotspot 2.4GHz"),
       Triple("gofa_hud_ble.h", "GOFA HUD Platform BLE (0x2A60)", "Nhận tốc độ/biển báo/chỉ đường + log hex protobuf"),
       Triple("touch_settings_ui.h", "Cài đặt cảm ứng & Bàn phím Wi-Fi", "Ghép nối BLE, quét Wi-Fi, đổi theme/UI & xoay"),
       Triple("platformio.ini", "Cấu hình PlatformIO & huge_app", "Tự động gọi script gộp file .bin tại 0x0"),

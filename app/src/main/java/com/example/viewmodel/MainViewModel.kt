@@ -78,6 +78,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val simulatedPopup: StateFlow<GofaPopupEvent?> get() = HudRuntime.simulatedPopup
   val espMapMode: StateFlow<Int> get() = HudRuntime.espMapMode
   val lastNonZeroEspMapMode: StateFlow<Int> get() = HudRuntime.lastNonZeroEspMapMode
+  val wifiMapConnState: StateFlow<Int> get() = HudRuntime.wifiMapConnState
+  val wifiMapEspIp: StateFlow<String> get() = HudRuntime.wifiMapEspIp
+  val wifiMapFramesSent: StateFlow<Int> get() = HudRuntime.wifiMapFramesSent
+  val wifiMapLastKb: StateFlow<Float> get() = HudRuntime.wifiMapLastKb
+  val wifiMapLastError: StateFlow<String?> get() = HudRuntime.wifiMapLastError
 
   fun startBleOta(uri: Uri, context: Context) = HudRuntime.startBleOta(uri, context)
   fun cancelBleOta() = HudRuntime.cancelBleOta()
@@ -165,6 +170,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   ) = HudRuntime.switchEspDisplayToMap(mode, lat, lon, headingDeg, zoom)
   fun toggleEspMapRepinav() = HudRuntime.toggleEspMapRepinav()
   fun rebootEsp32() = HudRuntime.rebootEsp32()
+  fun configureWifiMap(enabled: Boolean, ssid: String, password: String) =
+    HudRuntime.configureWifiMap(enabled, ssid, password)
+  fun setWifiMapView(layer: Int, zoom: Int) = HudRuntime.setWifiMapView(layer, zoom)
+  fun setSharedWifiMapRoute(route: com.example.map.RouteResult?, destLabel: String?, headingUp: Boolean) =
+    HudRuntime.setSharedWifiMapRoute(route, destLabel, headingUp)
+  fun setSharedWifiSimState(point: com.example.map.GeoPoint?, headingDeg: Float?, speedKmh: Int?) =
+    HudRuntime.setSharedWifiSimState(point, headingDeg, speedKmh)
   fun clearPacketLog() = HudRuntime.clearPacketLog()
   fun clearToast() = HudRuntime.clearToast()
 

@@ -17,6 +17,7 @@
 #include "touch_settings_ui.h"
 #include "ap_ota.h"
 #include "sd_map_renderer.h"
+#include "wifi_map_stream.h"
 
 // ESP32-2432S028 Hardware Pinout
 #define XPT2046_IRQ   36
@@ -46,8 +47,10 @@ TouchSettingsUi touchUi;
 GofaPopup gofaPopup;
 ApOtaServer apOta;
 SdMapRenderer sdMap;
+WifiMapStream wifiMap;
 bool apOtaMode = false;
 uint8_t lastSdMapModeRendered = 0;
+bool lastBleConnForWifiNotify = false;
 
 unsigned long lastFrameMs = 0;
 unsigned long lastTouchMs = 0;
@@ -309,8 +312,24 @@ void setup() {
         }
     );
 
+    wifiMap.loadConfig(prefs);
+    if (wifiMap.enabled && wifiMap.ssid.length() > 0) {
+        wifiMap.beginIfEnabled();
+        hudData.sdMapMode = 5;
+    }
+
+    comms.onWifiMapConfig = [](bool en, const String& s, const String& p) {
+        wifiMap.applyConfig(prefs, en, s, p);
+        if (en) {
+            hudData.sdMapMode = 5;
+        } else if (hudData.sdMapMode == 5) {
+            hudData.sdMapMode = 0;
+        }
+        lastUiStyle = 255;
+    };
+
     lastFrameMs = millis();
-    Serial.printf("[CYD MapHUD v2.4 BLE-Only] Ready! Free heap=%u\n", ESP.getFreeHeap());
+    Serial.printf("[CYD MapHUD v2.5 BLE+WiFiMap] Ready! Free heap=%u\n", ESP.getFreeHeap());
 }
 
 void loop() {
@@ -320,6 +339,17 @@ void loop() {
     }
 
     comms.tick();
+    wifiMap.loop();
+    if (comms.bleConnected && !lastBleConnForWifiNotify) {
+        lastBleConnForWifiNotify = true;
+        wifiMap.bleNotifyDirty = true;
+    } else if (!comms.bleConnected) {
+        lastBleConnForWifiNotify = false;
+    }
+    if (wifiMap.bleNotifyDirty && comms.bleConnected) {
+        wifiMap.bleNotifyDirty = false;
+        comms.notifyWifiMap(wifiMap.buildBleNotifyJson());
+    }
 
     if (comms.requestApOta && millis() >= comms.apOtaRebootAtMs) {
         prefs.begin("cyd_hud", false);
@@ -370,8 +400,24 @@ void loop() {
         }
 
         if (touchUi.currentScreen == SCR_HUD) {
-            bool wantSdMap = (hudData.sdMapMode > 0 && (hudData.hasGpsPos || hudData.sdMapMode >= 3 || sdMap.usesSimulation(hudData.sdMapMode)));
-            if (wantSdMap) {
+            bool wantWifiMap = (hudData.sdMapMode == 5);
+            bool wantSdMap = (!wantWifiMap && hudData.sdMapMode > 0 && (hudData.hasGpsPos || hudData.sdMapMode >= 3 || sdMap.usesSimulation(hudData.sdMapMode)));
+            if (wantWifiMap) {
+                if (spr.created()) {
+                    spr.deleteSprite();
+                    curSprW = 0;
+                    curSprH = 0;
+                    sprIs16Bit = false;
+                }
+                if (lastSdMapModeRendered != 5) {
+                    sdMap.releaseStrip();
+                    sdMap.invalidate();
+                    wifiMap.resetStatusUi();
+                }
+                bool forceW = (lastSdMapModeRendered != 5) || modeChanged;
+                wifiMap.renderPending(tft, screenW, screenH, forceW);
+                lastSdMapModeRendered = 5;
+            } else if (wantSdMap) {
                 if (spr.created()) {
                     spr.deleteSprite();
                     curSprW = 0;
@@ -389,6 +435,7 @@ void loop() {
                     lastSdMapModeRendered = 0;
                     sdMap.releaseStrip();
                     sdMap.invalidate();
+                    wifiMap.resetStatusUi();
                     repinavRenderer.invalidate();
                 }
                 if (modeChanged) repinavRenderer.invalidate();
@@ -399,6 +446,7 @@ void loop() {
                     lastSdMapModeRendered = 0;
                     sdMap.releaseStrip();
                     sdMap.invalidate();
+                    wifiMap.resetStatusUi();
                 }
                 ensureSpriteMatchesScreen(true);
                 if (spr.created() && sprIs16Bit) {

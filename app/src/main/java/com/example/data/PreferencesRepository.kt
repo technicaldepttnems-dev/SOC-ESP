@@ -41,6 +41,12 @@ data class StoredSettings(
   val hudTouchEnabled: Boolean = false,
   val repinavBgCode: Int = 0,
   val vehicleModeCode: Int = 0, // 0 = Xe máy (default), 1 = Ô tô
+  val wifiMapEnabled: Boolean = false,
+  val wifiMapSsid: String = "",
+  val wifiMapPassword: String = "",
+  val wifiMapEspIp: String = "",
+  val wifiMapLayer: Int = 0, // 0 = 2D Street, 1 = Satellite
+  val wifiMapZoom: Int = 16,
   val autoReadNotifications: Boolean = true,
   val customAlertsEnabled: Boolean = true,
   val recentDestinations: List<DestinationTarget> = emptyList(),
@@ -69,6 +75,12 @@ class PreferencesRepository(private val context: Context) {
     val HUD_TOUCH_ENABLED = booleanPreferencesKey("hud_touch_enabled")
     val REPINAV_BG = intPreferencesKey("repinav_bg")
     val VEHICLE_MODE = intPreferencesKey("vehicle_mode")
+    val WMAP_ENABLED = booleanPreferencesKey("wmap_enabled")
+    val WMAP_SSID = stringPreferencesKey("wmap_ssid")
+    val WMAP_PASSWORD = stringPreferencesKey("wmap_password")
+    val WMAP_ESP_IP = stringPreferencesKey("wmap_esp_ip")
+    val WMAP_LAYER = intPreferencesKey("wmap_layer")
+    val WMAP_ZOOM = intPreferencesKey("wmap_zoom")
     val AUTO_READ_NOTIFS = booleanPreferencesKey("auto_read_notifs")
     val CUSTOM_ALERTS_ENABLED = booleanPreferencesKey("custom_alerts_enabled")
     val RECENT_DESTS = stringPreferencesKey("recent_dests")
@@ -99,6 +111,12 @@ class PreferencesRepository(private val context: Context) {
       hudTouchEnabled = prefs[Keys.HUD_TOUCH_ENABLED] ?: false,
       repinavBgCode = (prefs[Keys.REPINAV_BG] ?: 0).coerceIn(0, 2),
       vehicleModeCode = (prefs[Keys.VEHICLE_MODE] ?: 0).coerceIn(0, 1),
+      wifiMapEnabled = prefs[Keys.WMAP_ENABLED] ?: false,
+      wifiMapSsid = prefs[Keys.WMAP_SSID] ?: "",
+      wifiMapPassword = prefs[Keys.WMAP_PASSWORD] ?: "",
+      wifiMapEspIp = prefs[Keys.WMAP_ESP_IP] ?: "",
+      wifiMapLayer = (prefs[Keys.WMAP_LAYER] ?: 0).coerceIn(0, 1),
+      wifiMapZoom = (prefs[Keys.WMAP_ZOOM] ?: 16).coerceIn(5, 18),
       autoReadNotifications = prefs[Keys.AUTO_READ_NOTIFS] ?: true,
       customAlertsEnabled = prefs[Keys.CUSTOM_ALERTS_ENABLED] ?: true,
       recentDestinations = decodeDestinations(prefs[Keys.RECENT_DESTS]),
@@ -184,6 +202,27 @@ class PreferencesRepository(private val context: Context) {
   suspend fun updateVehicleMode(code: Int) {
     context.cydDataStore.edit {
       it[Keys.VEHICLE_MODE] = code.coerceIn(0, 1)
+    }
+  }
+
+  suspend fun updateWifiMapConfig(enabled: Boolean, ssid: String, password: String) {
+    context.cydDataStore.edit {
+      it[Keys.WMAP_ENABLED] = enabled
+      it[Keys.WMAP_SSID] = ssid.trim()
+      it[Keys.WMAP_PASSWORD] = password
+    }
+  }
+
+  suspend fun updateWifiMapEspIp(ip: String) {
+    context.cydDataStore.edit {
+      it[Keys.WMAP_ESP_IP] = ip.trim()
+    }
+  }
+
+  suspend fun updateWifiMapView(layer: Int, zoom: Int) {
+    context.cydDataStore.edit {
+      it[Keys.WMAP_LAYER] = layer.coerceIn(0, 1)
+      it[Keys.WMAP_ZOOM] = zoom.coerceIn(5, 18)
     }
   }
 
