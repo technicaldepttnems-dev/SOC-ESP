@@ -1418,6 +1418,7 @@ object HudRuntime {
     lat: Double? = null,
     lon: Double? = null,
     headingDeg: Float = 0f,
+    turnProgress: Float = 0.5f,
   ) {
     if (!initialized || otaBusy) return
     val dVal: Int
@@ -1433,6 +1434,7 @@ object HudRuntime {
     val ascii = GoogleMapsShareParser.toAsciiHud(cleanVn).take(28)
     val h = _hudState.value
     lastSentNavActive = true
+    val safeDp = String.format(java.util.Locale.US, "%.2f", turnProgress.coerceIn(0f, 1f)).toDouble()
 
     val navJson = JSONObject().apply {
       put("t", "hud")
@@ -1440,7 +1442,7 @@ object HudRuntime {
       put("m", maneuver.code)
       put("d", dVal)
       put("du", dUnit)
-      put("dp", 0.5)
+      put("dp", safeDp)
       put("st", ascii)
       put("sv", cleanVn)
       put("eta", etaText)

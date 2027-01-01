@@ -86,27 +86,30 @@ class Map3DProjection(
     )
   }
 
+  fun projectGroundClamped(gx: Float, gy: Float, elevPx: Float = 0f): Pair<Float, Float> {
+    val rx = gx * cosR - gy * sinR
+    val ry = gx * sinR + gy * cosR
+    if (!is3D) return (pivotX + rx) to (pivotY + ry - elevPx)
+    val zCam = -ry * sinT - elevPx * cosT
+    val depth = focal + zCam
+    val minDepth = nearPlane * 0.65f
+    if (depth < minDepth) {
+      val safeRy = (focal - minDepth - elevPx * cosT) / sinT.coerceAtLeast(0.01f)
+      val yCam = safeRy * cosT - elevPx * sinT
+      val scale = focal / minDepth
+      return (pivotX + rx * scale) to (pivotY + yCam * scale)
+    }
+    val yCam = ry * cosT - elevPx * sinT
+    val scale = focal / depth
+    return (pivotX + rx * scale) to (pivotY + yCam * scale)
+  }
+
   /**
    * Un-project a ground vertex slightly clamped to the near plane so tiles/routes crossing
    * behind the camera still draw continuously instead of popping out abruptly.
    */
-  fun projectTileCornerClamped(gx: Float, gy: Float): Pair<Float, Float>? {
-    val rx = gx * cosR - gy * sinR
-    val ry = gx * sinR + gy * cosR
-    if (!is3D) return (pivotX + rx) to (pivotY + ry)
-    val zCam = -ry * sinT
-    val depth = focal + zCam
-    if (depth < nearPlane * 0.65f) {
-      // Clamp point onto near plane along ray
-      val safeRy = (focal - nearPlane * 0.65f) / sinT.coerceAtLeast(0.01f)
-      val yCam = safeRy * cosT
-      val scale = focal / (nearPlane * 0.65f)
-      return (pivotX + rx * scale) to (pivotY + yCam * scale)
-    }
-    val yCam = ry * cosT
-    val scale = focal / depth
-    return (pivotX + rx * scale) to (pivotY + yCam * scale)
-  }
+  fun projectTileCornerClamped(gx: Float, gy: Float): Pair<Float, Float>? =
+    projectGroundClamped(gx, gy, elevPx = 0f)
 
   /** Exact inverse projection from screen pixel (sx, sy) back onto ground offset (gx, gy). */
   fun screenToGroundOffset(sx: Float, sy: Float): Pair<Float, Float>? {
@@ -455,48 +458,41 @@ fun InteractiveMapCanvas(
       var traveledStarted = false
       var upcomingStarted = false
 
+      val elev = if (is3DMode) 2.5f else 0f
       if (splitGeo != null) {
-        // Traveled portion: 0..bestSeg -> splitGeo
+        // Traveled portion: 0..bestSeg -> splitGeo (clamped so it never breaks behind camera)
         for (i in 0..bestSeg) {
           val (tx, ty) = WebMercator.latLonToTileFrac(pts[i].lat, pts[i].lon, zoom)
-          val gp = proj.projectGround(((tx - centerTileX) * tilePx).toFloat(), ((ty - centerTileY) * tilePx).toFloat(), elevPx = if (is3DMode) 2.5f else 0f) ?: continue
+          val gp = proj.projectGroundClamped(((tx - centerTileX) * tilePx).toFloat(), ((ty - centerTileY) * tilePx).toFloat(), elevPx = elev)
           if (!traveledStarted) {
-            traveledPath.moveTo(gp.x, gp.y)
+            traveledPath.moveTo(gp.first, gp.second)
             traveledStarted = true
           } else {
-            traveledPath.lineTo(gp.x, gp.y)
+            traveledPath.lineTo(gp.first, gp.second)
           }
         }
         val (stx, sty) = WebMercator.latLonToTileFrac(splitGeo.lat, splitGeo.lon, zoom)
-        val splitProj = proj.projectGround(((stx - centerTileX) * tilePx).toFloat(), ((sty - centerTileY) * tilePx).toFloat(), elevPx = if (is3DMode) 2.5f else 0f)
-        if (splitProj != null) {
-          if (traveledStarted) traveledPath.lineTo(splitProj.x, splitProj.y)
-          upcomingPath.moveTo(splitProj.x, splitProj.y)
-          upcomingStarted = true
-        }
+        val splitProj = proj.projectGroundClamped(((stx - centerTileX) * tilePx).toFloat(), ((sty - centerTileY) * tilePx).toFloat(), elevPx = elev)
+        if (traveledStarted) traveledPath.lineTo(splitProj.first, splitProj.second)
+        upcomingPath.moveTo(splitProj.first, splitProj.second)
+        upcomingStarted = true
         // Upcoming portion: bestSeg+1..lastIndex
         for (i in (bestSeg + 1)..pts.lastIndex) {
           val (tx, ty) = WebMercator.latLonToTileFrac(pts[i].lat, pts[i].lon, zoom)
-          val gp = proj.projectGround(((tx - centerTileX) * tilePx).toFloat(), ((ty - centerTileY) * tilePx).toFloat(), elevPx = if (is3DMode) 2.5f else 0f) ?: continue
-          if (!upcomingStarted) {
-            upcomingPath.moveTo(gp.x, gp.y)
-            upcomingStarted = true
-          } else {
-            upcomingPath.lineTo(gp.x, gp.y)
-          }
+          val gp = proj.projectGroundClamped(((tx - centerTileX) * tilePx).toFloat(), ((ty - centerTileY) * tilePx).toFloat(), elevPx = elev)
+          upcomingPath.lineTo(gp.first, gp.second)
         }
       } else {
         for (pt in pts) {
           val (tx, ty) = WebMercator.latLonToTileFrac(pt.lat, pt.lon, zoom)
-          val gp = proj.projectGround(((tx - centerTileX) * tilePx).toFloat(), ((ty - centerTileY) * tilePx).toFloat(), elevPx = if (is3DMode) 2.5f else 0f) ?: continue
+          val gp = proj.projectGroundClamped(((tx - centerTileX) * tilePx).toFloat(), ((ty - centerTileY) * tilePx).toFloat(), elevPx = elev)
           if (!upcomingStarted) {
-            upcomingPath.moveTo(gp.x, gp.y)
+            upcomingPath.moveTo(gp.first, gp.second)
             upcomingStarted = true
           } else {
-            upcomingPath.lineTo(gp.x, gp.y)
+            upcomingPath.lineTo(gp.first, gp.second)
           }
         }
-        // Suppress unused warning
         if (vScreenProj != null && !upcomingStarted) {
           upcomingPath.moveTo(vScreenProj.x, vScreenProj.y)
         }
@@ -868,7 +864,16 @@ private fun DrawScope.drawVector25DLayer(
     val placedCenters = ArrayList<Offset>()
     drawIntoCanvas { canvas ->
       val nc = canvas.nativeCanvas
-      for ((road, _, pts2d) in roadPaths.asReversed()) {
+      val prioritized = roadPaths.sortedBy { (r, _, _) ->
+        when (r.roadClass) {
+          VectorRoadClass.MOTORWAY -> 0
+          VectorRoadClass.PRIMARY -> 1
+          VectorRoadClass.SECONDARY -> 2
+          VectorRoadClass.LOCAL -> 3
+          VectorRoadClass.SERVICE -> 4
+        }
+      }
+      for ((road, _, pts2d) in prioritized) {
         val label = road.name
         if (label.isBlank() || label.length > 26 || !drawnNames.add(label)) continue
         // Pick longest visible segment near screen center

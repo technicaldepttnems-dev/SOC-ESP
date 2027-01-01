@@ -73,18 +73,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.map.GeoPoint
+import com.example.map.IndexedRoute
 import com.example.map.MapLayerMode
 import com.example.map.MapSearchRepository
 import com.example.map.MapTileRepository
 import com.example.map.PlaceSearchResult
 import com.example.map.RouteResult
-import com.example.map.RouteStep
 import com.example.map.TileKey
 import com.example.map.VectorCacheStats
 import com.example.map.VectorDownloadProgress
 import com.example.map.VectorMapRepository
 import com.example.map.VectorTileData
 import com.example.map.WebMercator
+import com.example.map.buildEspMiniPath
+import com.example.map.computeSimulatedTargetSpeedMps
+import com.example.map.formatRemainingDistance
+import com.example.map.lerpAngleDeg
 import com.example.model.EspConnectionState
 import com.example.model.GofaIcons
 import com.example.model.GofaSimBadge
@@ -99,7 +103,6 @@ import com.example.ui.components.OfflineVectorMapCard
 import com.example.ui.components.RouteStepsList
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
-import com.example.ui.components.formatArrivalClock
 import com.example.ui.components.formatGofaDistance
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.SpaceGroteskFont
@@ -110,10 +113,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.ceil
-import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 // Default demo landmark (Nhà hát Thành phố / Nguyễn Huệ, TP.HCM) used when phone GPS has no fix yet
 private val DEFAULT_CENTER = GeoPoint(lat = 10.7769, lon = 106.7009)
@@ -164,13 +165,34 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   var destination by remember { mutableStateOf<GeoPoint?>(DEFAULT_DEST) }
   var destinationLabel by remember { mutableStateOf<String?>("Chợ Bến Thành") }
   var activeRoute by remember { mutableStateOf<RouteResult?>(null) }
+  val indexedRoute = remember(activeRoute) { activeRoute?.let { IndexedRoute.from(it) } }
   var routeStatus by remember { mutableStateOf("Đang tải lộ trình mẫu...") }
   var isRouting by remember { mutableStateOf(false) }
   var offRouteCount by remember { mutableIntStateOf(0) }
   var rerouteCount by remember { mutableIntStateOf(0) }
   var lastAutoRerouteMs by remember { mutableStateOf(0L) }
-  var simSegmentIndex by remember { mutableIntStateOf(0) }
-  var simSegmentProgress by remember { mutableDoubleStateOf(0.0) }
+  var simAlongMeters by remember { mutableDoubleStateOf(0.0) }
+  var simSpeedMps by remember { mutableDoubleStateOf(0.0) }
+  var simOffRouteHold by remember { mutableStateOf(false) }
+  var simArrived by remember { mutableStateOf(false) }
+  var lastProgSeg by remember { mutableIntStateOf(0) }
+
+  // Single unified speed & progress calculation used identically by simulation and real GPS
+  val effectiveSpeedKmh = if (isSimulating) {
+    simSpeedKmh
+  } else if (hud.speedValue > 0) {
+    hud.speedValue
+  } else {
+    gps.speedKmh.roundToInt()
+  }
+  val routeProgress = remember(indexedRoute, vehiclePoint, destinationLabel, effectiveSpeedKmh, lastProgSeg) {
+    indexedRoute?.computeProgress(
+      point = vehiclePoint,
+      destLabel = destinationLabel,
+      currentSpeedMps = (effectiveSpeedKmh / 3.6).takeIf { it >= 2.0 },
+      minStartSeg = if (isSimulating) lastProgSeg else 0,
+    )
+  }
 
   var searchQuery by remember { mutableStateOf("") }
   var searchResults by remember { mutableStateOf<List<PlaceSearchResult>>(emptyList()) }
@@ -255,32 +277,31 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
     }
   }
 
-  // Stream pure-BLE turn-by-turn arrow + Vietnamese street + mini route curve to ESP32 REPINAV
-  LaunchedEffect(syncRouteToEsp, activeRoute, isSimulating) {
-    if (!syncRouteToEsp || activeRoute == null) return@LaunchedEffect
-    while (syncRouteToEsp && activeRoute != null) {
-      val route = activeRoute ?: break
-      val stepInfo = pickUpcomingStep(route.steps, vehiclePoint, destinationLabel)
-      val miniPath = buildEspMiniPath(route.points, vehiclePoint, vehicleHeading)
-      val kmLeft = route.distanceMeters / 1000.0
-      val remainText = if (kmLeft >= 1.0) {
-        String.format(Locale.US, "%.1f km", kmLeft)
-      } else {
-        "${route.distanceMeters.roundToInt()} m"
-      }
-      val etaText = formatArrivalClock(route.durationSeconds)
+  // Stream pure-BLE turn-by-turn arrow + Vietnamese street + real turn progress + mini route curve to ESP32 REPINAV
+  LaunchedEffect(syncRouteToEsp, indexedRoute, isSimulating) {
+    if (!syncRouteToEsp || indexedRoute == null) return@LaunchedEffect
+    while (syncRouteToEsp) {
+      val ir = indexedRoute ?: break
+      val prog = ir.computeProgress(
+        point = vehiclePoint,
+        destLabel = destinationLabel,
+        currentSpeedMps = (effectiveSpeedKmh / 3.6).takeIf { it >= 2.0 },
+        minStartSeg = if (isSimulating) lastProgSeg else 0,
+      )
+      val miniPath = buildEspMiniPath(ir.points, vehiclePoint, vehicleHeading)
       viewModel.sendInAppRouteToEsp(
-        maneuver = stepInfo.maneuver,
-        distMeters = stepInfo.distMeters,
-        streetVn = stepInfo.streetVn,
-        etaText = etaText,
-        remainText = remainText,
+        maneuver = prog.upcomingManeuver,
+        distMeters = prog.distanceToTurnMeters,
+        streetVn = prog.upcomingStreetVn,
+        etaText = prog.etaClockText,
+        remainText = prog.remainingText,
         miniPathFlatPx = miniPath,
         lat = vehiclePoint.lat,
         lon = vehiclePoint.lon,
         headingDeg = vehicleHeading,
+        turnProgress = prog.turnProgress,
       )
-      delay(if (isSimulating) 550L else 950L)
+      delay(if (isSimulating) 380L else 850L)
     }
   }
 
@@ -315,12 +336,18 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
       isRouting = false
       if (result != null) {
         activeRoute = result
-        simSegmentIndex = 0
-        simSegmentProgress = 0.0
+        simAlongMeters = 0.0
+        lastProgSeg = 0
+        simArrived = false
+        simOffRouteHold = false
         offRouteCount = 0
-        if (isReroute) rerouteCount++
-        val km = result.distanceMeters / 1000.0
-        val distLabel = if (km >= 1.0) String.format(Locale.US, "%.1f km", km) else "${result.distanceMeters.roundToInt()} m"
+        if (isReroute) {
+          rerouteCount++
+        } else {
+          simSpeedMps = 0.0
+          simSpeedKmh = 0
+        }
+        val distLabel = formatRemainingDistance(result.distanceMeters)
         val min = (result.durationSeconds / 60.0).roundToInt().coerceAtLeast(1)
         routeStatus = if (isReroute) {
           "Đã tự chỉnh tuyến mới (lần $rerouteCount): $distLabel • ~$min phút"
@@ -328,6 +355,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
           "Lộ trình 2.5D: $distLabel • ~$min phút (chạm bản đồ để đổi điểm đến)"
         }
       } else {
+        simOffRouteHold = false
         routeStatus = "Chưa tải được tuyến đường — kiểm tra mạng hoặc mở Google Maps"
       }
     }
@@ -354,8 +382,8 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
     }
   }
 
-  // Live phone GPS tracking + automatic off-route rerouting (>35m, 8s cooldown)
-  LaunchedEffect(gps.latitude, gps.longitude, gps.headingDeg, gps.hasFix, isSimulating) {
+  // Live phone GPS tracking using the exact same heading smoothing & off-route pipeline as simulation
+  LaunchedEffect(gps.latitude, gps.longitude, gps.headingDeg, gps.speedKmh, gps.hasFix, isSimulating) {
     if (!isSimulating && gps.hasFix && gps.latitude != null && gps.longitude != null) {
       val pt = GeoPoint(gps.latitude!!, gps.longitude!!)
       if (!gpsBootstrapped) {
@@ -364,22 +392,29 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
         destination = WebMercator.offsetMeters(pt, northMeters = 650.0, eastMeters = 450.0)
         destination?.let { requestRoute(pt, it, "Đang tính lộ trình từ GPS...") }
       }
+      val movingNow = gps.speedKmh >= 3f || hud.speedValue >= 3
       vehiclePoint = pt
-      vehicleHeading = gps.headingDeg
+      // Freeze heading while stationary so map never spins at traffic lights (matches simulation!)
+      if (movingNow) {
+        vehicleHeading = lerpAngleDeg(vehicleHeading, gps.headingDeg, 0.35f)
+      }
       if (followVehicle) centerPoint = pt
 
-      val routePts = activeRoute?.points
+      val ir = indexedRoute
       val dest = destination
-      if (routePts != null && routePts.size >= 2 && dest != null && !isRouting) {
-        val offDist = WebMercator.distanceToPolylineMeters(pt, routePts)
-        if (offDist > 35.0) {
+      if (ir != null && dest != null && !isRouting) {
+        val prog = ir.computeProgress(pt, destinationLabel, (effectiveSpeedKmh / 3.6).takeIf { it >= 2.0 })
+        if (prog.hasArrived) {
+          routeStatus = "Đã đến ${destinationLabel ?: "điểm đến"}!"
+        }
+        if (prog.offRouteMeters > 35.0) {
           offRouteCount++
           val nowMs = System.currentTimeMillis()
           if (offRouteCount >= 2 && nowMs - lastAutoRerouteMs >= 8_000L) {
             requestRoute(
               from = pt,
               to = dest,
-              reason = "Lệch tuyến ${offDist.roundToInt()}m → đang tự chỉnh lại tuyến...",
+              reason = "Lệch tuyến ${prog.offRouteMeters.roundToInt()}m → đang tự chỉnh lại tuyến...",
               isReroute = true,
             )
           }
@@ -390,56 +425,83 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
     }
   }
 
-  // Smooth simulated drive along the active route + automatic off-route rerouting
-  LaunchedEffect(isSimulating, activeRoute) {
-    val route = activeRoute
-    if (!isSimulating || route == null || route.points.size < 2) {
-      if (!isSimulating) simSpeedKmh = 0
+  // Smooth ~30 FPS simulated drive using real road physics, shortest-arc heading & shared reroute pipeline
+  LaunchedEffect(isSimulating, indexedRoute, simOffRouteHold) {
+    val ir = indexedRoute
+    if (!isSimulating || ir == null) {
+      if (!isSimulating) {
+        simSpeedMps = 0.0
+        simSpeedKmh = 0
+      }
       return@LaunchedEffect
     }
-    val stepSpeedMps = 12.5 // ~45 km/h urban scooter speed
-    simSpeedKmh = 45
-    while (isSimulating) {
-      val pts = route.points
-      if (simSegmentIndex >= pts.lastIndex) {
-        simSegmentIndex = 0
-        simSegmentProgress = 0.0
-      }
-      val a = pts[simSegmentIndex]
-      val b = pts[simSegmentIndex + 1]
-      val segLen = WebMercator.haversineMeters(a, b).coerceAtLeast(1.0)
-      val delta = (stepSpeedMps * 0.12) / segLen
-      var nextProgress = simSegmentProgress + delta
-      var nextIdx = simSegmentIndex
-      while (nextProgress >= 1.0 && nextIdx < pts.lastIndex) {
-        nextProgress -= 1.0
-        nextIdx++
-      }
-      if (nextIdx >= pts.lastIndex) {
-        nextIdx = 0
-        nextProgress = 0.0
-      }
-      val p1 = pts[nextIdx]
-      val p2 = pts[(nextIdx + 1).coerceAtMost(pts.lastIndex)]
-      val newPos = GeoPoint(
-        lat = p1.lat + (p2.lat - p1.lat) * nextProgress,
-        lon = p1.lon + (p2.lon - p1.lon) * nextProgress,
+    if (simOffRouteHold) {
+      // Hold vehicle visibly off-route until automatic reroute finishes, just like real GPS deviation
+      return@LaunchedEffect
+    }
+    if (simArrived) {
+      simArrived = false
+      simAlongMeters = 0.0
+      lastProgSeg = 0
+      simSpeedMps = 0.0
+      simSpeedKmh = 0
+    }
+    var lastTickNs = System.nanoTime()
+    while (isSimulating && !simOffRouteHold) {
+      val nowNs = System.nanoTime()
+      val dtSec = ((nowNs - lastTickNs) / 1_000_000_000.0).coerceIn(0.016, 0.12)
+      lastTickNs = nowNs
+
+      val targetSpeedMps = computeSimulatedTargetSpeedMps(
+        indexed = ir,
+        alongMeters = simAlongMeters,
+        vehicleMode = hud.vehicleMode,
+        speedLimitKmh = hud.speedLimit,
       )
-      vehicleHeading = WebMercator.bearingDegrees(p1, p2)
+      // Natural acceleration (~2.8 m/s²) and gentle braking (~4.2 m/s²)
+      val maxDelta = if (targetSpeedMps > simSpeedMps) 2.8 * dtSec else 4.2 * dtSec
+      simSpeedMps = when {
+        targetSpeedMps > simSpeedMps -> (simSpeedMps + maxDelta).coerceAtMost(targetSpeedMps)
+        targetSpeedMps < simSpeedMps -> (simSpeedMps - maxDelta).coerceAtLeast(targetSpeedMps)
+        else -> simSpeedMps
+      }
+      simSpeedKmh = (simSpeedMps * 3.6).roundToInt().coerceAtLeast(0)
+
+      val nextAlong = (simAlongMeters + simSpeedMps * dtSec).coerceAtMost(ir.totalMeters)
+      val (newPos, roadBearing, segIdx) = ir.sampleAtDistance(nextAlong)
+      simAlongMeters = nextAlong
+      lastProgSeg = segIdx
+
+      // Shortest-arc heading smoothing while moving (frozen when nearly stopped, matching real GPS)
+      if (simSpeedKmh >= 3) {
+        vehicleHeading = lerpAngleDeg(vehicleHeading, roadBearing, (dtSec * 4.5).toFloat().coerceIn(0.08f, 0.45f))
+      }
       vehiclePoint = newPos
       if (followVehicle) centerPoint = newPos
-      simSegmentIndex = nextIdx
-      simSegmentProgress = nextProgress
 
-      val offDist = WebMercator.distanceToPolylineMeters(newPos, pts)
-      if (offDist > 35.0 && !isRouting && destination != null) {
+      val prog = ir.computeProgress(
+        point = newPos,
+        destLabel = destinationLabel,
+        currentSpeedMps = simSpeedMps.takeIf { it >= 2.0 },
+        minStartSeg = segIdx,
+      )
+      if (prog.hasArrived) {
+        simSpeedMps = 0.0
+        simSpeedKmh = 0
+        simArrived = true
+        isSimulating = false
+        routeStatus = "Đã đến ${destinationLabel ?: "điểm đến"}! Bấm Chạy thử để đi lại."
+        break
+      }
+
+      if (prog.offRouteMeters > 35.0 && !isRouting && destination != null) {
         offRouteCount++
         val nowMs = System.currentTimeMillis()
         if (offRouteCount >= 2 && nowMs - lastAutoRerouteMs >= 8_000L) {
           requestRoute(
             from = newPos,
             to = destination!!,
-            reason = "Lệch ${offDist.roundToInt()}m → đang tự chỉnh lại tuyến...",
+            reason = "Lệch ${prog.offRouteMeters.roundToInt()}m → đang tự chỉnh lại tuyến...",
             isReroute = true,
           )
           break
@@ -447,7 +509,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
       } else {
         offRouteCount = 0
       }
-      delay(120L)
+      delay(33L)
     }
   }
 
@@ -631,7 +693,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               centerPoint = centerPoint,
               vehiclePoint = vehiclePoint,
               vehicleHeading = vehicleHeading,
-              isMoving = (if (isSimulating) simSpeedKmh else hud.speedValue) >= 3,
+              isMoving = effectiveSpeedKmh >= 3,
               zoom = zoom,
               destination = destination,
               activeRoute = activeRoute,
@@ -679,7 +741,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
 
             // Live GOFA + Google Maps HUD overlay
             if (espOverlayOn) {
-              val displaySpeed = if (isSimulating) simSpeedKmh else hud.speedValue
+              val displaySpeed = effectiveSpeedKmh
               val displayLimit = hud.speedLimit
               val overSpeed = displayLimit > 0 && displaySpeed > displayLimit
               val limitIconId = GofaIcons.speedIcon(displayLimit)
@@ -799,23 +861,14 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 }
               }
 
-              val upcomingStep = remember(activeRoute, vehiclePoint, destinationLabel, hud.maneuver, hud.distanceValue, hud.distanceUnit, hud.streetLabel) {
-                val r = activeRoute
-                if (r != null) {
-                  pickUpcomingStep(r.steps, vehiclePoint, destinationLabel)
-                } else {
-                  val hudMeters = if (hud.distanceUnit.equals("km", ignoreCase = true)) hud.distanceValue * 1000 else hud.distanceValue
-                  UpcomingStepInfo(hud.maneuver, hudMeters, hud.streetLabel)
-                }
-              }
-              val barEtaText = remember(activeRoute, hud.etaText) {
-                val r = activeRoute
-                if (r != null) formatArrivalClock(r.durationSeconds) else hud.etaText
-              }
+              val barManeuver = routeProgress?.upcomingManeuver ?: hud.maneuver
+              val barDistMeters = routeProgress?.distanceToTurnMeters ?: if (hud.distanceUnit.equals("km", ignoreCase = true)) hud.distanceValue * 1000 else hud.distanceValue
+              val barStreetText = routeProgress?.upcomingStreetVn ?: hud.streetLabel
+              val barEtaText = routeProgress?.etaClockText ?: hud.etaText
               GoogleMapsNavBar(
-                maneuver = upcomingStep.maneuver,
-                distanceMeters = upcomingStep.distMeters,
-                streetText = upcomingStep.streetVn,
+                maneuver = barManeuver,
+                distanceMeters = barDistMeters,
+                streetText = barStreetText,
                 etaClockText = barEtaText,
                 modifier = Modifier.align(Alignment.BottomCenter),
               )
@@ -944,8 +997,19 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
         CockpitCard {
           SectionHeader(title = "Dẫn đường 2.5D & Tự chỉnh lại tuyến", icon = Icons.Rounded.AltRoute)
           Spacer(Modifier.height(6.dp))
+          val liveStatusLine = if (routeProgress != null && !isRouting && !simOffRouteHold) {
+            if (routeProgress.hasArrived) {
+              "Đã đến ${destinationLabel ?: "điểm đến"}! Bấm Chạy thử để đi lại."
+            } else {
+              val mins = (routeProgress.remainingDurationSeconds / 60.0).roundToInt().coerceAtLeast(1)
+              val prefix = if (isSimulating) "Đang mô phỏng ($effectiveSpeedKmh km/h)" else "Còn lại"
+              "$prefix: ${routeProgress.remainingText} • ~$mins phút • Đến lúc ${routeProgress.etaClockText}"
+            }
+          } else {
+            routeStatus
+          }
           Text(
-            text = routeStatus,
+            text = liveStatusLine,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -985,6 +1049,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               onClick = {
                 val targetDest = destination ?: return@FilledTonalButton
                 val deviated = WebMercator.offsetMeters(vehiclePoint, northMeters = 35.0, eastMeters = 95.0)
+                if (isSimulating) simOffRouteHold = true
                 vehiclePoint = deviated
                 centerPoint = deviated
                 followVehicle = true
@@ -1123,116 +1188,6 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
       }
     }
   }
-}
-
-private data class UpcomingStepInfo(
-  val maneuver: ManeuverType,
-  val distMeters: Int,
-  val streetVn: String,
-)
-
-private fun pickUpcomingStep(
-  steps: List<RouteStep>,
-  vehicle: GeoPoint,
-  destLabel: String?,
-): UpcomingStepInfo {
-  if (steps.isEmpty()) return UpcomingStepInfo(ManeuverType.STRAIGHT, 0, destLabel ?: "")
-  var bestIdx = 0
-  var bestDist = Double.MAX_VALUE
-  steps.forEachIndexed { idx, s ->
-    val d = WebMercator.haversineMeters(vehicle, s.location)
-    if (d < bestDist) {
-      bestDist = d
-      bestIdx = idx
-    }
-  }
-  val target = steps.getOrNull(if (bestDist < 22.0 && bestIdx < steps.lastIndex) bestIdx + 1 else bestIdx) ?: steps.first()
-  val dist = WebMercator.haversineMeters(vehicle, target.location).roundToInt().coerceAtLeast(0)
-  val man = osrmToManeuver(target.maneuverType, target.modifier)
-  val label = target.streetName.ifBlank { target.instruction }.ifBlank { destLabel ?: "" }
-  return UpcomingStepInfo(man, dist, label)
-}
-
-private fun osrmToManeuver(type: String, modifier: String): ManeuverType = when {
-  type == "arrive" -> ManeuverType.ARRIVE
-  type == "roundabout" || type == "rotary" || type == "exit roundabout" -> ManeuverType.ROUNDABOUT
-  modifier == "uturn" -> ManeuverType.UTURN
-  modifier == "sharp left" -> ManeuverType.SHARP_LEFT
-  modifier == "left" -> ManeuverType.LEFT
-  modifier == "slight left" -> ManeuverType.SLIGHT_LEFT
-  modifier == "sharp right" -> ManeuverType.SHARP_RIGHT
-  modifier == "right" -> ManeuverType.RIGHT
-  modifier == "slight right" -> ManeuverType.SLIGHT_RIGHT
-  else -> ManeuverType.STRAIGHT
-}
-
-private fun buildEspMiniPath(
-  routePoints: List<GeoPoint>,
-  vehicle: GeoPoint,
-  headingDeg: Float,
-): List<Int> {
-  if (routePoints.size < 2) return emptyList()
-  var nearestIdx = 0
-  var nearestDist = Double.MAX_VALUE
-  routePoints.forEachIndexed { idx, pt ->
-    val d = WebMercator.haversineMeters(vehicle, pt)
-    if (d < nearestDist) {
-      nearestDist = d
-      nearestIdx = idx
-    }
-  }
-  val headRad = Math.toRadians(headingDeg.toDouble())
-  val cosH = cos(headRad)
-  val sinH = sin(headRad)
-  val cosLat = cos(Math.toRadians(vehicle.lat)).coerceAtLeast(0.1)
-  val scale = 0.22
-
-  val out = ArrayList<Int>(40)
-  var lastX = Int.MIN_VALUE
-  var lastY = Int.MIN_VALUE
-
-  val startBackIdx = (nearestIdx - 5).coerceAtLeast(0)
-  for (i in startBackIdx until nearestIdx) {
-    val pt = routePoints[i]
-    val eastM = (pt.lon - vehicle.lon) * 111_320.0 * cosLat
-    val northM = (pt.lat - vehicle.lat) * 111_320.0
-    val forwardM = eastM * sinH + northM * cosH
-    val rightM = eastM * cosH - northM * sinH
-    if (forwardM < -140.0 || forwardM > 4.0) continue
-    val px = (rightM * scale).roundToInt().coerceIn(-48, 48)
-    val py = (-forwardM * scale).roundToInt().coerceIn(-48, 48)
-    if (px == lastX && py == lastY) continue
-    out.add(px)
-    out.add(py)
-    lastX = px
-    lastY = py
-    if (out.size >= 10) break
-  }
-
-  if (!(lastX == 0 && lastY == 0)) {
-    out.add(0)
-    out.add(0)
-    lastX = 0
-    lastY = 0
-  }
-
-  for (i in nearestIdx..routePoints.lastIndex) {
-    val pt = routePoints[i]
-    val eastM = (pt.lon - vehicle.lon) * 111_320.0 * cosLat
-    val northM = (pt.lat - vehicle.lat) * 111_320.0
-    val forwardM = eastM * sinH + northM * cosH
-    val rightM = eastM * cosH - northM * sinH
-    if (forwardM < -6.0) continue
-    val px = (rightM * scale).roundToInt().coerceIn(-48, 48)
-    val py = (-forwardM * scale).roundToInt().coerceIn(-48, 48)
-    if (px == lastX && py == lastY) continue
-    out.add(px)
-    out.add(py)
-    lastX = px
-    lastY = py
-    if (out.size >= 40 || forwardM > 220.0) break
-  }
-  return out
 }
 
 /**

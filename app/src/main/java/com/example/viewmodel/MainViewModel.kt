@@ -140,9 +140,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     lat: Double? = null,
     lon: Double? = null,
     headingDeg: Float = 0f,
+    turnProgress: Float = 0.5f,
   ) = HudRuntime.sendInAppRouteToEsp(
     maneuver, distMeters, streetVn, etaText, remainText, miniPathFlatPx,
-    lat, lon, headingDeg,
+    lat, lon, headingDeg, turnProgress,
   )
   fun stopInAppRouteToEsp() = HudRuntime.stopInAppRouteToEsp()
   fun switchEspDisplayToRepinav() = HudRuntime.switchEspDisplayToRepinav()
