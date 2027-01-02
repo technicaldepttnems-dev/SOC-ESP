@@ -595,7 +595,7 @@ public:
                     gofaDrawIconSprite(spr, camIds[0], lcx, cy - yOff, diam, curPal.bg);
                     if (camDists[0] > 0) {
                         String cd = formatCompactDist(camDists[0]);
-                        drawCenteredVnSprite(spr, lcx, 166, cd, COL_CRIMSON, curPal.bg, yOff, true);
+                        drawCenteredVnSprite(spr, lcx, 166, cd, COL_CRIMSON, curPal.bg, yOff, false);
                     }
                 } else if (camCount >= 2) {
                     const int cxs[2] = {27, 71};
@@ -620,7 +620,7 @@ public:
                     int py = 144;
                     if (py + ph >= yOff && py < yOff + curH) {
                         spr.fillSmoothRoundRect(px, py - yOff, pw, ph, 7, pillBg, curPal.bg);
-                        drawCenteredVnSprite(spr, ccx, py + 15, String(pillText), pillFg, pillBg, yOff, true);
+                        drawCenteredVnSprite(spr, ccx, py + 15, String(pillText), pillFg, pillBg, yOff, false);
                     }
                 }
 
@@ -629,7 +629,7 @@ public:
                 if (sgnCount == 1) {
                     gofaDrawIconSprite(spr, sgnIds[0], rcx, 84 - yOff, 78, curPal.bg);
                     if (sgnDists[0] > 0) {
-                        drawCenteredVnSprite(spr, rcx, 140, formatCompactDist(sgnDists[0]), curPal.muted, curPal.bg, yOff, true);
+                        drawCenteredVnSprite(spr, rcx, 140, formatCompactDist(sgnDists[0]), curPal.muted, curPal.bg, yOff, false);
                     }
                 } else if (sgnCount == 2) {
                     const int cys[2] = {42, 126};
@@ -658,7 +658,7 @@ public:
                     uint16_t pillFg = (alertLvl == 1) ? 0x1146 : COL_WHITE;
                     int pw = 108, ph = 22;
                     spr.fillSmoothRoundRect(ccx - pw / 2, 158 - yOff, pw, ph, 7, pillBg, curPal.bg);
-                    drawCenteredVnSprite(spr, ccx, 173, String(pillText), pillFg, pillBg, yOff, true);
+                    drawCenteredVnSprite(spr, ccx, 173, String(pillText), pillFg, pillBg, yOff, false);
                 }
 
                 // Middle row: speed on left, enlarged camera & sign on right
@@ -671,7 +671,7 @@ public:
                 if (camCount >= 1) {
                     gofaDrawIconSprite(spr, camIds[0], 118, 208 - yOff, 56, curPal.bg);
                     if (camDists[0] > 0) {
-                        drawCenteredVnSprite(spr, 118, 245, formatCompactDist(camDists[0]), COL_CRIMSON, curPal.bg, yOff, true);
+                        drawCenteredVnSprite(spr, 118, 245, formatCompactDist(camDists[0]), COL_CRIMSON, curPal.bg, yOff, false);
                     }
                 }
                 if (sgnCount >= 1) {
