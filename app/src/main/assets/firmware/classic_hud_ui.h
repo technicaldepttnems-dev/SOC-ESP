@@ -489,7 +489,7 @@ public:
             }
         }
 
-        int stripH = max(20, spr.height());
+        int stripH = max(20, (int)spr.height());
         tft.setSwapBytes(false);
 
         uint16_t speedCol = (alertLvl == 3) ? COL_CRIMSON : (alertLvl == 2) ? COL_ORANGE : COL_INK;
