@@ -528,18 +528,18 @@ public:
     void drawGofaAdaptiveRightColumn(TFT_eSPI& tft, int w, int h, bool landscape,
                                      const int8_t* icons, const int32_t* dists, uint8_t count,
                                      uint8_t fallbackSign, uint16_t speedLimit, int32_t fallbackDist) {
-        // Erase reclaimed right column cleanly without touching road lines or overspeed border
+        // Erase reclaimed right column cleanly above bottom-right ETA/distance zone (never touches road or border)
         int ex0 = landscape ? 240 : 165;
         int ex1 = w - 5;
         int ey0 = landscape ? 6 : 8;
-        int ey1 = h - (landscape ? 6 : 8);
+        int ey1 = h - 44;
         tft.fillRect(ex0, ey0, ex1 - ex0, ey1 - ey0, curPal.bg);
 
         if (count == 0) {
             if (fallbackSign != SIGN_NONE && fallbackSign != SIGN_SPEED_CAM && fallbackSign != SIGN_RED_LIGHT_CAM) {
                 int cx = landscape ? 277 : 200;
-                int cy = landscape ? 112 : 152;
-                int r  = landscape ? 34 : 32;
+                int cy = landscape ? 98 : 148;
+                int r  = landscape ? 33 : 32;
                 drawRightSignSlot(tft, w, cx, cy, r, fallbackSign, speedLimit, fallbackDist);
             }
             return;
@@ -547,32 +547,32 @@ public:
 
         int cx = landscape ? 277 : 200;
         int n = min<int>(count, HudData::MAX_RIGHT_SIGNS);
-        int diam = 70;
-        int cyArr[3] = {112, 112, 112};
+        int diam = 68;
+        int cyArr[3] = {98, 98, 98};
         int pillW = 54;
         int pillH = 16;
 
         if (landscape) {
             if (n == 1) {
-                diam = 70; pillW = 58; pillH = 17;
-                cyArr[0] = 112;
+                diam = 68; pillW = 56; pillH = 16;
+                cyArr[0] = 98;
             } else if (n == 2) {
-                diam = 56; pillW = 52; pillH = 16;
-                cyArr[0] = 64; cyArr[1] = 166;
+                diam = 52; pillW = 50; pillH = 15;
+                cyArr[0] = 48; cyArr[1] = 136;
             } else {
-                diam = 46; pillW = 48; pillH = 15;
-                cyArr[0] = 36; cyArr[1] = 112; cyArr[2] = 188;
+                diam = 42; pillW = 46; pillH = 14;
+                cyArr[0] = 28; cyArr[1] = 90; cyArr[2] = 152;
             }
         } else {
             if (n == 1) {
                 diam = 66; pillW = 56; pillH = 17;
-                cyArr[0] = 152;
+                cyArr[0] = 148;
             } else if (n == 2) {
                 diam = 56; pillW = 52; pillH = 16;
-                cyArr[0] = 96; cyArr[1] = 214;
+                cyArr[0] = 92; cyArr[1] = 204;
             } else {
-                diam = 48; pillW = 48; pillH = 15;
-                cyArr[0] = 68; cyArr[1] = 152; cyArr[2] = 236;
+                diam = 46; pillW = 48; pillH = 14;
+                cyArr[0] = 66; cyArr[1] = 148; cyArr[2] = 230;
             }
         }
 
@@ -787,24 +787,24 @@ public:
         int areaW = max(80, rightEdge - areaX);
         int areaY = h - 44;
         int clipX0 = areaX + 2;
+        int clipX1 = rightEdge - 2;
         int centerX = (areaX + rightEdge) / 2;
         tft.fillRect(areaX, areaY, areaW, 40, curPal.bg);
 
-        // ETA / clock & remaining distance matching Classic HUD
+        // ETA / clock & remaining distance pinned flush to bottom-right edge of screen
         bool hasEta = (data.eta.length() > 0 && data.eta != "--:--" && data.eta != "00:00");
         String timeStr = hasEta ? data.eta : data.clockText;
         String remStr = (data.remain.length() > 0 && data.remain != "--") ? data.remain : "";
         remStr.replace('.', ',');
-        bool showRightInline = landscape && (timeStr.length() > 0 || remStr.length() > 0);
-        int clipX1 = showRightInline ? (rightEdge - 56) : (rightEdge - 2);
-
+        int rClearX = rightEdge + 2;
+        int rClearW = max(0, (w - 5) - rClearX);
+        if (rClearW > 10) {
+            tft.fillRect(rClearX, h - 42, rClearW, 37, curPal.bg);
+        }
         if (timeStr.length() > 0 || remStr.length() > 0) {
-            int rX = landscape ? (rightEdge - 2) : (w - 8);
-            int rTopY = landscape ? (areaY + 11) : (h - 32);
-            int rBotY = landscape ? (h - 13) : (h - 13);
-            if (!landscape) {
-                tft.fillRect(rightEdge + 2, h - 42, w - rightEdge - 4, 38, curPal.bg);
-            }
+            int rX = w - (landscape ? 10 : 8);
+            int rTopY = h - 32;
+            int rBotY = h - 12;
             tft.setTextDatum(MR_DATUM);
             tft.setTextPadding(0);
             if (timeStr.length() > 0) {
@@ -824,10 +824,6 @@ public:
             int sx = centerX - REPINAV_SUB_W / 2;
             if (hx < areaX) hx = areaX;
             if (sx < areaX) sx = areaX;
-            if (showRightInline) {
-                hx = clipX0;
-                sx = clipX0;
-            }
             drawAlpha4(tft, hx, areaY + 7, REPINAV_HINT_W, REPINAV_HINT_H, REPINAV_HINT_A4, curPal.textMain, curPal.bg);
             drawAlpha4(tft, sx, areaY + 23, REPINAV_SUB_W, REPINAV_SUB_H, REPINAV_SUB_A4, curPal.textMuted, curPal.bg);
             return;
@@ -919,13 +915,11 @@ public:
     }
 
     void drawCenterRoadZone(TFT_eSPI& tft, int w, bool landscape, uint8_t alertLevel, const HudData& data) {
+        (void)data;
         if (!landscape) {
             drawRoadTrapezoid(tft, 134, 266, 86, 16, 154, 224, alertLevel);
             drawGradientLaneLine(tft, 86, 134, 16, 266, 5, alertLevel);
             drawGradientLaneLine(tft, 154, 134, 224, 266, 5, alertLevel);
-            if (data.miniPathCount >= 2) {
-                drawMiniRoutePath(tft, w / 2, 206, 36, w - 36, 140, 260, data, curPal.bg);
-            }
             int sx = (w - REPINAV_SCOOTER_P_W) / 2;
             drawScooterOverRoad(tft, sx, 156, REPINAV_SCOOTER_P_W, REPINAV_SCOOTER_P_H,
                                 REPINAV_SCOOTER_PORTRAIT, 134, 266, alertLevel);
@@ -933,9 +927,6 @@ public:
             drawRoadTrapezoid(tft, 96, 194, 128, 80, 192, 240, alertLevel);
             drawGradientLaneLine(tft, 128, 96, 80, 194, 5, alertLevel);
             drawGradientLaneLine(tft, 192, 96, 240, 194, 5, alertLevel);
-            if (data.miniPathCount >= 2) {
-                drawMiniRoutePath(tft, w / 2, 150, 96, w - 96, 100, 190, data, curPal.bg);
-            }
             int sx = (w - REPINAV_SCOOTER_L_W) / 2;
             drawScooterOverRoad(tft, sx, 108, REPINAV_SCOOTER_L_W, REPINAV_SCOOTER_L_H,
                                 REPINAV_SCOOTER_LANDSCAPE, 96, 194, alertLevel);
@@ -986,7 +977,7 @@ public:
             lastLeftCount = 255;
             lastMiniPathSeq = data.miniPathSeq;
             needsFullRedraw = false;
-        } else if (alertLevel != lastAlertLevel || data.miniPathSeq != lastMiniPathSeq) {
+        } else if (alertLevel != lastAlertLevel) {
             drawCenterRoadZone(tft, w, landscape, alertLevel, data);
             // Force side alert slots to repaint cleanly over road edges
             lastCamAlert = 255;
@@ -994,7 +985,6 @@ public:
             lastLeftCount = 255;
             lastRightCount = 255;
             lastAlertLevel = alertLevel;
-            lastMiniPathSeq = data.miniPathSeq;
         }
 
         // Top-left GOFA connection indicator dot (Green = connected, Red = disconnected)
@@ -1159,11 +1149,7 @@ public:
             lastStreetScrollMs = now;
         }
         bool scrollDirty = false;
-        bool hasEta = (data.eta.length() > 0 && data.eta != "--:--" && data.eta != "00:00");
-        String timeStr = hasEta ? data.eta : data.clockText;
-        String remStr = (data.remain.length() > 0 && data.remain != "--") ? data.remain : "";
-        bool showRightInline = landscape && (timeStr.length() > 0 || remStr.length() > 0);
-        int availW = showRightInline ? (240 - 46 - 58) : ((landscape ? 236 : 162) - 48);
+        int availW = (landscape ? 236 : 162) - 48;
         if (data.streetVn.length() > 0) {
             int textW = vnMeasureText(data.streetVn);
             if (textW > availW) {
@@ -1187,6 +1173,10 @@ public:
                 clampedScroll = min(streetScrollPx, maxScroll);
             }
         }
+
+        bool hasEta = (data.eta.length() > 0 && data.eta != "--:--" && data.eta != "00:00");
+        String timeStr = hasEta ? data.eta : data.clockText;
+        String remStr = (data.remain.length() > 0 && data.remain != "--") ? data.remain : "";
 
         if (activeNav != lastActiveNav || streetChanged || scrollDirty ||
             data.maneuver != lastManeuver ||

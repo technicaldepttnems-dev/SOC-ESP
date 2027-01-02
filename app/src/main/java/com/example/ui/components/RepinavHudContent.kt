@@ -588,65 +588,76 @@ fun RepinavHudContent(
               )
             }
           }
-          if (rightTime.isNotBlank() || rightRemain.isNotBlank()) {
-            Spacer(Modifier.width(if (fullScreen) 8.dp else 4.dp))
-            Column(
-              horizontalAlignment = Alignment.End,
-              verticalArrangement = Arrangement.Center,
-            ) {
-              if (rightTime.isNotBlank()) {
-                Text(
-                  text = rightTime,
-                  fontFamily = JetBrainsMonoFont,
-                  fontWeight = FontWeight.Bold,
-                  fontSize = if (fullScreen) 12.sp else 8.5.sp,
-                  color = pal.textMain,
-                  maxLines = 1,
-                )
-              }
-              if (rightRemain.isNotBlank()) {
-                Text(
-                  text = rightRemain,
-                  fontFamily = JetBrainsMonoFont,
-                  fontWeight = FontWeight.Medium,
-                  fontSize = if (fullScreen) 11.sp else 7.8.sp,
-                  color = pal.textMuted,
-                  maxLines = 1,
-                )
-              }
-            }
-          }
         }
       }
 
-      // ===== RIGHT COLUMN (Reclaimed layers, speaker & gear buttons): Adaptive 1-3 GOFA Signs =====
+      // ===== RIGHT COLUMN (Reclaimed layers, speaker & gear buttons): Adaptive 1-3 GOFA Signs + Bottom-Right ETA/Remain =====
       Column(
         modifier = Modifier
           .width(rightColWidth)
           .fillMaxHeight()
-          .padding(vertical = if (fullScreen) 8.dp else 2.dp),
+          .padding(top = if (fullScreen) 6.dp else 2.dp, bottom = if (fullScreen) 6.dp else 2.dp, end = if (fullScreen) 6.dp else 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceEvenly,
       ) {
-        if (effectiveRightSigns.isNotEmpty()) {
-          val n = effectiveRightSigns.size
-          val signSize = when (n) {
-            1 -> if (landscape) 58.dp else (70.dp * scale)
-            2 -> if (landscape) 46.dp else (54.dp * scale)
-            else -> if (landscape) 36.dp else (44.dp * scale)
+        Column(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxWidth(),
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.SpaceEvenly,
+        ) {
+          if (effectiveRightSigns.isNotEmpty()) {
+            val n = effectiveRightSigns.size
+            val signSize = when (n) {
+              1 -> if (landscape) 54.dp else (66.dp * scale)
+              2 -> if (landscape) 42.dp else (50.dp * scale)
+              else -> if (landscape) 32.dp else (40.dp * scale)
+            }
+            val fontSz = when (n) {
+              1 -> if (fullScreen) 12.sp else 8.5.sp
+              2 -> if (fullScreen) 10.5.sp else 7.5.sp
+              else -> if (fullScreen) 9.5.sp else 7.sp
+            }
+            effectiveRightSigns.forEach { badge ->
+              GofaAdaptiveBadge(
+                badge = badge,
+                iconSize = signSize,
+                fontSize = fontSz,
+                pillHPad = if (n >= 3) 4.dp else 6.dp,
+              )
+            }
           }
-          val fontSz = when (n) {
-            1 -> if (fullScreen) 13.sp else 9.sp
-            2 -> if (fullScreen) 11.sp else 8.sp
-            else -> if (fullScreen) 10.sp else 7.5.sp
-          }
-          effectiveRightSigns.forEach { badge ->
-            GofaAdaptiveBadge(
-              badge = badge,
-              iconSize = signSize,
-              fontSize = fontSz,
-              pillHPad = if (n >= 3) 4.dp else 6.dp,
-            )
+        }
+        val rightEta = hud.etaText.takeIf { it.isNotBlank() && it != "--:--" && it != "00:00" } ?: hud.clockText
+        val rightRem = hud.remainingText.takeIf { it.isNotBlank() && it != "--" }?.replace('.', ',').orEmpty()
+        if (rightEta.isNotBlank() || rightRem.isNotBlank()) {
+          Column(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(end = if (fullScreen) 2.dp else 1.dp),
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.Center,
+          ) {
+            if (rightEta.isNotBlank()) {
+              Text(
+                text = rightEta,
+                fontFamily = JetBrainsMonoFont,
+                fontWeight = FontWeight.Bold,
+                fontSize = if (fullScreen) 12.5.sp else 9.sp,
+                color = pal.textMain,
+                maxLines = 1,
+              )
+            }
+            if (rightRem.isNotBlank()) {
+              Text(
+                text = rightRem,
+                fontFamily = JetBrainsMonoFont,
+                fontWeight = FontWeight.Medium,
+                fontSize = if (fullScreen) 11.5.sp else 8.sp,
+                color = pal.textMuted,
+                maxLines = 1,
+              )
+            }
           }
         }
       }
