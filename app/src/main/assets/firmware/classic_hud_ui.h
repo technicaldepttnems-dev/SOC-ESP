@@ -216,34 +216,71 @@ public:
         vnDrawTextSprite(spr, cx - tw / 2, baselineY, 0, spr.width(), text, fgColor, bgColor, yOff, bold);
     }
 
-    // Smooth curved/rounded white maneuver arrow matching REPINAV & Android preview
+    // Smooth solid-white curved maneuver arrow (zero green bleed / seam at corners!)
     static void drawCurvedArrowSprite(TFT_eSprite& spr, int cx, int cy, int r, uint8_t m,
                                       uint16_t col, uint16_t bgCol, int yOff) {
         float scy = (float)(cy - yOff);
-        if (scy + r + 8 < 0 || scy - r - 8 > spr.height()) return;
+        if (scy + r + 8 < 0 || scy - r - 8 > (int)spr.height()) return;
 
+        auto capsule = [&](float x0, float y0, float x1, float y1, float halfW) {
+            float sy0 = y0 - yOff;
+            float sy1 = y1 - yOff;
+            float dx = x1 - x0;
+            float dy = sy1 - sy0;
+            float lenSq = dx * dx + dy * dy;
+            int rc = max(1, (int)lroundf(halfW));
+            if (lenSq < 0.04f) {
+                spr.fillCircle((int)lroundf(x0), (int)lroundf(sy0), rc, col);
+                return;
+            }
+            float inv = 1.0f / sqrtf(lenSq);
+            float nx = (-dy * inv) * halfW;
+            float ny = (dx * inv) * halfW;
+            int ax  = (int)lroundf(x0 + nx), ay  = (int)lroundf(sy0 + ny);
+            int bx  = (int)lroundf(x0 - nx), by  = (int)lroundf(sy0 - ny);
+            int cxp = (int)lroundf(x1 - nx), cyp = (int)lroundf(sy1 - ny);
+            int dxp = (int)lroundf(x1 + nx), dyp = (int)lroundf(sy1 + ny);
+            spr.fillTriangle(ax, ay, bx, by, cxp, cyp, col);
+            spr.fillTriangle(ax, ay, cxp, cyp, dxp, dyp, col);
+            spr.fillCircle((int)lroundf(x0), (int)lroundf(sy0), rc, col);
+            spr.fillCircle((int)lroundf(x1), (int)lroundf(sy1), rc, col);
+        };
         auto tl = [&](float x0, float y0, float x1, float y1) {
-            spr.drawWideLine(x0, y0 - yOff, x1, y1 - yOff, 3.0f, col, bgCol);
+            capsule(x0, y0, x1, y1, 1.9f);
         };
         auto quadCurve = [&](float x0, float y0, float ctrlX, float ctrlY, float x2, float y2) {
-            constexpr int STEPS = 8;
+            constexpr int STEPS = 10;
             float px = x0, py = y0;
             for (int i = 1; i <= STEPS; i++) {
                 float t = (float)i / (float)STEPS;
                 float u = 1.0f - t;
                 float qx = u * u * x0 + 2.0f * u * t * ctrlX + t * t * x2;
                 float qy = u * u * y0 + 2.0f * u * t * ctrlY + t * t * y2;
-                spr.drawWideLine(px, py - yOff, qx, qy - yOff, 3.0f, col, bgCol);
+                capsule(px, py, qx, qy, 1.9f);
                 px = qx;
                 py = qy;
             }
         };
-        auto head = [&](float tx, float ty, float angDeg, float size = 6.2f) {
+        auto arcCurve = [&](float acx, float acy, float rad, float startDeg, float endDeg, int steps) {
+            float a0 = startDeg * DEG_TO_RAD;
+            float px = acx + cosf(a0) * rad;
+            float py = acy + sinf(a0) * rad;
+            for (int i = 1; i <= steps; i++) {
+                float deg = startDeg + (endDeg - startDeg) * ((float)i / (float)steps);
+                float a = deg * DEG_TO_RAD;
+                float qx = acx + cosf(a) * rad;
+                float qy = acy + sinf(a) * rad;
+                capsule(px, py, qx, qy, 1.8f);
+                px = qx;
+                py = qy;
+            }
+        };
+        auto head = [&](float tx, float ty, float angDeg, float size = 6.4f) {
             float rad = angDeg * DEG_TO_RAD;
-            float a1 = (angDeg + 148.0f) * DEG_TO_RAD;
-            float a2 = (angDeg - 148.0f) * DEG_TO_RAD;
-            int tipX = (int)lroundf(tx + cosf(rad) * 1.3f);
-            int tipY = (int)lroundf(ty + sinf(rad) * 1.3f) - yOff;
+            float a1 = (angDeg + 146.0f) * DEG_TO_RAD;
+            float a2 = (angDeg - 146.0f) * DEG_TO_RAD;
+            int tipX = (int)lroundf(tx + cosf(rad) * 1.4f);
+            int tipY = (int)lroundf(ty + sinf(rad) * 1.4f) - yOff;
             int b1x  = (int)lroundf(tx + cosf(a1) * size);
             int b1y  = (int)lroundf(ty + sinf(a1) * size) - yOff;
             int b2x  = (int)lroundf(tx + cosf(a2) * size);
@@ -256,7 +293,7 @@ public:
         switch (m) {
             case 0: // STRAIGHT
                 tl(cx, fy + rf - 1.0f, cx, fy - rf + 4.5f);
-                head(cx, fy - rf + 1.5f, -90.0f, 6.6f);
+                head(cx, fy - rf + 1.5f, -90.0f, 6.8f);
                 break;
             case 1: // SLIGHT_LEFT
                 tl(cx + 3.5f, fy + rf - 1.0f, cx + 3.5f, fy + 2.0f);
@@ -294,19 +331,17 @@ public:
                 break;
             case 7: // UTURN
                 tl(cx + 5.0f, fy + rf - 1.0f, cx + 5.0f, fy - 2.5f);
-                spr.drawArc(cx, (int)scy - 2, 6, 3, 90, 270, col, bgCol, true);
+                arcCurve(cx, fy - 2.5f, 5.0f, 0.0f, -180.0f, 12);
                 tl(cx - 5.0f, fy - 2.5f, cx - 5.0f, fy + 5.5f);
                 head(cx - 5.0f, fy + rf - 2.0f, 90.0f);
                 break;
-            case 8: // ROUNDABOUT (circular arrow matching screenshot)
-                spr.drawArc(cx, (int)scy, (int)(r - 2), (int)(r - 5), 0, 360, col, bgCol, true);
-                // Opening gap + arrowhead on left-top edge to suggest loop direction
-                spr.fillCircle(cx - r + 4, (int)scy - 4, 4, bgCol);
+            case 8: // ROUNDABOUT
+                arcCurve(cx, fy, max(4.0f, rf - 3.5f), -130.0f, 195.0f, 18);
                 head(cx - 2.5f, fy - r + 3.5f, 15.0f, 5.5f);
                 break;
             default: // ARRIVE pin
-                spr.fillSmoothCircle(cx, (int)scy - 3, 6, col, bgCol);
-                spr.fillSmoothCircle(cx, (int)scy - 3, 2, bgCol, col);
+                spr.fillCircle(cx, (int)scy - 3, 6, col);
+                spr.fillCircle(cx, (int)scy - 3, 2, bgCol);
                 spr.fillTriangle(cx - 5, (int)scy + 1, cx + 5, (int)scy + 1, cx, (int)scy + r - 1, col);
                 break;
         }
@@ -374,8 +409,8 @@ public:
         int midMaxX = x + cw - rightColW - 8;
 
         String dStr = data.formattedDist();
-        int dw = vnMeasureText(dStr) + 1;
-        vnDrawTextSprite(spr, midX, y + ch / 2 - 7, midX, midMaxX, dStr, curPal.ink, curPal.cardBg, yOff, true);
+        int dw = vnMeasureText(dStr);
+        vnDrawTextSprite(spr, midX, y + ch / 2 - 7, midX, midMaxX, dStr, curPal.ink, curPal.cardBg, yOff, false);
         if (midX + dw + 7 < midMaxX) {
             String mLabel = String(maneuverLabelVi(data.maneuver));
             vnDrawTextSprite(spr, midX + dw + 7, y + ch / 2 - 7, midX + dw + 6, midMaxX, mLabel, curPal.muted, curPal.cardBg, yOff, false);
@@ -383,7 +418,7 @@ public:
 
         String street = (data.streetVn.length() > 0) ? data.streetVn : data.street;
         if (street.length() == 0) street = "Sẵn sàng dẫn đường";
-        vnDrawTextSprite(spr, midX - scrollPx, y + ch / 2 + 16, midX, midMaxX, street, curPal.ink, curPal.cardBg, yOff, true);
+        vnDrawTextSprite(spr, midX - scrollPx, y + ch / 2 + 16, midX, midMaxX, street, curPal.ink, curPal.cardBg, yOff, false);
     }
 
     void render(TFT_eSPI& tft, TFT_eSprite& spr, int w, int h,

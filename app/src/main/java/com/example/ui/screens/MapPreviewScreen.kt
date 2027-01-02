@@ -233,22 +233,35 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
     }
   }
 
-  // Offline-first 2.5D vector loader (reads local disk instantly, fetches once if missing)
-  val vectorCell = remember(centerPoint) { VectorMapRepository.cellCoords(centerPoint) }
-  LaunchedEffect(vector25dMode, vectorCell) {
+  // Always keep 2D vector road network fresh for ESP32 (even while APK shows Satellite!)
+  val vehicleVectorCell = remember(vehiclePoint) { VectorMapRepository.cellCoords(vehiclePoint) }
+  LaunchedEffect(vehicleVectorCell) {
+    val cached = VectorMapRepository.loadCachedAround(context, vehiclePoint, ringRadius = 1)
+    if (!cached.isEmpty) {
+      if (vectorData.isEmpty || followVehicle) vectorData = cached
+      viewModel.updateMapVectorRoads(cached.roads)
+    } else {
+      if (vector25dMode) vectorLoading = true
+      val loaded = VectorMapRepository.fetchAround(context, vehiclePoint, ringRadius = 1)
+      if (vector25dMode) vectorLoading = false
+      if (!loaded.isEmpty) {
+        if (vectorData.isEmpty || followVehicle) vectorData = loaded
+        viewModel.updateMapVectorRoads(loaded.roads)
+      }
+    }
+  }
+  // When user pans far away on APK Vector 2D mode, load visible tiles locally without overwriting ESP32 vehicle roads
+  val browseVectorCell = remember(centerPoint) { VectorMapRepository.cellCoords(centerPoint) }
+  LaunchedEffect(vector25dMode, browseVectorCell) {
+    if (!vector25dMode || browseVectorCell == vehicleVectorCell) return@LaunchedEffect
     val cached = VectorMapRepository.loadCachedAround(context, centerPoint, ringRadius = 1)
     if (!cached.isEmpty) {
       vectorData = cached
-      viewModel.updateMapVectorRoads(cached.roads)
-    }
-    if (vector25dMode && cached.isEmpty) {
+    } else {
       vectorLoading = true
       val loaded = VectorMapRepository.fetchAround(context, centerPoint, ringRadius = 1)
       vectorLoading = false
-      if (!loaded.isEmpty) {
-        vectorData = loaded
-        viewModel.updateMapVectorRoads(loaded.roads)
-      }
+      if (!loaded.isEmpty) vectorData = loaded
     }
   }
 

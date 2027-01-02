@@ -311,28 +311,63 @@ public:
     }
 
     static void drawCurvedArrowTft(TFT_eSPI& tft, int cx, int cy, int r, uint8_t m, uint16_t col, uint16_t bgCol) {
+        auto capsule = [&](float x0, float y0, float x1, float y1, float halfW) {
+            float dx = x1 - x0;
+            float dy = y1 - y0;
+            float lenSq = dx * dx + dy * dy;
+            int rc = max(1, (int)lroundf(halfW));
+            if (lenSq < 0.04f) {
+                tft.fillCircle((int)lroundf(x0), (int)lroundf(y0), rc, col);
+                return;
+            }
+            float inv = 1.0f / sqrtf(lenSq);
+            float nx = (-dy * inv) * halfW;
+            float ny = (dx * inv) * halfW;
+            int ax  = (int)lroundf(x0 + nx), ay  = (int)lroundf(y0 + ny);
+            int bx  = (int)lroundf(x0 - nx), by  = (int)lroundf(y0 - ny);
+            int cxp = (int)lroundf(x1 - nx), cyp = (int)lroundf(y1 - ny);
+            int dxp = (int)lroundf(x1 + nx), dyp = (int)lroundf(y1 + ny);
+            tft.fillTriangle(ax, ay, bx, by, cxp, cyp, col);
+            tft.fillTriangle(ax, ay, cxp, cyp, dxp, dyp, col);
+            tft.fillCircle((int)lroundf(x0), (int)lroundf(y0), rc, col);
+            tft.fillCircle((int)lroundf(x1), (int)lroundf(y1), rc, col);
+        };
         auto tl = [&](float x0, float y0, float x1, float y1) {
-            tft.drawWideLine(x0, y0, x1, y1, 2.8f, col, bgCol);
+            capsule(x0, y0, x1, y1, 1.75f);
         };
         auto quadCurve = [&](float x0, float y0, float ctrlX, float ctrlY, float x2, float y2) {
-            constexpr int STEPS = 8;
+            constexpr int STEPS = 10;
             float px = x0, py = y0;
             for (int i = 1; i <= STEPS; i++) {
                 float t = (float)i / (float)STEPS;
                 float u = 1.0f - t;
                 float qx = u * u * x0 + 2.0f * u * t * ctrlX + t * t * x2;
                 float qy = u * u * y0 + 2.0f * u * t * ctrlY + t * t * y2;
-                tft.drawWideLine(px, py, qx, qy, 2.8f, col, bgCol);
+                capsule(px, py, qx, qy, 1.75f);
                 px = qx;
                 py = qy;
             }
         };
-        auto head = [&](float tx, float ty, float angDeg, float size = 5.6f) {
+        auto arcCurve = [&](float acx, float acy, float rad, float startDeg, float endDeg, int steps) {
+            float a0 = startDeg * DEG_TO_RAD;
+            float px = acx + cosf(a0) * rad;
+            float py = acy + sinf(a0) * rad;
+            for (int i = 1; i <= steps; i++) {
+                float deg = startDeg + (endDeg - startDeg) * ((float)i / (float)steps);
+                float a = deg * DEG_TO_RAD;
+                float qx = acx + cosf(a) * rad;
+                float qy = acy + sinf(a) * rad;
+                capsule(px, py, qx, qy, 1.65f);
+                px = qx;
+                py = qy;
+            }
+        };
+        auto head = [&](float tx, float ty, float angDeg, float size = 5.8f) {
             float rad = angDeg * DEG_TO_RAD;
-            float a1 = (angDeg + 148.0f) * DEG_TO_RAD;
-            float a2 = (angDeg - 148.0f) * DEG_TO_RAD;
-            int tipX = (int)lroundf(tx + cosf(rad) * 1.2f);
-            int tipY = (int)lroundf(ty + sinf(rad) * 1.2f);
+            float a1 = (angDeg + 146.0f) * DEG_TO_RAD;
+            float a2 = (angDeg - 146.0f) * DEG_TO_RAD;
+            int tipX = (int)lroundf(tx + cosf(rad) * 1.4f);
+            int tipY = (int)lroundf(ty + sinf(rad) * 1.4f);
             int b1x  = (int)lroundf(tx + cosf(a1) * size);
             int b1y  = (int)lroundf(ty + sinf(a1) * size);
             int b2x  = (int)lroundf(tx + cosf(a2) * size);
@@ -345,7 +380,7 @@ public:
         switch (m) {
             case 0: // STRAIGHT
                 tl(cx, fy + rf - 1.0f, cx, fy - rf + 4.0f);
-                head(cx, fy - rf + 1.5f, -90.0f, 5.8f);
+                head(cx, fy - rf + 1.5f, -90.0f, 6.0f);
                 break;
             case 1: // SLIGHT_LEFT
                 tl(cx + 3.0f, fy + rf - 1.0f, cx + 3.0f, fy + 2.0f);
@@ -383,18 +418,17 @@ public:
                 break;
             case 7: // UTURN
                 tl(cx + 4.5f, fy + rf - 1.0f, cx + 4.5f, fy - 2.0f);
-                tft.drawArc(cx, cy - 2, 5, 2, 90, 270, col, bgCol, true);
+                arcCurve(cx, fy - 2.0f, 4.5f, 0.0f, -180.0f, 12);
                 tl(cx - 4.5f, fy - 2.0f, cx - 4.5f, fy + 4.5f);
                 head(cx - 4.5f, fy + rf - 1.8f, 90.0f);
                 break;
             case 8: // ROUNDABOUT
-                tft.drawArc(cx, cy, max(4, r - 2), max(2, r - 5), 0, 360, col, bgCol, true);
-                tft.fillCircle(cx - r + 4, cy - 3, 3, bgCol);
-                head(cx - 2.0f, fy - r + 3.2f, 15.0f, 5.0f);
+                arcCurve(cx, fy, max(3.5f, rf - 3.5f), -130.0f, 195.0f, 18);
+                head(cx - 2.0f, fy - r + 3.2f, 15.0f, 5.2f);
                 break;
             default: // ARRIVE pin
-                tft.fillSmoothCircle(cx, cy - 3, 5, col, bgCol);
-                tft.fillSmoothCircle(cx, cy - 3, 2, bgCol, col);
+                tft.fillCircle(cx, cy - 3, 5, col);
+                tft.fillCircle(cx, cy - 3, 2, bgCol);
                 tft.fillTriangle(cx - 4, cy + 1, cx + 4, cy + 1, cx, cy + r - 1, col);
                 break;
         }
@@ -448,10 +482,9 @@ public:
         int botBaseY = by + bh / 2 + 13;
 
         String dStr = data.formattedDist();
-        int dw = vnMeasureText(dStr) + 1;
-        // Same VN_FONT_13 font, size & bold weight as street name
+        int dw = vnMeasureText(dStr);
+        // Crisp single-pass VN_FONT_13 matching previous clean street rendering (zero double-stroke blur!)
         vnDrawText(tft, midX, topBaseY, midX, midMaxX, dStr, pal.pillText, pal.pillBg);
-        vnDrawText(tft, midX + 1, topBaseY, midX, midMaxX, dStr, pal.pillText, pal.pillBg);
 
         if (midX + dw + 7 < midMaxX) {
             String mLabel = String(maneuverLabelVi(data.maneuver));
@@ -461,7 +494,6 @@ public:
         String street = (data.streetVn.length() > 0) ? data.streetVn : data.street;
         if (street.length() == 0) street = (data.distValue > 0 || data.distText.length() > 0) ? "Đi theo lộ trình" : "Chưa có lộ trình";
         vnDrawText(tft, midX - scrollPx, botBaseY, midX, midMaxX, street, pal.pillText, pal.pillBg);
-        vnDrawText(tft, midX - scrollPx + 1, botBaseY, midX, midMaxX, street, pal.pillText, pal.pillBg);
     }
 
     // Pre-projects roads, route points, and collision-free Vietnamese labels ONCE per frame
