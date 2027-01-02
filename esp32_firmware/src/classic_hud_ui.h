@@ -246,7 +246,7 @@ public:
             spr.fillCircle((int)lroundf(x1), (int)lroundf(sy1), rc, col);
         };
         auto tl = [&](float x0, float y0, float x1, float y1) {
-            capsule(x0, y0, x1, y1, 1.9f);
+            capsule(x0, y0, x1, y1, 1.15f);
         };
         auto quadCurve = [&](float x0, float y0, float ctrlX, float ctrlY, float x2, float y2) {
             constexpr int STEPS = 10;
@@ -256,7 +256,7 @@ public:
                 float u = 1.0f - t;
                 float qx = u * u * x0 + 2.0f * u * t * ctrlX + t * t * x2;
                 float qy = u * u * y0 + 2.0f * u * t * ctrlY + t * t * y2;
-                capsule(px, py, qx, qy, 1.9f);
+                capsule(px, py, qx, qy, 1.15f);
                 px = qx;
                 py = qy;
             }
@@ -270,15 +270,15 @@ public:
                 float a = deg * DEG_TO_RAD;
                 float qx = acx + cosf(a) * rad;
                 float qy = acy + sinf(a) * rad;
-                capsule(px, py, qx, qy, 1.8f);
+                capsule(px, py, qx, qy, 1.1f);
                 px = qx;
                 py = qy;
             }
         };
-        auto head = [&](float tx, float ty, float angDeg, float size = 6.4f) {
+        auto head = [&](float tx, float ty, float angDeg, float size = 6.2f) {
             float rad = angDeg * DEG_TO_RAD;
-            float a1 = (angDeg + 146.0f) * DEG_TO_RAD;
-            float a2 = (angDeg - 146.0f) * DEG_TO_RAD;
+            float a1 = (angDeg + 142.0f) * DEG_TO_RAD;
+            float a2 = (angDeg - 142.0f) * DEG_TO_RAD;
             int tipX = (int)lroundf(tx + cosf(rad) * 1.4f);
             int tipY = (int)lroundf(ty + sinf(rad) * 1.4f) - yOff;
             int b1x  = (int)lroundf(tx + cosf(a1) * size);
@@ -293,7 +293,7 @@ public:
         switch (m) {
             case 0: // STRAIGHT
                 tl(cx, fy + rf - 1.0f, cx, fy - rf + 4.5f);
-                head(cx, fy - rf + 1.5f, -90.0f, 6.8f);
+                head(cx, fy - rf + 1.5f, -90.0f, 6.4f);
                 break;
             case 1: // SLIGHT_LEFT
                 tl(cx + 3.5f, fy + rf - 1.0f, cx + 3.5f, fy + 2.0f);

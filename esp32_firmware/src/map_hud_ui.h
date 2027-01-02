@@ -92,6 +92,8 @@ public:
     String        lastDistUnit    = "";
     String        lastDistText    = "";
     String        lastStreetVn    = "";
+    String        lastEtaClock    = "";
+    String        lastRemain      = "";
     uint32_t      lastRoadSeq     = 0xFFFFFFFFUL;
     uint32_t      lastLabelSeq    = 0xFFFFFFFFUL;
     uint32_t      lastPathSeq     = 0xFFFFFFFFUL;
@@ -128,6 +130,8 @@ public:
         lastDistUnit = "";
         lastDistText = "";
         lastStreetVn = "";
+        lastEtaClock = "";
+        lastRemain = "";
         streetScrollPx = 0;
         lastRoadSeq = 0xFFFFFFFFUL;
         lastLabelSeq = 0xFFFFFFFFUL;
@@ -333,7 +337,7 @@ public:
             tft.fillCircle((int)lroundf(x1), (int)lroundf(y1), rc, col);
         };
         auto tl = [&](float x0, float y0, float x1, float y1) {
-            capsule(x0, y0, x1, y1, 1.75f);
+            capsule(x0, y0, x1, y1, 1.0f);
         };
         auto quadCurve = [&](float x0, float y0, float ctrlX, float ctrlY, float x2, float y2) {
             constexpr int STEPS = 10;
@@ -343,7 +347,7 @@ public:
                 float u = 1.0f - t;
                 float qx = u * u * x0 + 2.0f * u * t * ctrlX + t * t * x2;
                 float qy = u * u * y0 + 2.0f * u * t * ctrlY + t * t * y2;
-                capsule(px, py, qx, qy, 1.75f);
+                capsule(px, py, qx, qy, 1.0f);
                 px = qx;
                 py = qy;
             }
@@ -357,15 +361,15 @@ public:
                 float a = deg * DEG_TO_RAD;
                 float qx = acx + cosf(a) * rad;
                 float qy = acy + sinf(a) * rad;
-                capsule(px, py, qx, qy, 1.65f);
+                capsule(px, py, qx, qy, 0.95f);
                 px = qx;
                 py = qy;
             }
         };
-        auto head = [&](float tx, float ty, float angDeg, float size = 5.8f) {
+        auto head = [&](float tx, float ty, float angDeg, float size = 5.4f) {
             float rad = angDeg * DEG_TO_RAD;
-            float a1 = (angDeg + 146.0f) * DEG_TO_RAD;
-            float a2 = (angDeg - 146.0f) * DEG_TO_RAD;
+            float a1 = (angDeg + 142.0f) * DEG_TO_RAD;
+            float a2 = (angDeg - 142.0f) * DEG_TO_RAD;
             int tipX = (int)lroundf(tx + cosf(rad) * 1.4f);
             int tipY = (int)lroundf(ty + sinf(rad) * 1.4f);
             int b1x  = (int)lroundf(tx + cosf(a1) * size);
@@ -380,7 +384,7 @@ public:
         switch (m) {
             case 0: // STRAIGHT
                 tl(cx, fy + rf - 1.0f, cx, fy - rf + 4.0f);
-                head(cx, fy - rf + 1.5f, -90.0f, 6.0f);
+                head(cx, fy - rf + 1.5f, -90.0f, 5.6f);
                 break;
             case 1: // SLIGHT_LEFT
                 tl(cx + 3.0f, fy + rf - 1.0f, cx + 3.0f, fy + 2.0f);
@@ -460,11 +464,13 @@ public:
         spr.fillTriangle(cx, sy - 11, cx + 9, sy + 8, cx, sy + 3, COL_ARROW_SHADE);
     }
 
-    // Classic HUD style 2-line bottom turn card: [green rounded square + white arrow] | dist + maneuver label / scrolling street name
+    // Classic HUD style 2-line bottom turn card: [green rounded square + white arrow] | dist + maneuver / street | ETA + remaining km
     void drawBottomTurnPill(TFT_eSPI& tft, int w, int h, int barH, const HudData& data, int scrollPx = 0, uint8_t bgMode = 0) {
         MapPalette pal = paletteFor(bgMode);
         int pillY = h - barH - 3;
-        tft.fillRect(0, pillY - 3, w, h - pillY + 3, pal.bg);
+        int mapBottom = h - barH - 6;
+        if (mapBottom < 100) mapBottom = 100;
+        tft.fillRect(0, mapBottom, w, h - mapBottom, pal.bg);
         int bx = 8, by = pillY, bw = w - 16, bh = barH;
         tft.fillSmoothRoundRect(bx, by, bw, bh, 11, pal.pillBd, pal.bg);
         tft.fillSmoothRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 10, pal.pillBg, pal.pillBd);
@@ -476,14 +482,34 @@ public:
         drawCurvedArrowTft(tft, boxX + boxSz / 2, boxY + boxSz / 2, boxSz / 2 - 5,
                            data.maneuver, COL_WHITE, COL_GREEN_BOX);
 
+        // Right column matching Classic HUD: ETA/clock on top, remaining distance below
+        bool hasEta = (data.eta.length() > 0 && data.eta != "--:--" && data.eta != "00:00");
+        String timeStr = hasEta ? data.eta : data.clockText;
+        String remStr = (data.remain.length() > 0 && data.remain != "--") ? data.remain : "";
+        remStr.replace('.', ',');
+        int rightColW = (timeStr.length() > 0 || remStr.length() > 0) ? 56 : 8;
+        if (timeStr.length() > 0 || remStr.length() > 0) {
+            int rightX = bx + bw - 9;
+            tft.setTextDatum(MR_DATUM);
+            tft.setTextPadding(0);
+            if (timeStr.length() > 0) {
+                tft.setTextColor(pal.pillText, pal.pillBg);
+                tft.drawString(timeStr, rightX, by + bh / 2 - 9, 2);
+            }
+            if (remStr.length() > 0) {
+                tft.setTextColor(pal.pillMuted, pal.pillBg);
+                tft.drawString(remStr, rightX, by + bh / 2 + 10, 2);
+            }
+        }
+
         int midX = boxX + boxSz + 9;
-        int midMaxX = bx + bw - 8;
+        int midMaxX = bx + bw - rightColW - 6;
         int topBaseY = by + bh / 2 - 5;
         int botBaseY = by + bh / 2 + 13;
 
         String dStr = data.formattedDist();
         int dw = vnMeasureText(dStr);
-        // Crisp single-pass VN_FONT_13 matching previous clean street rendering (zero double-stroke blur!)
+        // Crisp single-pass VN_FONT_13 matching Classic HUD (zero double-stroke blur!)
         vnDrawText(tft, midX, topBaseY, midX, midMaxX, dStr, pal.pillText, pal.pillBg);
 
         if (midX + dw + 7 < midMaxX) {
@@ -890,7 +916,11 @@ public:
             streetScrollPx = 0;
             lastStreetScrollMs = now;
         }
-        int pillAvailW = (w - 16) - (6 + min(34, barH - 10) + 9) - 8;
+        bool hasEta = (data.eta.length() > 0 && data.eta != "--:--" && data.eta != "00:00");
+        String timeStr = hasEta ? data.eta : data.clockText;
+        String remStr = (data.remain.length() > 0 && data.remain != "--") ? data.remain : "";
+        int rightColW = (timeStr.length() > 0 || remStr.length() > 0) ? 56 : 8;
+        int pillAvailW = (w - 16) - (6 + min(34, barH - 10) + 9) - rightColW - 6;
         bool scrollDirty = false;
         int clampedScroll = 0;
         if (streetNow.length() > 0 && pillAvailW > 20) {
@@ -915,6 +945,8 @@ public:
             data.distValue != lastDist ||
             data.distUnit != lastDistUnit ||
             data.distText != lastDistText ||
+            timeStr != lastEtaClock ||
+            remStr != lastRemain ||
             streetChanged ||
             scrollDirty;
 
@@ -954,6 +986,8 @@ public:
             lastDist = data.distValue;
             lastDistUnit = data.distUnit;
             lastDistText = data.distText;
+            lastEtaClock = timeStr;
+            lastRemain = remStr;
             lastStreetVn = streetNow;
         }
 

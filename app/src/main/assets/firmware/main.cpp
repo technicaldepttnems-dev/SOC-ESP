@@ -65,6 +65,8 @@ uint8_t appliedRotation = 255;
 volatile bool pendingSettingsApply = false;
 volatile bool pendingScreenChange = false;
 volatile uint8_t pendingScreenIsSettings = 0;
+bool pendingSaveSettings = false;
+unsigned long pendingSaveAtMs = 0;
 bool otaScreenShown = false;
 int lastOtaPct = -1;
 String lastOtaText = "";
@@ -282,7 +284,8 @@ void handleTouchInput() {
         lastUiStyle = 255;
     }
     if (dirty) {
-        saveSettings();
+        pendingSaveSettings = true;
+        pendingSaveAtMs = millis() + 350UL;
         applyBacklight();
         comms.needNotifyAck = true;
     }
@@ -402,13 +405,21 @@ void loop() {
         }
         hudData.vehicleMode = settings.vehicleMode;
         hudData.speedLimit = HudData::applyVehicleSpeedLimit(hudData.rawSpeedLimit, hudData.vehicleMode);
-        applyRotation(settings.rotation);
+        if (appliedRotation != (settings.rotation & 3)) {
+            applyRotation(settings.rotation);
+        }
         applyBacklight();
         repinavRenderer.invalidate();
         hudRenderer.invalidateClassic();
         classicHudRenderer.invalidate();
         mapHudRenderer.invalidate();
         lastUiStyle = 255;
+        pendingSaveSettings = true;
+        pendingSaveAtMs = millis() + 350UL;
+    }
+
+    if (pendingSaveSettings && millis() >= pendingSaveAtMs) {
+        pendingSaveSettings = false;
         saveSettings();
     }
 
@@ -441,17 +452,14 @@ void loop() {
         if (touchUi.currentScreen == SCR_HUD) {
             if (settings.uiStyle == 2) {
                 tft.setSwapBytes(false);
-                if (modeChanged) {
-                    ensureMapSprite16();
-                    tft.fillScreen(MapHudUiRenderer::paletteFor(settings.repinavBg).bg);
-                    mapHudRenderer.invalidate();
-                } else if (!spr.created() || !sprIs16Bit || curSprW != screenW) {
+                if (modeChanged || !spr.created() || !sprIs16Bit || curSprW != screenW) {
                     ensureMapSprite16();
                     mapHudRenderer.invalidate();
                 }
                 if (spr.created()) {
                     mapHudRenderer.render(tft, spr, screenW, screenH, hudData, hudRenderer.smoothSpeed, settings.repinavBg);
                 } else {
+                    if (modeChanged) tft.fillScreen(MapHudUiRenderer::paletteFor(settings.repinavBg).bg);
                     mapHudRenderer.drawBottomTurnPill(tft, screenW, screenH, 44, hudData, 0, settings.repinavBg);
                 }
             } else if (settings.uiStyle == 1) {
@@ -460,16 +468,14 @@ void loop() {
                                        hudRenderer.smoothSpeed, settings.voiceMuted, settings.repinavBg);
             } else {
                 tft.setSwapBytes(false);
-                if (modeChanged || themeChanged) {
-                    ensureMapSprite16();
-                    tft.fillScreen(ClassicHudUiRenderer::paletteFor(settings.repinavBg).bg);
-                    classicHudRenderer.invalidate();
-                } else if (!spr.created() || !sprIs16Bit || curSprW != screenW) {
+                if (modeChanged || themeChanged || !spr.created() || !sprIs16Bit || curSprW != screenW) {
                     ensureMapSprite16();
                     classicHudRenderer.invalidate();
                 }
                 if (spr.created()) {
                     classicHudRenderer.render(tft, spr, screenW, screenH, hudData, hudRenderer.smoothSpeed, settings.repinavBg);
+                } else if (modeChanged || themeChanged) {
+                    tft.fillScreen(ClassicHudUiRenderer::paletteFor(settings.repinavBg).bg);
                 }
                 lastClassicTheme = settings.theme;
             }

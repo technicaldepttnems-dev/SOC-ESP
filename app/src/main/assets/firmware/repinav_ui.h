@@ -66,6 +66,8 @@ public:
     String   lastDistUnit    = "";
     String   lastDistText    = "";
     String   lastStreetVn    = "";
+    String   lastEtaClock    = "";
+    String   lastRemain      = "";
     int      streetScrollPx  = 0;
     unsigned long lastStreetScrollMs = 0;
     bool     lastMuted       = false;
@@ -100,6 +102,8 @@ public:
         lastDist = -1;
         lastDistText = "";
         lastStreetVn = "";
+        lastEtaClock = "";
+        lastRemain = "";
         streetScrollPx = 0;
         lastRoadSign = 255;
         lastSignDist = -1;
@@ -224,14 +228,21 @@ public:
             }
             if (!any) break;
         }
-        // Draw pixel-by-pixel with exact per-row alert gradient on background only
-        for (int y = 0; y < sh; y++) {
-            uint16_t roadCol = roadBgAt(sy + y, topY, botY, alertLevel);
-            for (int x = 0; x < sw; x++) {
-                if (getBg(x, y)) {
-                    tft.drawPixel(sx + x, sy + y, roadCol);
-                } else {
-                    tft.drawPixel(sx + x, sy + y, pgm_read_word(&bmp[y * sw + x]));
+        // Push row-by-row via line buffer (~30x faster than per-pixel drawPixel over SPI!)
+        uint16_t rowBuf[80];
+        if (sw <= (int)(sizeof(rowBuf) / sizeof(rowBuf[0]))) {
+            for (int y = 0; y < sh; y++) {
+                uint16_t roadCol = roadBgAt(sy + y, topY, botY, alertLevel);
+                for (int x = 0; x < sw; x++) {
+                    rowBuf[x] = getBg(x, y) ? roadCol : pgm_read_word(&bmp[y * sw + x]);
+                }
+                tft.pushImage(sx, sy + y, sw, 1, rowBuf);
+            }
+        } else {
+            for (int y = 0; y < sh; y++) {
+                uint16_t roadCol = roadBgAt(sy + y, topY, botY, alertLevel);
+                for (int x = 0; x < sw; x++) {
+                    tft.drawPixel(sx + x, sy + y, getBg(x, y) ? roadCol : pgm_read_word(&bmp[y * sw + x]));
                 }
             }
         }
@@ -668,7 +679,7 @@ public:
             tft.fillCircle((int)lroundf(x1), (int)lroundf(y1), rc, col);
         };
         auto tl = [&](float x0, float y0, float x1, float y1) {
-            capsule(x0, y0, x1, y1, 1.65f);
+            capsule(x0, y0, x1, y1, 0.95f);
         };
         auto quadCurve = [&](float x0, float y0, float ctrlX, float ctrlY, float x2, float y2) {
             constexpr int STEPS = 10;
@@ -678,7 +689,7 @@ public:
                 float u = 1.0f - t;
                 float qx = u * u * x0 + 2.0f * u * t * ctrlX + t * t * x2;
                 float qy = u * u * y0 + 2.0f * u * t * ctrlY + t * t * y2;
-                capsule(px, py, qx, qy, 1.65f);
+                capsule(px, py, qx, qy, 0.95f);
                 px = qx;
                 py = qy;
             }
@@ -692,15 +703,15 @@ public:
                 float a = deg * DEG_TO_RAD;
                 float qx = acx + cosf(a) * rad;
                 float qy = acy + sinf(a) * rad;
-                capsule(px, py, qx, qy, 1.55f);
+                capsule(px, py, qx, qy, 0.9f);
                 px = qx;
                 py = qy;
             }
         };
-        auto head = [&](float tx, float ty, float angDeg, float size = 5.4f) {
+        auto head = [&](float tx, float ty, float angDeg, float size = 5.2f) {
             float rad = angDeg * DEG_TO_RAD;
-            float a1 = (angDeg + 146.0f) * DEG_TO_RAD;
-            float a2 = (angDeg - 146.0f) * DEG_TO_RAD;
+            float a1 = (angDeg + 142.0f) * DEG_TO_RAD;
+            float a2 = (angDeg - 142.0f) * DEG_TO_RAD;
             int tipX = (int)lroundf(tx + cosf(rad) * 1.3f);
             int tipY = (int)lroundf(ty + sinf(rad) * 1.3f);
             int b1x  = (int)lroundf(tx + cosf(a1) * size);
@@ -715,7 +726,7 @@ public:
         switch (m) {
             case 0:
                 tl(cx, fy + rf - 1.0f, cx, fy - rf + 3.8f);
-                head(cx, fy - rf + 1.4f, -90.0f, 5.6f);
+                head(cx, fy - rf + 1.4f, -90.0f, 5.4f);
                 break;
             case 1:
                 tl(cx + 2.8f, fy + rf - 1.0f, cx + 2.8f, fy + 1.8f);
@@ -776,9 +787,35 @@ public:
         int areaW = max(80, rightEdge - areaX);
         int areaY = h - 44;
         int clipX0 = areaX + 2;
-        int clipX1 = rightEdge - 2;
         int centerX = (areaX + rightEdge) / 2;
         tft.fillRect(areaX, areaY, areaW, 40, curPal.bg);
+
+        // ETA / clock & remaining distance matching Classic HUD
+        bool hasEta = (data.eta.length() > 0 && data.eta != "--:--" && data.eta != "00:00");
+        String timeStr = hasEta ? data.eta : data.clockText;
+        String remStr = (data.remain.length() > 0 && data.remain != "--") ? data.remain : "";
+        remStr.replace('.', ',');
+        bool showRightInline = landscape && (timeStr.length() > 0 || remStr.length() > 0);
+        int clipX1 = showRightInline ? (rightEdge - 56) : (rightEdge - 2);
+
+        if (timeStr.length() > 0 || remStr.length() > 0) {
+            int rX = landscape ? (rightEdge - 2) : (w - 8);
+            int rTopY = landscape ? (areaY + 11) : (h - 32);
+            int rBotY = landscape ? (h - 13) : (h - 13);
+            if (!landscape) {
+                tft.fillRect(rightEdge + 2, h - 42, w - rightEdge - 4, 38, curPal.bg);
+            }
+            tft.setTextDatum(MR_DATUM);
+            tft.setTextPadding(0);
+            if (timeStr.length() > 0) {
+                tft.setTextColor(curPal.textMain, curPal.bg);
+                tft.drawString(timeStr, rX, rTopY, 2);
+            }
+            if (remStr.length() > 0) {
+                tft.setTextColor(curPal.textMuted, curPal.bg);
+                tft.drawString(remStr, rX, rBotY, 2);
+            }
+        }
 
         bool hasStreet = (data.streetVn.length() > 0);
         bool hasDist = (data.distValue > 0 || data.distText.length() > 0);
@@ -787,6 +824,10 @@ public:
             int sx = centerX - REPINAV_SUB_W / 2;
             if (hx < areaX) hx = areaX;
             if (sx < areaX) sx = areaX;
+            if (showRightInline) {
+                hx = clipX0;
+                sx = clipX0;
+            }
             drawAlpha4(tft, hx, areaY + 7, REPINAV_HINT_W, REPINAV_HINT_H, REPINAV_HINT_A4, curPal.textMain, curPal.bg);
             drawAlpha4(tft, sx, areaY + 23, REPINAV_SUB_W, REPINAV_SUB_H, REPINAV_SUB_A4, curPal.textMuted, curPal.bg);
             return;
@@ -1118,7 +1159,11 @@ public:
             lastStreetScrollMs = now;
         }
         bool scrollDirty = false;
-        int availW = (landscape ? 236 : 162) - 48;
+        bool hasEta = (data.eta.length() > 0 && data.eta != "--:--" && data.eta != "00:00");
+        String timeStr = hasEta ? data.eta : data.clockText;
+        String remStr = (data.remain.length() > 0 && data.remain != "--") ? data.remain : "";
+        bool showRightInline = landscape && (timeStr.length() > 0 || remStr.length() > 0);
+        int availW = showRightInline ? (240 - 46 - 58) : ((landscape ? 236 : 162) - 48);
         if (data.streetVn.length() > 0) {
             int textW = vnMeasureText(data.streetVn);
             if (textW > availW) {
@@ -1146,13 +1191,16 @@ public:
         if (activeNav != lastActiveNav || streetChanged || scrollDirty ||
             data.maneuver != lastManeuver ||
             data.distValue != lastDist || data.distUnit != lastDistUnit ||
-            data.distText != lastDistText) {
+            data.distText != lastDistText ||
+            timeStr != lastEtaClock || remStr != lastRemain) {
             drawBottomText(tft, w, h, data, activeNav, clampedScroll);
             lastActiveNav = activeNav;
             lastManeuver = data.maneuver;
             lastDist = data.distValue;
             lastDistUnit = data.distUnit;
             lastDistText = data.distText;
+            lastEtaClock = timeStr;
+            lastRemain = remStr;
             lastStreetVn = data.streetVn;
         }
 

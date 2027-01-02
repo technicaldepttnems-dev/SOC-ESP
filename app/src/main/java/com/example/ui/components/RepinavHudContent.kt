@@ -61,6 +61,7 @@ import com.example.model.HudState
 import com.example.model.RepinavBgMode
 import com.example.model.RoadSignType
 import com.example.ui.theme.BeVietnamProFont
+import com.example.ui.theme.JetBrainsMonoFont
 import kotlinx.coroutines.delay
 
 private val RepinavGreen = Color(0xFF0F8A4D)
@@ -509,75 +510,111 @@ fun RepinavHudContent(
           )
         }
 
-        // Bottom live map text strictly inside center column (never touches right sign column!)
+        // Bottom live map text strictly inside center column (with ETA & remaining km matching Classic!)
         val streetText = hud.streetLabel.trim().takeIf {
           it.isNotBlank() && it != "Chưa chọn điểm đến"
         }
-        Column(
+        val hasEta = hud.etaText.isNotBlank() && hud.etaText != "--:--" && hud.etaText != "00:00"
+        val rightTime = if (hasEta) hud.etaText else hud.clockText
+        val rightRemain = hud.remainingText.takeIf { it.isNotBlank() && it != "--" }?.replace('.', ',').orEmpty()
+        Row(
           modifier = Modifier
             .fillMaxWidth()
             .padding(top = 2.dp),
-          horizontalAlignment = Alignment.Start,
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          if (!activeNav && streetText == null) {
-            Text(
-              text = "Connect app & ESP32",
-              fontFamily = BeVietnamProFont,
-              fontSize = if (fullScreen) 13.sp else 8.5.sp,
-              color = pal.textMain,
-              textAlign = TextAlign.Center,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-              text = when {
-                bleConnected -> "Live Map • BLE"
-                wifiConnected -> "Live Map • Wi-Fi"
-                else -> "Live Map"
-              },
-              fontFamily = BeVietnamProFont,
-              fontSize = if (fullScreen) 12.sp else 8.sp,
-              color = pal.textMuted,
-              textAlign = TextAlign.Center,
-              maxLines = 1,
-              modifier = Modifier.fillMaxWidth(),
-            )
-          } else {
-            val navBottomSize = if (fullScreen) 14.5.sp else 9.8.sp
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(if (fullScreen) 6.dp else 4.dp),
-            ) {
+          Column(
+            modifier = Modifier.weight(1f),
+            horizontalAlignment = Alignment.Start,
+          ) {
+            if (!activeNav && streetText == null) {
               Text(
-                text = hud.formattedDistanceVi(),
+                text = "Connect app & ESP32",
+                fontFamily = BeVietnamProFont,
+                fontSize = if (fullScreen) 13.sp else 8.5.sp,
+                color = pal.textMain,
+                textAlign = TextAlign.Start,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+              )
+              Text(
+                text = when {
+                  bleConnected -> "Live Map • BLE"
+                  wifiConnected -> "Live Map • Wi-Fi"
+                  else -> "Live Map"
+                },
+                fontFamily = BeVietnamProFont,
+                fontSize = if (fullScreen) 12.sp else 8.sp,
+                color = pal.textMuted,
+                textAlign = TextAlign.Start,
+                maxLines = 1,
+                modifier = Modifier.fillMaxWidth(),
+              )
+            } else {
+              val navBottomSize = if (fullScreen) 14.5.sp else 9.8.sp
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (fullScreen) 6.dp else 4.dp),
+              ) {
+                Text(
+                  text = hud.formattedDistanceVi(),
+                  fontFamily = BeVietnamProFont,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = navBottomSize,
+                  color = pal.textMain,
+                  maxLines = 1,
+                )
+                Text(
+                  text = hud.maneuver.labelVi,
+                  fontFamily = BeVietnamProFont,
+                  fontWeight = FontWeight.Medium,
+                  fontSize = if (fullScreen) 13.sp else 8.8.sp,
+                  color = pal.textMuted,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+              Text(
+                text = streetText ?: "Đi theo lộ trình",
                 fontFamily = BeVietnamProFont,
                 fontWeight = FontWeight.Bold,
                 fontSize = navBottomSize,
                 color = pal.textMain,
                 maxLines = 1,
-              )
-              Text(
-                text = hud.maneuver.labelVi,
-                fontFamily = BeVietnamProFont,
-                fontWeight = FontWeight.Medium,
-                fontSize = if (fullScreen) 13.sp else 8.8.sp,
-                color = pal.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .basicMarquee(iterations = Int.MAX_VALUE),
               )
             }
-            Text(
-              text = streetText ?: "Đi theo lộ trình",
-              fontFamily = BeVietnamProFont,
-              fontWeight = FontWeight.Bold,
-              fontSize = navBottomSize,
-              color = pal.textMain,
-              maxLines = 1,
-              modifier = Modifier
-                .fillMaxWidth()
-                .basicMarquee(iterations = Int.MAX_VALUE),
-            )
+          }
+          if (rightTime.isNotBlank() || rightRemain.isNotBlank()) {
+            Spacer(Modifier.width(if (fullScreen) 8.dp else 4.dp))
+            Column(
+              horizontalAlignment = Alignment.End,
+              verticalArrangement = Arrangement.Center,
+            ) {
+              if (rightTime.isNotBlank()) {
+                Text(
+                  text = rightTime,
+                  fontFamily = JetBrainsMonoFont,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = if (fullScreen) 12.sp else 8.5.sp,
+                  color = pal.textMain,
+                  maxLines = 1,
+                )
+              }
+              if (rightRemain.isNotBlank()) {
+                Text(
+                  text = rightRemain,
+                  fontFamily = JetBrainsMonoFont,
+                  fontWeight = FontWeight.Medium,
+                  fontSize = if (fullScreen) 11.sp else 7.8.sp,
+                  color = pal.textMuted,
+                  maxLines = 1,
+                )
+              }
+            }
           }
         }
       }

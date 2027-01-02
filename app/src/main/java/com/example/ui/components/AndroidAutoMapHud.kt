@@ -218,6 +218,8 @@ fun DarkMapTurnBottomPill(
   distanceMeters: Int,
   streetText: String,
   distanceText: String = "",
+  etaClock: String = "",
+  remainText: String = "",
   onClose: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
   compact: Boolean = false,
@@ -336,6 +338,34 @@ fun DarkMapTurnBottomPill(
             .fillMaxWidth()
             .basicMarquee(iterations = Int.MAX_VALUE),
         )
+      }
+      if (etaClock.isNotBlank() || remainText.isNotBlank()) {
+        Spacer(Modifier.width(6.dp))
+        Column(
+          horizontalAlignment = Alignment.End,
+          verticalArrangement = Arrangement.Center,
+        ) {
+          if (etaClock.isNotBlank()) {
+            Text(
+              text = etaClock,
+              color = distCol,
+              fontFamily = JetBrainsMonoFont,
+              fontWeight = FontWeight.Bold,
+              fontSize = if (compact) 10.sp else 11.5.sp,
+              maxLines = 1,
+            )
+          }
+          if (remainText.isNotBlank()) {
+            Text(
+              text = remainText.replace('.', ','),
+              color = labelCol,
+              fontFamily = JetBrainsMonoFont,
+              fontWeight = FontWeight.Medium,
+              fontSize = if (compact) 9.sp else 10.5.sp,
+              maxLines = 1,
+            )
+          }
+        }
       }
       if (onClose != null) {
         Spacer(Modifier.width(4.dp))
@@ -839,12 +869,17 @@ fun MapHudPreviewContent(
         .padding(end = 8.dp, top = 8.dp),
     )
 
-    // Bottom: sleek rounded turn pill synced with REPINAV bg ("↱  1,7 km  Rẽ phải  Lê Lợi")
+    // Bottom: sleek rounded turn pill synced with REPINAV bg + ETA / remaining distance matching Classic
+    val hasEta = hud.etaText.isNotBlank() && hud.etaText != "--:--" && hud.etaText != "00:00"
+    val rightTime = if (hasEta) hud.etaText else hud.clockText
+    val rightRemain = hud.remainingText.takeIf { it.isNotBlank() && it != "--" }?.replace('.', ',').orEmpty()
     DarkMapTurnBottomPill(
       maneuver = hud.maneuver,
       distanceMeters = distMeters,
       distanceText = hud.formattedDistanceVi(),
       streetText = hud.streetLabel,
+      etaClock = rightTime,
+      remainText = rightRemain,
       onClose = onExitMap,
       compact = true,
       lightMode = hud.repinavBg != RepinavBgMode.CYAN_DARK,
@@ -865,7 +900,7 @@ private fun TurnBannerArrowGlyph(
   Canvas(modifier = modifier) {
     val w = size.width
     val h = size.height
-    val strokeW = (w * 0.145f).coerceAtLeast(3.2f)
+    val strokeW = (w * 0.105f).coerceAtLeast(2.4f)
     val shaftStroke = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
     fun drawHead(tip: Offset, backLeft: Offset, backRight: Offset) {
