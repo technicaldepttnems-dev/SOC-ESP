@@ -78,6 +78,7 @@ import com.example.model.HudLayoutMode
 import com.example.model.HudState
 import com.example.model.HudThemePreset
 import com.example.model.ManeuverType
+import com.example.model.RepinavBgMode
 import com.example.model.RoadSignType
 import com.example.ui.theme.BeVietnamProFont
 import com.example.ui.theme.BezelFrame
@@ -177,12 +178,20 @@ fun CydDisplayPreview(
         // Inner TFT LCD Glass Screen (dimmed realistically according to brightness slider)
         val dimAlpha = 0.55f + (hud.brightness / 100f) * 0.45f
         val screenBg = if (page == CydTouchPage.HUD && hud.layoutMode == HudLayoutMode.CLASSIC) {
-          Color(0xFFE3F5F7)
+          when (hud.repinavBg) {
+            RepinavBgMode.CYAN_LIGHT -> Color(0xFFDDF8FC)
+            RepinavBgMode.CYAN_DARK -> Color(0xFF062C36)
+            RepinavBgMode.WHITE -> Color.White
+          }
         } else {
           hud.themePreset.bg
         }
         val screenBorder = if (page == CydTouchPage.HUD && hud.layoutMode == HudLayoutMode.CLASSIC) {
-          Color(0xFF8CD3DE)
+          when (hud.repinavBg) {
+            RepinavBgMode.CYAN_LIGHT -> Color(0xFF8CD3DE)
+            RepinavBgMode.CYAN_DARK -> Color(0xFF17697C)
+            RepinavBgMode.WHITE -> Color(0xFFCBD5E1)
+          }
         } else {
           hud.themePreset.border
         }
@@ -281,12 +290,30 @@ private fun CydHudContent(
   onToggleLayout: () -> Unit,
   onOpenSettings: () -> Unit,
 ) {
-  val bgCyan = Color(0xFFE3F5F7)
-  val cardBg = Color(0xFFC8EDF2)
-  val cardBorder = Color(0xFF8CD3DE)
+  val (bgCyan, cardBg, cardBorder, inkDark, inkMuted) = when (hud.repinavBg) {
+    RepinavBgMode.CYAN_LIGHT -> arrayOf(
+      Color(0xFFDDF8FC),
+      Color(0xFFC5F0F6),
+      Color(0xFF8CD3DE),
+      Color(0xFF0D3B48),
+      Color(0xFF356270),
+    )
+    RepinavBgMode.CYAN_DARK -> arrayOf(
+      Color(0xFF062C36),
+      Color(0xFF0D4755),
+      Color(0xFF17697C),
+      Color(0xFFF0FDFF),
+      Color(0xFF8AD8E6),
+    )
+    RepinavBgMode.WHITE -> arrayOf(
+      Color.White,
+      Color(0xFFF1F5F9),
+      Color(0xFFCBD5E1),
+      Color(0xFF1E293B),
+      Color(0xFF5B6777),
+    )
+  }
   val greenBox = Color(0xFF0F8A4D)
-  val inkDark = Color(0xFF102A33)
-  val inkMuted = Color(0xFF3D616C)
   val crimson = Color(0xFFE11D48)
   val orange = Color(0xFFEA580C)
   val yellow = Color(0xFFFACC15)
@@ -619,7 +646,7 @@ private fun CydHudContent(
           fontFamily = BeVietnamProFont,
           fontWeight = FontWeight.Medium,
           fontSize = 10.5.sp,
-          color = Color(0xFF1E293B),
+          color = inkDark,
           maxLines = 1,
         )
       }
@@ -682,9 +709,9 @@ private fun ClassicBottomTurnCard(
 ) {
   val hasEta = hud.etaText.isNotBlank() && hud.etaText != "--:--" && hud.etaText != "00:00"
   val rightTime = if (hasEta) hud.etaText else hud.clockText
-  val rightRemain = hud.remainingText.takeIf { it.isNotBlank() && it != "--" }.orEmpty()
+  val rightRemain = hud.remainingText.takeIf { it.isNotBlank() && it != "--" }?.replace('.', ',').orEmpty()
   val street = hud.streetLabel.trim().ifBlank { "Sẵn sàng dẫn đường" }
-  val distText = if (hud.distanceValue > 0) "${hud.distanceValue} ${hud.distanceUnit}" else "--"
+  val distText = hud.formattedDistanceVi()
 
   Row(
     modifier = modifier
@@ -723,18 +750,18 @@ private fun ClassicBottomTurnCard(
       ) {
         Text(
           text = distText,
-          fontFamily = SpaceGroteskFont,
-          fontWeight = FontWeight.ExtraBold,
-          fontSize = 14.sp,
-          lineHeight = 16.sp,
+          fontFamily = BeVietnamProFont,
+          fontWeight = FontWeight.Bold,
+          fontSize = 12.5.sp,
+          lineHeight = 15.sp,
           color = inkDark,
           maxLines = 1,
         )
         Text(
           text = hud.maneuver.labelVi,
-          fontFamily = SpaceGroteskFont,
+          fontFamily = BeVietnamProFont,
           fontWeight = FontWeight.Medium,
-          fontSize = 11.5.sp,
+          fontSize = 11.sp,
           lineHeight = 14.sp,
           color = inkMuted,
           maxLines = 1,
@@ -744,7 +771,7 @@ private fun ClassicBottomTurnCard(
       Spacer(Modifier.height(1.dp))
       Text(
         text = street,
-        fontFamily = SpaceGroteskFont,
+        fontFamily = BeVietnamProFont,
         fontWeight = FontWeight.Bold,
         fontSize = 12.5.sp,
         lineHeight = 15.sp,

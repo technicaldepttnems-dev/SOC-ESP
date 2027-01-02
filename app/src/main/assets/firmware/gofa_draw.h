@@ -102,6 +102,102 @@ static inline void gofaDrawIconSprite(TFT_eSprite& spr, int id, int cx, int cy, 
     }
 }
 
+// Smooth bilinear anti-aliased icon renderer for large circular signs (e.g. Classic HUD 132px speed limit).
+// Eliminates stair-stepping on both the red border ring and interior digits while blending edges cleanly to bg.
+static inline void gofaDrawIconSpriteAA(TFT_eSprite& spr, int id, int cx, int cy, int d, uint16_t bg = 0xFFFF) {
+    if (id < 0 || id >= GOFA_ICON_COUNT || d <= 0) return;
+    int sprW = spr.width();
+    int sprH = spr.height();
+    int left = cx - d / 2;
+    int top = cy - d / 2;
+    int yStart = (top < 0) ? -top : 0;
+    int yEnd = (top + d > sprH) ? (sprH - top) : d;
+    if (yStart >= yEnd) return;
+    int xStart = (left < 0) ? -left : 0;
+    int xEnd = (left + d > sprW) ? (sprW - left) : d;
+    if (xStart >= xEnd) return;
+
+    const uint8_t* pix = GOFA_PIX[id];
+    const uint16_t* pal = GOFA_PAL[id];
+    const int bgR = (bg >> 11) & 0x1F;
+    const int bgG = (bg >> 5) & 0x3F;
+    const int bgB = bg & 0x1F;
+    const int maxD = (d < 160) ? d : 160;
+    const int srcSpan = (GOFA_ICON_SRC - 1) << 8;
+
+    uint8_t sx0Lut[160], sx1Lut[160];
+    uint16_t wxLut[160];
+    for (int x = xStart; x < xEnd && x < maxD; x++) {
+        int fx = (d > 1) ? (((x * 2 + 1) * srcSpan) / (d * 2)) : 0;
+        if (fx < 0) fx = 0;
+        if (fx > srcSpan) fx = srcSpan;
+        int sx0 = fx >> 8;
+        int sx1 = (sx0 + 1 < GOFA_ICON_SRC) ? (sx0 + 1) : (GOFA_ICON_SRC - 1);
+        sx0Lut[x] = (uint8_t)sx0;
+        sx1Lut[x] = (uint8_t)sx1;
+        wxLut[x] = (uint16_t)(fx & 0xFF);
+    }
+
+    auto readRGB = [&](int idx, int& rr, int& gg, int& bb, bool& opaque) {
+        uint8_t v = pgm_read_byte(&pix[idx >> 1]);
+        v = (idx & 1) ? (v & 0x0F) : (v >> 4);
+        if (v) {
+            uint16_t c = pgm_read_word(&pal[v]);
+            rr = (c >> 11) & 0x1F;
+            gg = (c >> 5) & 0x3F;
+            bb = c & 0x1F;
+            opaque = true;
+        } else {
+            rr = bgR;
+            gg = bgG;
+            bb = bgB;
+            opaque = false;
+        }
+    };
+
+    for (int y = yStart; y < yEnd; y++) {
+        int fy = (d > 1) ? (((y * 2 + 1) * srcSpan) / (d * 2)) : 0;
+        if (fy < 0) fy = 0;
+        if (fy > srcSpan) fy = srcSpan;
+        int sy0 = fy >> 8;
+        int sy1 = (sy0 + 1 < GOFA_ICON_SRC) ? (sy0 + 1) : (GOFA_ICON_SRC - 1);
+        int wy = fy & 0xFF;
+        int wyInv = 256 - wy;
+        int row0 = sy0 * GOFA_ICON_SRC;
+        int row1 = sy1 * GOFA_ICON_SRC;
+        int dy = top + y;
+
+        for (int x = xStart; x < xEnd && x < maxD; x++) {
+            int wx = wxLut[x];
+            int wxInv = 256 - wx;
+            int sx0 = sx0Lut[x];
+            int sx1 = sx1Lut[x];
+            int r00, g00, b00, r10, g10, b10, r01, g01, b01, r11, g11, b11;
+            bool o00, o10, o01, o11;
+            readRGB(row0 + sx0, r00, g00, b00, o00);
+            readRGB(row0 + sx1, r10, g10, b10, o10);
+            readRGB(row1 + sx0, r01, g01, b01, o01);
+            readRGB(row1 + sx1, r11, g11, b11, o11);
+            if (!o00 && !o10 && !o01 && !o11) continue;
+
+            int rt = r00 * wxInv + r10 * wx;
+            int rb = r01 * wxInv + r11 * wx;
+            int gt = g00 * wxInv + g10 * wx;
+            int gb = g01 * wxInv + g11 * wx;
+            int bt = b00 * wxInv + b10 * wx;
+            int bb = b01 * wxInv + b11 * wx;
+
+            int r = (rt * wyInv + rb * wy + 32768) >> 16;
+            int g = (gt * wyInv + gb * wy + 32768) >> 16;
+            int b = (bt * wyInv + bb * wy + 32768) >> 16;
+            if (r > 31) r = 31;
+            if (g > 63) g = 63;
+            if (b > 31) b = 31;
+            spr.drawPixel(left + x, dy, (uint16_t)((r << 11) | (g << 5) | b));
+        }
+    }
+}
+
 static inline uint16_t gofaAccentColor(int id) {
     if (id == 11) return GOFA_COL_BLUE;   // urban_start
     if (id == 10 || id == 12) return GOFA_COL_SLATE; // end_no_overtaking, urban_end

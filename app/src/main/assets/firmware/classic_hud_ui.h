@@ -39,6 +39,31 @@ public:
     static constexpr uint16_t COL_SIGN_RING  = 0xE129; // #E52548 speed sign ring
     static constexpr uint16_t COL_SIGN_TEXT  = 0x0841; // near-black digits
 
+    struct ClassicPalette {
+        uint16_t bg;
+        uint16_t cardBg;
+        uint16_t cardBd;
+        uint16_t ink;
+        uint16_t muted;
+        uint16_t dotHaloOk;
+        uint16_t dotHaloOff;
+    };
+
+    static ClassicPalette paletteFor(uint8_t mode) {
+        if (mode == 1) {
+            // Cyan nhat (#DDF8FC) — synced with REPINAV
+            return { 0xDFDF, 0xC79E, 0x8E9B, 0x09C9, 0x330E, 0xBFBA, 0xFE59 };
+        }
+        if (mode == 2) {
+            // Cyan dam (#062C36) — synced with REPINAV night cockpit
+            return { 0x0166, 0x0A2A, 0x134F, 0xF7FF, 0x8EDC, 0x0A6B, 0x48A4 };
+        }
+        // Trang (#FFFFFF) — default synced with REPINAV
+        return { 0xFFFF, 0xF7BE, 0xCE79, 0x1947, 0x5B2E, 0xBFBA, 0xFE59 };
+    }
+
+    ClassicPalette curPal            = paletteFor(0);
+    uint8_t       lastBgMode         = 255;
     bool          needsFullRedraw    = true;
     int32_t       lastSpdInt         = -999;
     uint16_t      lastLimit          = 65535;
@@ -48,6 +73,7 @@ public:
     uint8_t       lastManeuver       = 255;
     int32_t       lastDist           = -1;
     String        lastDistUnit       = "";
+    String        lastDistText       = "";
     String        lastStreetVn       = "";
     String        lastEtaClock       = "";
     String        lastClockTop       = "";
@@ -68,6 +94,7 @@ public:
 
     void invalidate() {
         needsFullRedraw = true;
+        lastBgMode = 255;
         lastSpdInt = -999;
         lastLimit = 65535;
         lastAlertLevel = 255;
@@ -76,6 +103,7 @@ public:
         lastManeuver = 255;
         lastDist = -1;
         lastDistUnit = "";
+        lastDistText = "";
         lastStreetVn = "";
         lastEtaClock = "";
         lastClockTop = "";
@@ -92,7 +120,9 @@ public:
         if (meters >= 1000) {
             char b[16];
             snprintf(b, sizeof(b), "%.1fkm", meters / 1000.0f);
-            return String(b);
+            String out(b);
+            out.replace('.', ',');
+            return out;
         }
         return String((long)meters) + "m";
     }
@@ -282,43 +312,44 @@ public:
         }
     }
 
-    static void drawSpeedLimitCircleSprite(TFT_eSprite& spr, int cx, int cy, int diam,
-                                           uint16_t speedLimit, int yOff) {
+    void drawSpeedLimitCircleSprite(TFT_eSprite& spr, int cx, int cy, int diam,
+                                    uint16_t speedLimit, int yOff) {
         int scy = cy - yOff;
         int r = diam / 2;
-        if (scy + r + 2 < 0 || scy - r - 2 > spr.height()) return;
+        if (scy + r + 2 < 0 || scy - r - 2 > (int)spr.height()) return;
 
         int iconId = (speedLimit > 0) ? gofaSpeedIcon(speedLimit) : -1;
         if (iconId >= 0) {
-            gofaDrawIconSprite(spr, iconId, cx, scy, diam, COL_BG);
+            // Smooth bilinear anti-aliased rendering with clean edge blend into curPal.bg
+            gofaDrawIconSpriteAA(spr, iconId, cx, scy, diam, curPal.bg);
             return;
         }
 
         // Crisp smooth vector fallback for non-standard or missing speed limits
-        spr.fillSmoothCircle(cx, scy, r, (speedLimit > 0) ? COL_SIGN_RING : COL_CARD_BD, COL_BG);
-        spr.fillSmoothCircle(cx, scy, max(6, r - 11), COL_WHITE, (speedLimit > 0) ? COL_SIGN_RING : COL_CARD_BD);
+        spr.fillSmoothCircle(cx, scy, r, (speedLimit > 0) ? COL_SIGN_RING : curPal.cardBd, curPal.bg);
+        spr.fillSmoothCircle(cx, scy, max(6, r - 11), COL_WHITE, (speedLimit > 0) ? COL_SIGN_RING : curPal.cardBd);
         char buf[10];
         if (speedLimit > 0) snprintf(buf, sizeof(buf), "%u", speedLimit);
         else snprintf(buf, sizeof(buf), "--");
         spr.setTextDatum(MC_DATUM);
-        spr.setTextColor((speedLimit > 0) ? COL_SIGN_TEXT : COL_MUTED);
+        spr.setTextColor((speedLimit > 0) ? COL_SIGN_TEXT : curPal.muted);
         spr.drawString(buf, cx, scy + 2, (speedLimit > 0 && speedLimit < 100 && r >= 52) ? 6 : 4);
     }
 
     void drawBottomTurnCard(TFT_eSprite& spr, int x, int y, int cw, int ch,
                             const HudData& data, int scrollPx, int yOff) {
         int sy = y - yOff;
-        if (sy + ch < 0 || sy > spr.height()) return;
+        if (sy + ch < 0 || sy > (int)spr.height()) return;
 
-        // Rounded icy-cyan card with soft border
-        spr.fillSmoothRoundRect(x, sy, cw, ch, 13, COL_CARD_BD, COL_BG);
-        spr.fillSmoothRoundRect(x + 1, sy + 1, cw - 2, ch - 2, 12, COL_CARD_BG, COL_CARD_BD);
+        // Rounded card synced to REPINAV palette
+        spr.fillSmoothRoundRect(x, sy, cw, ch, 13, curPal.cardBd, curPal.bg);
+        spr.fillSmoothRoundRect(x + 1, sy + 1, cw - 2, ch - 2, 12, curPal.cardBg, curPal.cardBd);
 
         // Rounded green maneuver square on left
         int boxSz = min(42, ch - 14);
         int bx = x + 9;
         int by = y + (ch - boxSz) / 2;
-        spr.fillSmoothRoundRect(bx, by - yOff, boxSz, boxSz, 10, COL_GREEN_BOX, COL_CARD_BG);
+        spr.fillSmoothRoundRect(bx, by - yOff, boxSz, boxSz, 10, COL_GREEN_BOX, curPal.cardBg);
         drawCurvedArrowSprite(spr, bx + boxSz / 2, by + boxSz / 2, boxSz / 2 - 7,
                               data.maneuver, COL_WHITE, COL_GREEN_BOX, yOff);
 
@@ -327,42 +358,42 @@ public:
         bool hasEta = (data.eta.length() > 0 && data.eta != "--:--" && data.eta != "00:00");
         String timeStr = hasEta ? data.eta : data.clockText;
         String remStr = (data.remain.length() > 0 && data.remain != "--") ? data.remain : "";
+        remStr.replace('.', ',');
 
         spr.setTextDatum(MR_DATUM);
-        spr.setTextColor(COL_INK);
+        spr.setTextColor(curPal.ink);
         spr.drawString(timeStr, rightX, y + ch / 2 - 11 - yOff, 2);
         if (remStr.length() > 0) {
-            spr.setTextColor(COL_MUTED);
+            spr.setTextColor(curPal.muted);
             spr.drawString(remStr, rightX, y + ch / 2 + 12 - yOff, 2);
         }
 
-        // Middle column: Distance + maneuver label (top) & Vietnamese street name (bottom)
+        // Middle column: Distance + maneuver label (same font & size as street name!) & Vietnamese street name
         int midX = bx + boxSz + 10;
         int rightColW = (timeStr.length() > 0 || remStr.length() > 0) ? 58 : 8;
         int midMaxX = x + cw - rightColW - 8;
 
-        char dBuf[24];
-        if (data.distValue > 0) {
-            snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
-        } else {
-            snprintf(dBuf, sizeof(dBuf), "--");
-        }
-        String dStr = String(dBuf);
+        String dStr = data.formattedDist();
         int dw = vnMeasureText(dStr) + 1;
-        vnDrawTextSprite(spr, midX, y + ch / 2 - 7, midX, midMaxX, dStr, COL_INK, COL_CARD_BG, yOff, true);
+        vnDrawTextSprite(spr, midX, y + ch / 2 - 7, midX, midMaxX, dStr, curPal.ink, curPal.cardBg, yOff, true);
         if (midX + dw + 7 < midMaxX) {
             String mLabel = String(maneuverLabelVi(data.maneuver));
-            vnDrawTextSprite(spr, midX + dw + 7, y + ch / 2 - 7, midX + dw + 6, midMaxX, mLabel, COL_MUTED, COL_CARD_BG, yOff, false);
+            vnDrawTextSprite(spr, midX + dw + 7, y + ch / 2 - 7, midX + dw + 6, midMaxX, mLabel, curPal.muted, curPal.cardBg, yOff, false);
         }
 
         String street = (data.streetVn.length() > 0) ? data.streetVn : data.street;
         if (street.length() == 0) street = "Sẵn sàng dẫn đường";
-        vnDrawTextSprite(spr, midX - scrollPx, y + ch / 2 + 16, midX, midMaxX, street, COL_INK, COL_CARD_BG, yOff, true);
+        vnDrawTextSprite(spr, midX - scrollPx, y + ch / 2 + 16, midX, midMaxX, street, curPal.ink, curPal.cardBg, yOff, true);
     }
 
     void render(TFT_eSPI& tft, TFT_eSprite& spr, int w, int h,
-                const HudData& data, float smoothSpeed) {
+                const HudData& data, float smoothSpeed, uint8_t bgMode = 0) {
         unsigned long now = millis();
+        bool bgChanged = (bgMode != lastBgMode);
+        if (bgChanged) {
+            curPal = paletteFor(bgMode);
+            needsFullRedraw = true;
+        }
         if (!needsFullRedraw && (now - lastPushMs < 36)) return; // ~27 FPS smooth cap
 
         bool landscape = (w > h);
@@ -414,6 +445,7 @@ public:
             data.maneuver != lastManeuver ||
             data.distValue != lastDist ||
             data.distUnit != lastDistUnit ||
+            data.distText != lastDistText ||
             street != lastStreetVn ||
             timeStr != lastEtaClock ||
             remStr != lastRemain ||
@@ -447,7 +479,7 @@ public:
             if (borderColor != 0) {
                 HudUiRenderer::drawOverspeedBorder(tft, w, h, 5, borderColor);
             } else {
-                HudUiRenderer::drawOverspeedBorder(tft, w, h, 5, COL_BG);
+                HudUiRenderer::drawOverspeedBorder(tft, w, h, 5, curPal.bg);
             }
             lastBorderColor = borderColor;
             lastPushMs = now;
@@ -492,23 +524,23 @@ public:
         int stripH = max(20, (int)spr.height());
         tft.setSwapBytes(false);
 
-        uint16_t speedCol = (alertLvl == 3) ? COL_CRIMSON : (alertLvl == 2) ? COL_ORANGE : COL_INK;
+        uint16_t speedCol = (alertLvl == 3) ? COL_CRIMSON : (alertLvl == 2) ? COL_ORANGE : curPal.ink;
         char sBuf[12];
         snprintf(sBuf, sizeof(sBuf), "%ld", (long)spdInt);
 
         for (int yOff = 0; yOff < h; yOff += stripH) {
             int curH = min(stripH, h - yOff);
-            spr.fillRect(0, 0, w, curH, COL_BG);
+            spr.fillRect(0, 0, w, curH, curPal.bg);
 
             // Top-left: GOFA connection status dot + current clock time
             int dotCx = 16, dotCy = 16;
             if (dotCy + 12 >= yOff && dotCy - 12 < yOff + curH) {
-                uint16_t haloCol = data.gofaConnected ? COL_DOT_OK_H : COL_DOT_OFF_H;
+                uint16_t haloCol = data.gofaConnected ? curPal.dotHaloOk : curPal.dotHaloOff;
                 uint16_t dotCol  = data.gofaConnected ? COL_DOT_OK   : COL_DOT_OFF;
-                spr.fillSmoothCircle(dotCx, dotCy - yOff, 7, haloCol, COL_BG);
+                spr.fillSmoothCircle(dotCx, dotCy - yOff, 7, haloCol, curPal.bg);
                 spr.fillSmoothCircle(dotCx, dotCy - yOff, 4, dotCol, haloCol);
                 if (data.clockText.length() > 0) {
-                    vnDrawTextSprite(spr, 29, dotCy + 4, 28, 92, data.clockText, COL_INK, COL_BG, yOff, false);
+                    vnDrawTextSprite(spr, 29, dotCy + 4, 28, 92, data.clockText, curPal.ink, curPal.bg, yOff, false);
                 }
             }
 
@@ -519,40 +551,40 @@ public:
                 spr.setTextDatum(MC_DATUM);
                 spr.setTextColor(speedCol);
                 spr.drawString(sBuf, lcx, 50 - yOff, (spdInt >= 100) ? 4 : 6);
-                spr.setTextColor(COL_MUTED);
+                spr.setTextColor(curPal.muted);
                 spr.drawString("KM/H", lcx, 81 - yOff, 2);
 
                 if (camCount == 1) {
                     int diam = 60;
                     int cy = 123;
-                    gofaDrawIconSprite(spr, camIds[0], lcx, cy - yOff, diam, COL_BG);
+                    gofaDrawIconSprite(spr, camIds[0], lcx, cy - yOff, diam, curPal.bg);
                     if (camDists[0] > 0) {
                         String cd = formatCompactDist(camDists[0]);
-                        drawCenteredVnSprite(spr, lcx, 166, cd, COL_CRIMSON, COL_BG, yOff, true);
+                        drawCenteredVnSprite(spr, lcx, 166, cd, COL_CRIMSON, curPal.bg, yOff, true);
                     }
                 } else if (camCount >= 2) {
                     const int cxs[2] = {27, 71};
                     for (int i = 0; i < 2; i++) {
-                        gofaDrawIconSprite(spr, camIds[i], cxs[i], 124 - yOff, 43, COL_BG);
+                        gofaDrawIconSprite(spr, camIds[i], cxs[i], 124 - yOff, 43, curPal.bg);
                         if (camDists[i] > 0) {
                             String cd = formatCompactDist(camDists[i]);
-                            drawCenteredVnSprite(spr, cxs[i], 161, cd, COL_CRIMSON, COL_BG, yOff, false);
+                            drawCenteredVnSprite(spr, cxs[i], 161, cd, COL_CRIMSON, curPal.bg, yOff, false);
                         }
                     }
                 }
 
-                // Center column: ENLARGED max speed-limit circle (132px) + status pill
+                // Center column: ENLARGED max speed-limit circle (132px, bilinear AA!) + status pill
                 int ccx = 160;
                 drawSpeedLimitCircleSprite(spr, ccx, 74, 132, data.speedLimit, yOff);
                 if (alertLvl > 0) {
                     const char* pillText = (alertLvl == 3) ? "QUÁ TỐC ĐỘ" : (alertLvl == 2) ? "SÁT TỐC ĐỘ" : "GẦN TỐC ĐỘ";
                     uint16_t pillBg = (alertLvl == 3) ? COL_CRIMSON : (alertLvl == 2) ? COL_ORANGE : COL_YELLOW;
-                    uint16_t pillFg = (alertLvl == 1) ? COL_INK : COL_WHITE;
+                    uint16_t pillFg = (alertLvl == 1) ? 0x1146 : COL_WHITE;
                     int pw = 108, ph = 22;
                     int px = ccx - pw / 2;
                     int py = 144;
                     if (py + ph >= yOff && py < yOff + curH) {
-                        spr.fillSmoothRoundRect(px, py - yOff, pw, ph, 7, pillBg, COL_BG);
+                        spr.fillSmoothRoundRect(px, py - yOff, pw, ph, 7, pillBg, curPal.bg);
                         drawCenteredVnSprite(spr, ccx, py + 15, String(pillText), pillFg, pillBg, yOff, true);
                     }
                 }
@@ -560,22 +592,22 @@ public:
                 // Right column: enlarged borderless stacked non-camera traffic signs
                 int rcx = 271;
                 if (sgnCount == 1) {
-                    gofaDrawIconSprite(spr, sgnIds[0], rcx, 84 - yOff, 78, COL_BG);
+                    gofaDrawIconSprite(spr, sgnIds[0], rcx, 84 - yOff, 78, curPal.bg);
                     if (sgnDists[0] > 0) {
-                        drawCenteredVnSprite(spr, rcx, 140, formatCompactDist(sgnDists[0]), COL_MUTED, COL_BG, yOff, true);
+                        drawCenteredVnSprite(spr, rcx, 140, formatCompactDist(sgnDists[0]), curPal.muted, curPal.bg, yOff, true);
                     }
                 } else if (sgnCount == 2) {
                     const int cys[2] = {42, 126};
                     for (int i = 0; i < 2; i++) {
-                        gofaDrawIconSprite(spr, sgnIds[i], rcx, cys[i] - yOff, 62, COL_BG);
+                        gofaDrawIconSprite(spr, sgnIds[i], rcx, cys[i] - yOff, 62, curPal.bg);
                         if (sgnDists[i] > 0) {
-                            drawCenteredVnSprite(spr, rcx, cys[i] + 43, formatCompactDist(sgnDists[i]), COL_MUTED, COL_BG, yOff, false);
+                            drawCenteredVnSprite(spr, rcx, cys[i] + 43, formatCompactDist(sgnDists[i]), curPal.muted, curPal.bg, yOff, false);
                         }
                     }
                 } else if (sgnCount >= 3) {
                     const int cys[3] = {34, 89, 144};
                     for (int i = 0; i < 3; i++) {
-                        gofaDrawIconSprite(spr, sgnIds[i], rcx, cys[i] - yOff, 51, COL_BG);
+                        gofaDrawIconSprite(spr, sgnIds[i], rcx, cys[i] - yOff, 51, curPal.bg);
                     }
                 }
 
@@ -588,9 +620,9 @@ public:
                 if (alertLvl > 0) {
                     const char* pillText = (alertLvl == 3) ? "QUÁ TỐC ĐỘ" : (alertLvl == 2) ? "SÁT TỐC ĐỘ" : "GẦN TỐC ĐỘ";
                     uint16_t pillBg = (alertLvl == 3) ? COL_CRIMSON : (alertLvl == 2) ? COL_ORANGE : COL_YELLOW;
-                    uint16_t pillFg = (alertLvl == 1) ? COL_INK : COL_WHITE;
+                    uint16_t pillFg = (alertLvl == 1) ? 0x1146 : COL_WHITE;
                     int pw = 108, ph = 22;
-                    spr.fillSmoothRoundRect(ccx - pw / 2, 158 - yOff, pw, ph, 7, pillBg, COL_BG);
+                    spr.fillSmoothRoundRect(ccx - pw / 2, 158 - yOff, pw, ph, 7, pillBg, curPal.bg);
                     drawCenteredVnSprite(spr, ccx, 173, String(pillText), pillFg, pillBg, yOff, true);
                 }
 
@@ -598,19 +630,19 @@ public:
                 spr.setTextDatum(MC_DATUM);
                 spr.setTextColor(speedCol);
                 spr.drawString(sBuf, 44, 206 - yOff, (spdInt >= 100) ? 4 : 6);
-                spr.setTextColor(COL_MUTED);
+                spr.setTextColor(curPal.muted);
                 spr.drawString("KM/H", 44, 237 - yOff, 2);
 
                 if (camCount >= 1) {
-                    gofaDrawIconSprite(spr, camIds[0], 118, 208 - yOff, 56, COL_BG);
+                    gofaDrawIconSprite(spr, camIds[0], 118, 208 - yOff, 56, curPal.bg);
                     if (camDists[0] > 0) {
-                        drawCenteredVnSprite(spr, 118, 245, formatCompactDist(camDists[0]), COL_CRIMSON, COL_BG, yOff, true);
+                        drawCenteredVnSprite(spr, 118, 245, formatCompactDist(camDists[0]), COL_CRIMSON, curPal.bg, yOff, true);
                     }
                 }
                 if (sgnCount >= 1) {
-                    gofaDrawIconSprite(spr, sgnIds[0], 190, 208 - yOff, 60, COL_BG);
+                    gofaDrawIconSprite(spr, sgnIds[0], 190, 208 - yOff, 60, curPal.bg);
                     if (sgnDists[0] > 0) {
-                        drawCenteredVnSprite(spr, 190, 245, formatCompactDist(sgnDists[0]), COL_MUTED, COL_BG, yOff, false);
+                        drawCenteredVnSprite(spr, 190, 245, formatCompactDist(sgnDists[0]), curPal.muted, curPal.bg, yOff, false);
                     }
                 }
 
@@ -636,6 +668,7 @@ public:
 
         // Save last rendered snapshot
         needsFullRedraw = false;
+        lastBgMode = bgMode;
         lastPushMs = now;
         lastSpdInt = spdInt;
         lastLimit = data.speedLimit;
@@ -646,6 +679,7 @@ public:
         lastManeuver = data.maneuver;
         lastDist = data.distValue;
         lastDistUnit = data.distUnit;
+        lastDistText = data.distText;
         lastStreetVn = street;
         lastEtaClock = timeStr;
         lastRemain = remStr;

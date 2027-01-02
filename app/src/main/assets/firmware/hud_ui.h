@@ -61,7 +61,16 @@ struct HudData {
     uint8_t  maneuver = 0;        // 0..9
     int32_t  distValue = 0;       // e.g. 450
     String   distUnit = "m";
+    String   distText = "";       // e.g. "1,7 km" or "450 m"
     float    distProgress = 0.0f; // 0..1
+
+    String formattedDist() const {
+        if (distText.length() > 0) return distText;
+        if (distValue > 0) {
+            return String((long)distValue) + " " + (distUnit.length() > 0 ? distUnit : "m");
+        }
+        return "--";
+    }
     float    speed = 0.0f;
     String   speedUnit = "km/h";
     uint16_t speedLimit = 60;     // Effective max allowed speed (capped for motorcycle mode)

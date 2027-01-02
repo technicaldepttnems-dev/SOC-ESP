@@ -248,6 +248,7 @@ data class HudState(
   val maneuver: ManeuverType = ManeuverType.STRAIGHT,
   val distanceValue: Int = 0,
   val distanceUnit: String = "m",
+  val distanceText: String = "",
   val distanceProgress: Float = 0f,
   val speedValue: Int = 0,
   val speedUnit: String = "km/h",
@@ -284,12 +285,19 @@ data class HudState(
 ) {
   fun isLandscape(): Boolean = (rotation == 1 || rotation == 3)
 
+  fun formattedDistanceVi(): String {
+    if (distanceText.isNotBlank()) return distanceText.replace('.', ',')
+    if (distanceValue <= 0) return "--"
+    return "$distanceValue $distanceUnit"
+  }
+
   fun toCompactJson(asciiStreet: String, streetUtf8: String = ""): String {
     return JSONObject().apply {
       put("t", "hud")
       put("m", maneuver.code)
       put("d", distanceValue)
       put("du", distanceUnit)
+      if (distanceText.isNotBlank()) put("dt", distanceText.replace('.', ','))
       put("dp", String.format(java.util.Locale.US, "%.2f", distanceProgress.coerceIn(0f, 1f)).toDouble())
       put("s", speedValue)
       put("u", speedUnit)
@@ -328,6 +336,7 @@ data class HudState(
       put("m", maneuver.code)
       put("d", distanceValue)
       put("du", distanceUnit)
+      if (distanceText.isNotBlank()) put("dt", distanceText.replace('.', ','))
       put("dp", String.format(java.util.Locale.US, "%.2f", distanceProgress.coerceIn(0f, 1f)).toDouble())
       put("h", String.format(java.util.Locale.US, "%.1f", headingDeg).toDouble())
       put("b", String.format(java.util.Locale.US, "%.1f", bearingDeg).toDouble())

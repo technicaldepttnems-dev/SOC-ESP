@@ -416,7 +416,7 @@ object HudRuntime {
               val km = distMeters / 1000f
               distVal = km.roundToInt()
               distUnit = "km"
-              remainText = String.format(Locale.US, "%.1f km", km)
+              remainText = String.format(Locale.US, "%.1f km", km).replace('.', ',')
             } else {
               distVal = distMeters.roundToInt()
               distUnit = "m"
@@ -434,6 +434,7 @@ object HudRuntime {
         } else {
           displaySpeed.roundToInt()
         }
+        val nextDistText = if (distVal > 0 && remainText != "--") remainText else _hudState.value.distanceText
         _hudState.update {
           it.copy(
             speedValue = effectiveSpeed,
@@ -442,6 +443,7 @@ object HudRuntime {
             bearingDeg = bearing,
             distanceValue = distVal,
             distanceUnit = distUnit,
+            distanceText = nextDistText,
             distanceProgress = progress,
             remainingText = remainText,
             etaText = etaText,
@@ -552,6 +554,11 @@ object HudRuntime {
         _hudState.update { current ->
           val nextDistVal = update.turnDistValue ?: current.distanceValue
           val nextDistUnit = update.turnDistUnit ?: current.distanceUnit
+          val nextDistText = update.turnDistText ?: if (update.turnDistValue != null && update.turnDistUnit != null) {
+            "${update.turnDistValue} ${update.turnDistUnit}"
+          } else {
+            current.distanceText
+          }
           val nextProgress = if (update.turnDistValue != null && update.turnDistUnit != null) {
             val distMeters = when (update.turnDistUnit) {
               "km" -> update.turnDistValue * 1000f
@@ -567,6 +574,7 @@ object HudRuntime {
             maneuver = update.maneuver ?: current.maneuver,
             distanceValue = nextDistVal,
             distanceUnit = nextDistUnit,
+            distanceText = nextDistText,
             distanceProgress = nextProgress,
             streetLabel = update.streetLabel?.takeIf { it.isNotBlank() } ?: current.streetLabel,
             etaText = update.etaText ?: current.etaText,
@@ -1551,12 +1559,16 @@ object HudRuntime {
     if (!initialized || otaBusy) return
     val dVal: Int
     val dUnit: String
+    val dText: String
     if (distMeters >= 1000) {
-      dVal = (distMeters / 1000.0).toInt().coerceAtLeast(1)
+      val km = distMeters / 1000.0
+      dVal = km.roundToInt().coerceAtLeast(1)
       dUnit = "km"
+      dText = String.format(java.util.Locale.US, "%.1f km", km).replace('.', ',')
     } else {
       dVal = distMeters.coerceAtLeast(0)
       dUnit = "m"
+      dText = "$dVal m"
     }
     val cleanVn = java.text.Normalizer.normalize(streetVn.trim(), java.text.Normalizer.Form.NFC).take(36)
     val ascii = GoogleMapsShareParser.toAsciiHud(cleanVn).take(28)
@@ -1571,6 +1583,7 @@ object HudRuntime {
       put("m", maneuver.code)
       put("d", dVal)
       put("du", dUnit)
+      put("dt", dText)
       put("dp", safeDp)
       put("st", ascii)
       put("sv", cleanVn)
@@ -1656,23 +1669,29 @@ object HudRuntime {
     _hudState.update { cur ->
       var nextDistVal = cur.distanceValue
       var nextDistUnit = cur.distanceUnit
+      var nextDistText = cur.distanceText
       if (distMeters != null) {
         if (stored.useImperialDist) {
           val miles = distMeters / 1609.34f
           if (miles >= 0.5f) {
             nextDistVal = (miles * 10f).roundToInt() / 10
             nextDistUnit = "mi"
+            nextDistText = String.format(Locale.US, "%.1f mi", miles).replace('.', ',')
           } else {
             nextDistVal = (distMeters * 3.28084f).roundToInt()
             nextDistUnit = "ft"
+            nextDistText = "$nextDistVal ft"
           }
         } else {
           if (distMeters >= 1000) {
-            nextDistVal = (distMeters / 1000.0).roundToInt().coerceAtLeast(1)
+            val km = distMeters / 1000.0
+            nextDistVal = km.roundToInt().coerceAtLeast(1)
             nextDistUnit = "km"
+            nextDistText = String.format(Locale.US, "%.1f km", km).replace('.', ',')
           } else {
             nextDistVal = distMeters.coerceAtLeast(0)
             nextDistUnit = "m"
+            nextDistText = "$nextDistVal m"
           }
         }
       }
@@ -1683,6 +1702,7 @@ object HudRuntime {
         maneuver = maneuver ?: cur.maneuver,
         distanceValue = nextDistVal,
         distanceUnit = nextDistUnit,
+        distanceText = nextDistText,
         distanceProgress = turnProgress?.coerceIn(0f, 1f) ?: cur.distanceProgress,
         streetLabel = streetVn?.takeIf { it.isNotBlank() } ?: cur.streetLabel,
         etaText = etaText?.takeIf { it.isNotBlank() } ?: cur.etaText,

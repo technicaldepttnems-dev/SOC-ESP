@@ -64,6 +64,7 @@ public:
     uint8_t  lastManeuver    = 255;
     int32_t  lastDist        = -1;
     String   lastDistUnit    = "";
+    String   lastDistText    = "";
     String   lastStreetVn    = "";
     int      streetScrollPx  = 0;
     unsigned long lastStreetScrollMs = 0;
@@ -97,6 +98,7 @@ public:
         lastClock = "";
         lastManeuver = 255;
         lastDist = -1;
+        lastDistText = "";
         lastStreetVn = "";
         streetScrollPx = 0;
         lastRoadSign = 255;
@@ -745,7 +747,7 @@ public:
         tft.fillRect(areaX, areaY, areaW, 40, curPal.bg);
 
         bool hasStreet = (data.streetVn.length() > 0);
-        bool hasDist = (data.distValue > 0);
+        bool hasDist = (data.distValue > 0 || data.distText.length() > 0);
         if (!hasDist && !hasStreet) {
             int hx = centerX - REPINAV_HINT_W / 2;
             int sx = centerX - REPINAV_SUB_W / 2;
@@ -756,15 +758,8 @@ public:
             return;
         }
 
-        // Classic HUD unified bottom layout: Top = bold distance + muted maneuver label; Bottom = scrolling street name
-        char dBuf[24];
-        if (hasDist) {
-            snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue,
-                     (data.distUnit.length() > 0 ? data.distUnit.c_str() : "m"));
-        } else {
-            snprintf(dBuf, sizeof(dBuf), "--");
-        }
-        String dStr = String(dBuf);
+        // Unified bottom layout: same font & size as street name (VN_FONT_13)
+        String dStr = data.formattedDist();
         int dw = vnMeasureText(dStr) + 1;
         int topBaseY = areaY + 14;
         vnDrawText(tft, clipX0, topBaseY, clipX0, clipX1, dStr, curPal.textMain, curPal.bg);
@@ -775,6 +770,7 @@ public:
         }
         if (hasStreet) {
             vnDrawText(tft, clipX0 - scrollPx, h - 12, clipX0, clipX1, data.streetVn, curPal.textMain, curPal.bg);
+            vnDrawText(tft, clipX0 - scrollPx + 1, h - 12, clipX0, clipX1, data.streetVn, curPal.textMain, curPal.bg);
         } else {
             String sub = "Đi theo lộ trình";
             vnDrawText(tft, clipX0, h - 12, clipX0, clipX1, sub, curPal.textMuted, curPal.bg);
@@ -1117,12 +1113,14 @@ public:
 
         if (activeNav != lastActiveNav || streetChanged || scrollDirty ||
             data.maneuver != lastManeuver ||
-            data.distValue != lastDist || data.distUnit != lastDistUnit) {
+            data.distValue != lastDist || data.distUnit != lastDistUnit ||
+            data.distText != lastDistText) {
             drawBottomText(tft, w, h, data, activeNav, clampedScroll);
             lastActiveNav = activeNav;
             lastManeuver = data.maneuver;
             lastDist = data.distValue;
             lastDistUnit = data.distUnit;
+            lastDistText = data.distText;
             lastStreetVn = data.streetVn;
         }
 

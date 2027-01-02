@@ -49,6 +49,39 @@ public:
     static constexpr uint16_t COL_RED          = 0xE105; // #E5222C overspeed red
     static constexpr uint16_t COL_INK          = 0x18E3;
 
+    struct MapPalette {
+        uint16_t bg;
+        uint16_t blockFill;
+        uint16_t blockEdge;
+        uint16_t roadCase;
+        uint16_t roadMinor;
+        uint16_t roadSec;
+        uint16_t roadMainC;
+        uint16_t roadMainBd;
+        uint16_t labelText;
+        uint16_t labelHalo;
+        uint16_t pillBg;
+        uint16_t pillBd;
+        uint16_t pillText;
+        uint16_t pillMuted;
+    };
+
+    static MapPalette paletteFor(uint8_t mode) {
+        if (mode == 1) {
+            // Light Cyan (#DDF8FC) — synced with REPINAV
+            return { 0xDFDF, 0xCF7E, 0x8E9B, 0x8D37, 0xBCEF, 0xFFFF, 0x0C96, 0x5B76, 0x09C9, 0xFFFF, 0xC79E, 0x8E9B, 0x09C9, 0x330E };
+        }
+        if (mode == 2) {
+            // Dark Cyan (#062C36) — synced with REPINAV night cockpit
+            return { 0x0166, 0x0A2A, 0x134F, 0x0A6B, 0x134F, 0x2416, 0x0C96, 0x134F, 0xF7FF, 0x0166, 0x0A2A, 0x134F, 0xF7FF, 0x8EDC };
+        }
+        // White (#FFFFFF) — default synced with REPINAV
+        return { 0xFFFF, 0xEF5C, 0xCE79, 0xB61A, 0xDEDB, 0xFFFF, 0x2E32, 0x8D37, 0x1947, 0xFFFF, 0xFFFF, 0xCE79, 0x1947, 0x5B2E };
+    }
+
+    MapPalette    curPal          = paletteFor(0);
+    uint8_t       lastBgMode      = 255;
+
     struct ProjSeg { int16_t x0, y0, x1, y1; uint8_t cls; };
     struct ProjPt  { int16_t x, y; };
     struct ProjLbl { int16_t x, y, tw; const char* text; };
@@ -57,6 +90,7 @@ public:
     uint8_t       lastManeuver    = 255;
     int32_t       lastDist        = -1;
     String        lastDistUnit    = "";
+    String        lastDistText    = "";
     String        lastStreetVn    = "";
     uint32_t      lastRoadSeq     = 0xFFFFFFFFUL;
     uint32_t      lastLabelSeq    = 0xFFFFFFFFUL;
@@ -88,9 +122,11 @@ public:
 
     void invalidate() {
         needsFullRedraw = true;
+        lastBgMode = 255;
         lastManeuver = 255;
         lastDist = -1;
         lastDistUnit = "";
+        lastDistText = "";
         lastStreetVn = "";
         streetScrollPx = 0;
         lastRoadSeq = 0xFFFFFFFFUL;
@@ -123,7 +159,9 @@ public:
         if (meters >= 1000) {
             char b[16];
             snprintf(b, sizeof(b), "%.1fkm", meters / 1000.0f);
-            return String(b);
+            String s(b);
+            s.replace('.', ',');
+            return s;
         }
         return String(meters) + "m";
     }
@@ -389,17 +427,18 @@ public:
     }
 
     // Classic HUD style 2-line bottom turn card: [green rounded square + white arrow] | dist + maneuver label / scrolling street name
-    void drawBottomTurnPill(TFT_eSPI& tft, int w, int h, int barH, const HudData& data, int scrollPx = 0) {
+    void drawBottomTurnPill(TFT_eSPI& tft, int w, int h, int barH, const HudData& data, int scrollPx = 0, uint8_t bgMode = 0) {
+        MapPalette pal = paletteFor(bgMode);
         int pillY = h - barH - 3;
-        tft.fillRect(0, pillY - 3, w, h - pillY + 3, COL_BG);
+        tft.fillRect(0, pillY - 3, w, h - pillY + 3, pal.bg);
         int bx = 8, by = pillY, bw = w - 16, bh = barH;
-        tft.fillSmoothRoundRect(bx, by, bw, bh, 11, COL_PILL_BD, COL_BG);
-        tft.fillSmoothRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 10, COL_PILL_BG, COL_PILL_BD);
+        tft.fillSmoothRoundRect(bx, by, bw, bh, 11, pal.pillBd, pal.bg);
+        tft.fillSmoothRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 10, pal.pillBg, pal.pillBd);
 
         int boxSz = min(34, bh - 10);
         int boxX = bx + 6;
         int boxY = by + (bh - boxSz) / 2;
-        tft.fillSmoothRoundRect(boxX, boxY, boxSz, boxSz, 8, COL_GREEN_BOX, COL_PILL_BG);
+        tft.fillSmoothRoundRect(boxX, boxY, boxSz, boxSz, 8, COL_GREEN_BOX, pal.pillBg);
         drawCurvedArrowTft(tft, boxX + boxSz / 2, boxY + boxSz / 2, boxSz / 2 - 5,
                            data.maneuver, COL_WHITE, COL_GREEN_BOX);
 
@@ -408,27 +447,21 @@ public:
         int topBaseY = by + bh / 2 - 5;
         int botBaseY = by + bh / 2 + 13;
 
-        char dBuf[24];
-        if (data.distValue > 0) {
-            snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue,
-                     (data.distUnit.length() > 0 ? data.distUnit.c_str() : "m"));
-        } else {
-            snprintf(dBuf, sizeof(dBuf), "--");
-        }
-        String dStr = String(dBuf);
+        String dStr = data.formattedDist();
         int dw = vnMeasureText(dStr) + 1;
-        // Crisp faux-bold distance
-        vnDrawText(tft, midX, topBaseY, midX, midMaxX, dStr, COL_PILL_TEXT, COL_PILL_BG);
-        vnDrawText(tft, midX + 1, topBaseY, midX, midMaxX, dStr, COL_PILL_TEXT, COL_PILL_BG);
+        // Same VN_FONT_13 font, size & bold weight as street name
+        vnDrawText(tft, midX, topBaseY, midX, midMaxX, dStr, pal.pillText, pal.pillBg);
+        vnDrawText(tft, midX + 1, topBaseY, midX, midMaxX, dStr, pal.pillText, pal.pillBg);
 
         if (midX + dw + 7 < midMaxX) {
             String mLabel = String(maneuverLabelVi(data.maneuver));
-            vnDrawText(tft, midX + dw + 7, topBaseY, midX + dw + 6, midMaxX, mLabel, COL_PILL_MUTED, COL_PILL_BG);
+            vnDrawText(tft, midX + dw + 7, topBaseY, midX + dw + 6, midMaxX, mLabel, pal.pillMuted, pal.pillBg);
         }
 
         String street = (data.streetVn.length() > 0) ? data.streetVn : data.street;
-        if (street.length() == 0) street = (data.distValue > 0) ? "Đi theo lộ trình" : "Chưa có lộ trình";
-        vnDrawText(tft, midX - scrollPx, botBaseY, midX, midMaxX, street, COL_PILL_TEXT, COL_PILL_BG);
+        if (street.length() == 0) street = (data.distValue > 0 || data.distText.length() > 0) ? "Đi theo lộ trình" : "Chưa có lộ trình";
+        vnDrawText(tft, midX - scrollPx, botBaseY, midX, midMaxX, street, pal.pillText, pal.pillBg);
+        vnDrawText(tft, midX - scrollPx + 1, botBaseY, midX, midMaxX, street, pal.pillText, pal.pillBg);
     }
 
     // Pre-projects roads, route points, and collision-free Vietnamese labels ONCE per frame
@@ -504,27 +537,27 @@ public:
     // Draws one horizontal strip [yOff .. yOff + spr.height()) using pre-projected frame geometry
     void drawBand(TFT_eSprite& spr, int w, int mapH, int yOff, const HudData& data, int32_t spdInt) {
         int bandH = spr.height();
-        spr.fillSprite(COL_BG);
+        spr.fillSprite(curPal.bg);
 
-        // 1. Light-mode GOFA Z17 street-level road network
+        // 1. REPINAV-synced GOFA Z17 street-level road network
         if (projRoadCount > 0) {
             for (uint8_t i = 0; i < projRoadCount; i++) {
                 const auto& s = projRoads[i];
                 float hw = (s.cls <= 1) ? 5.6f : ((s.cls == 2) ? 3.8f : ((s.cls == 3) ? 2.6f : 1.9f));
-                uint16_t casCol = (s.cls <= 1) ? COL_ROAD_MAIN_BD : COL_ROAD_CASE;
+                uint16_t casCol = (s.cls <= 1) ? curPal.roadMainBd : curPal.roadCase;
                 drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, hw + 1.2f, casCol, yOff);
             }
             for (uint8_t i = 0; i < projRoadCount; i++) {
                 const auto& s = projRoads[i];
                 if (s.cls <= 1) {
-                    drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 4.4f, COL_ROAD_MAIN_C, yOff);
+                    drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 4.4f, curPal.roadMainC, yOff);
                     drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 1.4f, COL_WHITE, yOff);
                 } else if (s.cls == 2) {
-                    drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 3.0f, COL_ROAD_SEC, yOff);
+                    drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 3.0f, curPal.roadSec, yOff);
                 } else if (s.cls == 3) {
-                    drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 1.9f, COL_ROAD_SEC, yOff);
+                    drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 1.9f, curPal.roadSec, yOff);
                 } else {
-                    drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 1.3f, COL_ROAD_MINOR, yOff);
+                    drawSmoothSeg(spr, s.x0, s.y0, s.x1, s.y1, 1.3f, curPal.roadMinor, yOff);
                 }
             }
         } else {
@@ -535,14 +568,14 @@ public:
                 int byTop = vehicleScreenY(mapH) - (row * gridStep - blockShift) - 52;
                 int dy = byTop - yOff;
                 if (dy + 42 >= 0 && dy <= bandH) {
-                    spr.fillRoundRect(w / 2 - 134, dy, 60, 42, 4, COL_BLOCK_FILL);
-                    spr.drawRoundRect(w / 2 - 134, dy, 60, 42, 4, COL_BLOCK_EDGE);
-                    spr.fillRoundRect(w / 2 - 58, dy, 42, 42, 4, COL_BLOCK_FILL);
-                    spr.drawRoundRect(w / 2 - 58, dy, 42, 42, 4, COL_BLOCK_EDGE);
-                    spr.fillRoundRect(w / 2 + 16, dy, 46, 42, 4, COL_BLOCK_FILL);
-                    spr.drawRoundRect(w / 2 + 16, dy, 46, 42, 4, COL_BLOCK_EDGE);
-                    spr.fillRoundRect(w / 2 + 78, dy, 58, 42, 4, COL_BLOCK_FILL);
-                    spr.drawRoundRect(w / 2 + 78, dy, 58, 42, 4, COL_BLOCK_EDGE);
+                    spr.fillRoundRect(w / 2 - 134, dy, 60, 42, 4, curPal.blockFill);
+                    spr.drawRoundRect(w / 2 - 134, dy, 60, 42, 4, curPal.blockEdge);
+                    spr.fillRoundRect(w / 2 - 58, dy, 42, 42, 4, curPal.blockFill);
+                    spr.drawRoundRect(w / 2 - 58, dy, 42, 42, 4, curPal.blockEdge);
+                    spr.fillRoundRect(w / 2 + 16, dy, 46, 42, 4, curPal.blockFill);
+                    spr.drawRoundRect(w / 2 + 16, dy, 46, 42, 4, curPal.blockEdge);
+                    spr.fillRoundRect(w / 2 + 78, dy, 58, 42, 4, curPal.blockFill);
+                    spr.drawRoundRect(w / 2 + 78, dy, 58, 42, 4, curPal.blockEdge);
                 }
             }
             for (int lane = -2; lane <= 2; lane++) {
@@ -550,26 +583,26 @@ public:
                 int x0, y0, x1, y1;
                 project2D(lane * 72.0f, -100.0f, w, mapH, x0, y0);
                 project2D(lane * 72.0f, 220.0f, w, mapH, x1, y1);
-                drawSmoothSeg(spr, x0, y0, x1, y1, 3.6f, COL_ROAD_CASE, yOff);
-                drawSmoothSeg(spr, x0, y0, x1, y1, 2.4f, (abs(lane) == 1) ? COL_ROAD_SEC : COL_ROAD_MINOR, yOff);
+                drawSmoothSeg(spr, x0, y0, x1, y1, 3.6f, curPal.roadCase, yOff);
+                drawSmoothSeg(spr, x0, y0, x1, y1, 2.4f, (abs(lane) == 1) ? curPal.roadSec : curPal.roadMinor, yOff);
             }
             for (int r = -1; r < 4; r++) {
                 float aheadM = r * 74.0f - fmodf(scrollPhase, 74.0f);
                 int x0, y0, x1, y1;
                 project2D(-210.0f, aheadM, w, mapH, x0, y0);
                 project2D(210.0f, aheadM, w, mapH, x1, y1);
-                drawSmoothSeg(spr, x0, y0, x1, y1, 3.8f, COL_ROAD_CASE, yOff);
-                drawSmoothSeg(spr, x0, y0, x1, y1, 2.6f, (r % 2 == 0) ? COL_ROAD_SEC : COL_ROAD_MINOR, yOff);
+                drawSmoothSeg(spr, x0, y0, x1, y1, 3.8f, curPal.roadCase, yOff);
+                drawSmoothSeg(spr, x0, y0, x1, y1, 2.6f, (r % 2 == 0) ? curPal.roadSec : curPal.roadMinor, yOff);
             }
             int ax0, ay0, ax1, ay1;
             project2D(0.0f, -100.0f, w, mapH, ax0, ay0);
             project2D(0.0f, 220.0f, w, mapH, ax1, ay1);
-            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 6.8f, COL_ROAD_MAIN_BD, yOff);
-            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 5.0f, COL_ROAD_MAIN_C, yOff);
+            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 6.8f, curPal.roadMainBd, yOff);
+            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 5.0f, curPal.roadMainC, yOff);
             drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 1.5f, COL_WHITE, yOff);
         }
 
-        // 2. Split Route Polyline: PASSED in GREY (Google Maps) + ACTIVE ahead in vivid BLUE (-15% slimmer!)
+        // 2. Split Route Polyline: PASSED in GREY (Google Maps) + ACTIVE ahead in vivid BLUE (-20% slimmer!)
         if (projPathCount >= 2) {
             uint8_t activeSplit = (data.miniPathZCount >= 2) ? data.miniPathZSplit : data.miniPathSplit;
             uint8_t split = min((uint8_t)(projPathCount - 1), activeSplit);
@@ -606,11 +639,11 @@ public:
             drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 1.0f, COL_ROUTE_SHN, yOff);
         }
 
-        // 3. Pre-filtered Vietnamese nearby street names (white halo, ZERO readPixel!)
+        // 3. Pre-filtered Vietnamese nearby street names (halo synced with bgMode, ZERO readPixel!)
         if (projLabelCount > 0) {
             for (uint8_t i = 0; i < projLabelCount; i++) {
                 const auto& lb = projLabels[i];
-                vnDrawTextHaloSprite(spr, lb.x, lb.y, lb.tw, yOff, lb.text, COL_LABEL_TEXT, COL_LABEL_HALO);
+                vnDrawTextHaloSprite(spr, lb.x, lb.y, lb.tw, yOff, lb.text, curPal.labelText, curPal.labelHalo);
             }
         } else {
             String st = (data.streetVn.length() > 0) ? data.streetVn : data.street;
@@ -618,7 +651,7 @@ public:
                 int lx, ly;
                 project2D(0.0f, 95.0f, w, mapH, lx, ly);
                 int tw = vnMeasureText(st);
-                vnDrawTextHaloSprite(spr, lx, ly, tw, yOff, st.c_str(), COL_LABEL_TEXT, COL_LABEL_HALO);
+                vnDrawTextHaloSprite(spr, lx, ly, tw, yOff, st.c_str(), curPal.labelText, curPal.labelHalo);
             }
         }
 
@@ -654,7 +687,7 @@ public:
                 int iconId = speedLimitToGofaIcon(data.speedLimit);
                 spr.fillCircle(lcx, lcy + 2, 33, 0xBDF7);
                 if (iconId >= 0) {
-                    gofaDrawIconSprite(spr, iconId, lcx, lcy, 66, COL_BG);
+                    gofaDrawIconSpriteAA(spr, iconId, lcx, lcy, 66, curPal.bg);
                 } else {
                     spr.fillCircle(lcx, lcy, 33, COL_RED);
                     spr.fillCircle(lcx, lcy, 25, COL_WHITE);
@@ -679,9 +712,9 @@ public:
         int spY = ((data.speedLimit > 0) ? 84 : 22) - yOff;
         int spW = 62, spH = 20, spX = 11;
         if (spY + spH >= 0 && spY <= bandH) {
-            uint16_t spBg = overSpd ? COL_RED : COL_PILL_BG;
-            uint16_t spBd = overSpd ? COL_WHITE : COL_PILL_BD;
-            uint16_t spFg = overSpd ? COL_WHITE : COL_PILL_TEXT;
+            uint16_t spBg = overSpd ? COL_RED : curPal.pillBg;
+            uint16_t spBd = overSpd ? COL_WHITE : curPal.pillBd;
+            uint16_t spFg = overSpd ? COL_WHITE : curPal.pillText;
             spr.fillRoundRect(spX, spY, spW, spH, 8, spBg);
             spr.drawRoundRect(spX, spY, spW, spH, 8, spBd);
             spr.setTextDatum(MC_DATUM);
@@ -712,7 +745,7 @@ public:
             int diam = 44;
             int cy = camBaseY;
             if (cy + diam / 2 - yOff >= -4 && cy - diam / 2 - yOff <= bandH + 4) {
-                gofaDrawIconSprite(spr, camIds[0], lcx, cy - yOff, diam, COL_BG);
+                gofaDrawIconSprite(spr, camIds[0], lcx, cy - yOff, diam, curPal.bg);
             }
             if (camDists[0] > 0) {
                 drawPillSprite(spr, lcx, cy + diam / 2 + 2, 48, 15, camDists[0], pillColorForGofa(camIds[0]), yOff);
@@ -723,7 +756,7 @@ public:
             int cy = camBaseY;
             for (int i = 0; i < 2; i++) {
                 if (cy + diam / 2 - yOff >= -4 && cy - diam / 2 - yOff <= bandH + 4) {
-                    gofaDrawIconSprite(spr, camIds[i], cxs[i], cy - yOff, diam, COL_BG);
+                    gofaDrawIconSprite(spr, camIds[i], cxs[i], cy - yOff, diam, curPal.bg);
                 }
                 if (camDists[i] > 0) {
                     drawPillSprite(spr, cxs[i], cy + diam / 2 + 2, 36, 14, camDists[i], pillColorForGofa(camIds[i]), yOff);
@@ -764,7 +797,7 @@ public:
             for (int i = 0; i < sgnCnt; i++) {
                 int cy = cyArr[i];
                 if (cy + diam / 2 - yOff >= -4 && cy - diam / 2 - yOff <= bandH + 4) {
-                    gofaDrawIconSprite(spr, sgnIds[i], rcx, cy - yOff, diam, COL_BG);
+                    gofaDrawIconSprite(spr, sgnIds[i], rcx, cy - yOff, diam, curPal.bg);
                 }
                 if (sgnDists[i] > 0) {
                     drawPillSprite(spr, rcx, cy + diam / 2 + 2, pillW, pillH, sgnDists[i], pillColorForGofa(sgnIds[i]), yOff);
@@ -773,7 +806,12 @@ public:
         }
     }
 
-    void render(TFT_eSPI& tft, TFT_eSprite& spr, int w, int h, const HudData& data, float smoothSpd) {
+    void render(TFT_eSPI& tft, TFT_eSprite& spr, int w, int h, const HudData& data, float smoothSpd, uint8_t bgMode = 0) {
+        if (bgMode != lastBgMode) {
+            curPal = paletteFor(bgMode);
+            lastBgMode = bgMode;
+            needsFullRedraw = true;
+        }
         int barH = 44;
         int mapH = h - barH - 6;
         if (mapH < 100) mapH = 100;
@@ -844,6 +882,7 @@ public:
             data.maneuver != lastManeuver ||
             data.distValue != lastDist ||
             data.distUnit != lastDistUnit ||
+            data.distText != lastDistText ||
             streetChanged ||
             scrollDirty;
 
@@ -855,7 +894,7 @@ public:
 
         if (doMapPush && spr.created()) {
             prepareFrame(w, mapH, data, drAheadM);
-            int stripH = spr.height();
+            int stripH = (int)spr.height();
             for (int yOff = 0; yOff < mapH; yOff += stripH) {
                 int drawH = min(stripH, mapH - yOff);
                 drawBand(spr, w, mapH, yOff, data, spdInt);
@@ -878,10 +917,11 @@ public:
         }
 
         if (barDirty) {
-            drawBottomTurnPill(tft, w, h, barH, data, clampedScroll);
+            drawBottomTurnPill(tft, w, h, barH, data, clampedScroll, bgMode);
             lastManeuver = data.maneuver;
             lastDist = data.distValue;
             lastDistUnit = data.distUnit;
+            lastDistText = data.distText;
             lastStreetVn = streetNow;
         }
 

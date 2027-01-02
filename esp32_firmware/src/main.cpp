@@ -443,16 +443,16 @@ void loop() {
                 tft.setSwapBytes(false);
                 if (modeChanged) {
                     ensureMapSprite16();
-                    tft.fillScreen(MapHudUiRenderer::COL_BG);
+                    tft.fillScreen(MapHudUiRenderer::paletteFor(settings.repinavBg).bg);
                     mapHudRenderer.invalidate();
                 } else if (!spr.created() || !sprIs16Bit || curSprW != screenW) {
                     ensureMapSprite16();
                     mapHudRenderer.invalidate();
                 }
                 if (spr.created()) {
-                    mapHudRenderer.render(tft, spr, screenW, screenH, hudData, hudRenderer.smoothSpeed);
+                    mapHudRenderer.render(tft, spr, screenW, screenH, hudData, hudRenderer.smoothSpeed, settings.repinavBg);
                 } else {
-                    mapHudRenderer.drawBottomTurnPill(tft, screenW, screenH, 44, hudData);
+                    mapHudRenderer.drawBottomTurnPill(tft, screenW, screenH, 44, hudData, 0, settings.repinavBg);
                 }
             } else if (settings.uiStyle == 1) {
                 if (modeChanged) repinavRenderer.invalidate();
@@ -462,14 +462,14 @@ void loop() {
                 tft.setSwapBytes(false);
                 if (modeChanged || themeChanged) {
                     ensureMapSprite16();
-                    tft.fillScreen(ClassicHudUiRenderer::COL_BG);
+                    tft.fillScreen(ClassicHudUiRenderer::paletteFor(settings.repinavBg).bg);
                     classicHudRenderer.invalidate();
                 } else if (!spr.created() || !sprIs16Bit || curSprW != screenW) {
                     ensureMapSprite16();
                     classicHudRenderer.invalidate();
                 }
                 if (spr.created()) {
-                    classicHudRenderer.render(tft, spr, screenW, screenH, hudData, hudRenderer.smoothSpeed);
+                    classicHudRenderer.render(tft, spr, screenW, screenH, hudData, hudRenderer.smoothSpeed, settings.repinavBg);
                 }
                 lastClassicTheme = settings.theme;
             }

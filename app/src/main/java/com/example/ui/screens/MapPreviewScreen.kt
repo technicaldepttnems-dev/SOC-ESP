@@ -28,12 +28,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AltRoute
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.LocationCity
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.SatelliteAlt
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tv
@@ -98,8 +100,10 @@ import com.example.ui.components.RouteStepsList
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.formatCompactDurationVi
+import com.example.ui.components.formatGoogleNavDistance
 import com.example.ui.components.resolveMapCameras
 import com.example.ui.components.resolveMapRightSigns
+import com.example.model.RepinavBgMode
 import com.example.ui.theme.JetBrainsMonoFont
 import com.example.ui.theme.SpaceGroteskFont
 import com.example.viewmodel.MainViewModel
@@ -133,12 +137,12 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   val scope = rememberCoroutineScope()
   val focusManager = LocalFocusManager.current
 
-  // Default directly to Offline 2.5D Vector mode!
-  var vector25dMode by remember { mutableStateOf(true) }
-  var fallbackLayer by remember { mutableStateOf(MapLayerMode.STREET) }
+  // Default directly to Satellite imagery with smooth pinch & button zoom (Z12..Z21)
+  var vector25dMode by remember { mutableStateOf(false) }
+  var fallbackLayer by remember { mutableStateOf(MapLayerMode.SATELLITE) }
   var headingUp by remember { mutableStateOf(true) }
   var espOverlayOn by remember { mutableStateOf(true) }
-  val zoom = 18
+  var zoom by remember { mutableStateOf(18) }
   var followVehicle by remember { mutableStateOf(true) }
 
   var vectorData by remember { mutableStateOf(VectorTileData()) }
@@ -214,23 +218,15 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   }
   LaunchedEffect(nav.focus25dToken) {
     if (nav.focus25dToken > 0) {
-      vector25dMode = true
       headingUp = true
     }
   }
   LaunchedEffect(gps.hasFix) {
-    if (gps.hasFix && !isSimulating) {
-      followVehicle = true
+    if (gps.hasFix && !isSimulating && followVehicle) {
       centerPoint = nav.vehiclePoint
     }
   }
-  LaunchedEffect(followVehicle, isSimulating) {
-    if (!followVehicle && !isSimulating) {
-      delay(6_000L)
-      followVehicle = true
-      centerPoint = nav.vehiclePoint
-    }
-  }
+  // Keep user's manual pan/zoom active while browsing & picking destinations (recenter via button or new route)
   LaunchedEffect(nav.vehiclePoint, followVehicle) {
     if (followVehicle) {
       centerPoint = nav.vehiclePoint
@@ -256,9 +252,10 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
     }
   }
 
-  // Fallback raster tiles (used smoothly when viewing 2D/Satellite OR while vector cell is still empty)
+  // Fallback raster tiles (cap satellite downloads at native Esri Z19; Z20/Z21 crop parent tiles crisply)
   val needRasterTiles = !vector25dMode || vectorData.isEmpty
-  val centerTileFrac = WebMercator.latLonToTileFrac(centerPoint.lat, centerPoint.lon, zoom)
+  val fetchZoom = zoom.coerceAtMost(19)
+  val centerTileFrac = WebMercator.latLonToTileFrac(centerPoint.lat, centerPoint.lon, fetchZoom)
   val tileRadiusX = remember(canvasSize.width, headingUp) {
     val mult = if (headingUp) 1.42 else 1.0
     val span = canvasSize.width.coerceAtLeast(320) * mult
@@ -269,28 +266,36 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
     val span = canvasSize.height.coerceAtLeast(240) * mult
     ceil(span / (2.0 * WebMercator.TILE_SIZE)).toInt().coerceIn(1, 3) + 1
   }
+  val fetchRadiusX = remember(tileRadiusX, zoom, fetchZoom) {
+    val div = 1 shl (zoom - fetchZoom)
+    ((tileRadiusX + div - 1) / div).coerceAtLeast(1)
+  }
+  val fetchRadiusY = remember(tileRadiusY, zoom, fetchZoom) {
+    val div = 1 shl (zoom - fetchZoom)
+    ((tileRadiusY + div - 1) / div).coerceAtLeast(1)
+  }
 
   LaunchedEffect(
     needRasterTiles,
     fallbackLayer,
-    zoom,
+    fetchZoom,
     floor(centerTileFrac.first).toInt(),
     floor(centerTileFrac.second).toInt(),
-    tileRadiusX,
-    tileRadiusY,
+    fetchRadiusX,
+    fetchRadiusY,
   ) {
     if (!needRasterTiles) return@LaunchedEffect
     val cx = floor(centerTileFrac.first).toInt()
     val cy = floor(centerTileFrac.second).toInt()
-    val maxIdx = (1 shl zoom) - 1
+    val maxIdx = (1 shl fetchZoom) - 1
     val keys = ArrayList<Pair<Int, TileKey>>()
-    for (dy in -tileRadiusY..tileRadiusY) {
+    for (dy in -fetchRadiusY..fetchRadiusY) {
       val ty = cy + dy
       if (ty < 0 || ty > maxIdx) continue
-      for (dx in -tileRadiusX..tileRadiusX) {
+      for (dx in -fetchRadiusX..fetchRadiusX) {
         val rawX = cx + dx
         val tx = ((rawX % (maxIdx + 1)) + (maxIdx + 1)) % (maxIdx + 1)
-        keys.add((dx * dx + dy * dy) to TileKey(fallbackLayer, zoom, tx, ty))
+        keys.add((dx * dx + dy * dy) to TileKey(fallbackLayer, fetchZoom, tx, ty))
       }
     }
     keys.sortBy { it.first }
@@ -350,12 +355,12 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
         ) {
           Column(modifier = Modifier.weight(1f)) {
             Text(
-              text = "Vector Offline 2D",
+              text = if (vector25dMode) "Vector Offline 2D" else "Bản đồ Vệ tinh",
               style = MaterialTheme.typography.headlineSmall,
               color = MaterialTheme.colorScheme.onBackground,
             )
             Text(
-              text = "Bản đồ Vector 2D rõ nét • Liên kết Google Maps & BLE REPINAV",
+              text = "Kéo & thu phóng 2 ngón • Chạm bản đồ để chọn điểm đến",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -496,8 +501,14 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 followVehicle = false
                 centerPoint = next
               },
+              onZoomChange = { nextZoom ->
+                zoom = nextZoom.coerceIn(12, 21)
+              },
               onTapGround = { tapped ->
                 val coordLabel = String.format(Locale.US, "%.4f, %.4f", tapped.lat, tapped.lon)
+                searchQuery = coordLabel
+                searchResults = emptyList()
+                searchError = null
                 viewModel.selectMapDestination(tapped, coordLabel, anchorToUserGps = true)
               },
             )
@@ -553,6 +564,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
 
               val barManeuver = routeProgress?.upcomingManeuver ?: hud.maneuver
               val barDistMeters = routeProgress?.distanceToTurnMeters ?: if (hud.distanceUnit.equals("km", ignoreCase = true)) hud.distanceValue * 1000 else hud.distanceValue
+              val barDistText = routeProgress?.distanceToTurnMeters?.let { formatGoogleNavDistance(it) } ?: hud.formattedDistanceVi()
               val barStreetText = routeProgress?.upcomingStreetVn ?: hud.streetLabel
 
               // Top-left: GOFA connection status dot + EXTRA-LARGE 78dp speed-limit sign + speed chip + REPINAV-style cameras
@@ -567,7 +579,12 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                 if (limitIconId >= 0) {
                   GofaVectorSign(id = limitIconId, size = 78.dp)
                 }
-                DarkCompactSpeedChip(speedKmh = displaySpeed, overSpeed = overSpeed, lightMode = true)
+                DarkCompactSpeedChip(
+                  speedKmh = displaySpeed,
+                  overSpeed = overSpeed,
+                  lightMode = hud.repinavBg != RepinavBgMode.CYAN_DARK,
+                  bgMode = hud.repinavBg,
+                )
                 if (effectiveCams.isNotEmpty()) {
                   Spacer(Modifier.height(2.dp))
                   RepinavMapLeftCameras(
@@ -589,14 +606,16 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                   .padding(end = 10.dp, top = 10.dp),
               )
 
-              // Bottom: sleek light rounded turn pill ("↱  814 m  Lê Lợi")
+              // Bottom: sleek rounded turn pill synced with REPINAV bg ("↱  1,7 km  Rẽ phải  Lê Lợi")
               DarkMapTurnBottomPill(
                 maneuver = barManeuver,
                 distanceMeters = barDistMeters,
+                distanceText = barDistText,
                 streetText = barStreetText,
                 onClose = if (isSimulating || pendingStartSim) { { viewModel.stopMapSimulation() } } else null,
                 compact = false,
-                lightMode = true,
+                lightMode = hud.repinavBg != RepinavBgMode.CYAN_DARK,
+                bgMode = hud.repinavBg,
                 modifier = Modifier
                   .align(Alignment.BottomCenter)
                   .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -685,14 +704,36 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               color = MaterialTheme.colorScheme.surfaceContainer,
               border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             ) {
-              Text(
-                text = "Z$zoom",
-                fontFamily = JetBrainsMonoFont,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-              )
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                  onClick = { zoom = (zoom - 1).coerceIn(12, 21) },
+                  enabled = zoom > 12,
+                  modifier = Modifier.testTag("map_zoom_out_btn"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Remove,
+                    contentDescription = "Thu nhỏ bản đồ",
+                  )
+                }
+                Text(
+                  text = "Z$zoom",
+                  fontFamily = JetBrainsMonoFont,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 13.sp,
+                  color = MaterialTheme.colorScheme.primary,
+                  modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                IconButton(
+                  onClick = { zoom = (zoom + 1).coerceIn(12, 21) },
+                  enabled = zoom < 21,
+                  modifier = Modifier.testTag("map_zoom_in_btn"),
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "Phóng to bản đồ",
+                  )
+                }
+              }
             }
             IconButton(
               onClick = {
@@ -749,7 +790,6 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
               onClick = {
                 followVehicle = true
                 if (!isSimulating) {
-                  vector25dMode = true
                   headingUp = true
                 }
                 viewModel.toggleMapSimulation()

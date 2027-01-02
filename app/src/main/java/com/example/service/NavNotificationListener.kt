@@ -28,6 +28,7 @@ data class ParsedNavUpdate(
   val maneuver: ManeuverType? = null,
   val turnDistValue: Int? = null,
   val turnDistUnit: String? = null,
+  val turnDistText: String? = null,
   val streetLabel: String? = null,
   val etaText: String? = null,
   val remainText: String? = null,
@@ -259,20 +260,32 @@ object NavNotificationParser {
     // Search distance in title first, then text (Unicode NBSP/NNBSP already normalized to ASCII space)
     var distVal: Int? = null
     var distUnit: String? = null
+    var distText: String? = null
     for (candidate in listOf(title, text)) {
       if (candidate.isBlank()) continue
       val dm = DIST_PATTERN.matcher(candidate)
       if (dm.find()) {
-        val numStr = dm.group(1)?.replace(',', '.')
+        val rawNum = dm.group(1)
+        val numStr = rawNum?.replace(',', '.')
         val num = numStr?.toFloatOrNull()
         val unit = dm.group(2)?.lowercase(Locale.ROOT) ?: "m"
         if (num != null) {
           if (unit == "km" && num < 1.0f) {
             distVal = (num * 1000f).toInt().coerceAtLeast(1)
             distUnit = "m"
-          } else {
-            distVal = if (unit == "km" || unit == "mi") num.toInt().coerceAtLeast(1) else num.toInt()
+            distText = "$distVal m"
+          } else if (unit == "km" || unit == "mi") {
+            distVal = Math.round(num).coerceAtLeast(1)
             distUnit = unit
+            distText = if (rawNum != null && (rawNum.contains(',') || rawNum.contains('.'))) {
+              String.format(Locale.US, "%.1f %s", num, unit).replace('.', ',')
+            } else {
+              "$distVal $unit"
+            }
+          } else {
+            distVal = num.toInt()
+            distUnit = unit
+            distText = "$distVal $unit"
           }
           break
         }
@@ -288,7 +301,7 @@ object NavNotificationParser {
     var remain: String? = null
     val remMatcher = DIST_PATTERN.matcher(subText)
     if (remMatcher.find()) {
-      remain = remMatcher.group(0)
+      remain = remMatcher.group(0)?.replace('.', ',')
     }
 
     val cleanStreet = extractStreetName(title, text)
@@ -302,6 +315,7 @@ object NavNotificationParser {
       maneuver = maneuver,
       turnDistValue = distVal,
       turnDistUnit = distUnit,
+      turnDistText = distText,
       streetLabel = cleanStreet,
       etaText = eta,
       remainText = remain,
@@ -361,14 +375,31 @@ object NavNotificationParser {
     var signDist: Int? = null
     var turnDistVal: Int? = null
     var turnDistUnit: String? = null
+    var turnDistText: String? = null
     val dm = DIST_PATTERN.matcher(folded)
     if (dm.find()) {
-      val n = dm.group(1)?.replace(',', '.')?.toFloatOrNull()
+      val rawNum = dm.group(1)
+      val n = rawNum?.replace(',', '.')?.toFloatOrNull()
       val u = dm.group(2)?.lowercase(Locale.ROOT) ?: "m"
       if (n != null) {
         signDist = if (u == "km") (n * 1000f).toInt() else n.toInt()
-        turnDistVal = if (u == "km" || u == "mi") n.toInt().coerceAtLeast(1) else n.toInt()
-        turnDistUnit = u
+        if (u == "km" && n < 1.0f) {
+          turnDistVal = (n * 1000f).toInt().coerceAtLeast(1)
+          turnDistUnit = "m"
+          turnDistText = "$turnDistVal m"
+        } else if (u == "km" || u == "mi") {
+          turnDistVal = Math.round(n).coerceAtLeast(1)
+          turnDistUnit = u
+          turnDistText = if (rawNum != null && (rawNum.contains(',') || rawNum.contains('.'))) {
+            String.format(Locale.US, "%.1f %s", n, u).replace('.', ',')
+          } else {
+            "$turnDistVal $u"
+          }
+        } else {
+          turnDistVal = n.toInt()
+          turnDistUnit = u
+          turnDistText = "$turnDistVal $u"
+        }
       }
     }
 
@@ -386,6 +417,7 @@ object NavNotificationParser {
       maneuver = maneuver,
       turnDistValue = if (maneuver != null) turnDistVal else null,
       turnDistUnit = if (maneuver != null) turnDistUnit else null,
+      turnDistText = if (maneuver != null) turnDistText else null,
       speedLimit = speedLimit,
       roadSign = roadSign,
       signDistMeters = if (roadSign != null) signDist else null,

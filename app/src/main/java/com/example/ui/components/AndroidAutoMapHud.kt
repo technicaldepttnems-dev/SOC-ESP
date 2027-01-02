@@ -50,6 +50,7 @@ import com.example.model.GofaIcons
 import com.example.model.GofaSimBadge
 import com.example.model.HudState
 import com.example.model.ManeuverType
+import com.example.model.RepinavBgMode
 import com.example.model.RoadSignType
 import com.example.model.VehicleMode
 import com.example.ui.theme.BeVietnamProFont
@@ -216,18 +217,55 @@ fun DarkMapTurnBottomPill(
   maneuver: ManeuverType,
   distanceMeters: Int,
   streetText: String,
+  distanceText: String = "",
   onClose: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
   compact: Boolean = false,
   lightMode: Boolean = false,
+  bgMode: RepinavBgMode? = null,
 ) {
-  val bg = if (lightMode) Color(0xFAFFFFFF) else Color(0xEB0B1526)
-  val borderCol = if (lightMode) Color(0xFFB4C5CC) else Color(0xFF2A5B85)
+  val bg = when {
+    bgMode == RepinavBgMode.CYAN_LIGHT -> Color(0xFAC5F0F6)
+    bgMode == RepinavBgMode.CYAN_DARK -> Color(0xFA0D4755)
+    bgMode == RepinavBgMode.WHITE || lightMode -> Color(0xFAFFFFFF)
+    else -> Color(0xEB0B1526)
+  }
+  val borderCol = when {
+    bgMode == RepinavBgMode.CYAN_LIGHT -> Color(0xFF8CD3DE)
+    bgMode == RepinavBgMode.CYAN_DARK -> Color(0xFF17697C)
+    bgMode == RepinavBgMode.WHITE || lightMode -> Color(0xFFCBD5E1)
+    else -> Color(0xFF2A5B85)
+  }
   val greenBox = Color(0xFF0F8A4D)
-  val distCol = if (lightMode) Color(0xFF102A33) else Color.White
-  val labelCol = if (lightMode) Color(0xFF3D616C) else Color(0xFF9AC0E0)
-  val streetCol = if (lightMode) Color(0xFF102A33) else Color(0xFFDDECF8)
-  val closeCol = if (lightMode) Color(0xFF64748B) else Color(0xFF94A3B8)
+  val distCol = when {
+    bgMode == RepinavBgMode.CYAN_LIGHT -> Color(0xFF0D3B48)
+    bgMode == RepinavBgMode.CYAN_DARK -> Color(0xFFF0FDFF)
+    bgMode == RepinavBgMode.WHITE || lightMode -> Color(0xFF1E293B)
+    else -> Color.White
+  }
+  val labelCol = when {
+    bgMode == RepinavBgMode.CYAN_LIGHT -> Color(0xFF356270)
+    bgMode == RepinavBgMode.CYAN_DARK -> Color(0xFF8AD8E6)
+    bgMode == RepinavBgMode.WHITE || lightMode -> Color(0xFF5B6777)
+    else -> Color(0xFF9AC0E0)
+  }
+  val streetCol = when {
+    bgMode == RepinavBgMode.CYAN_LIGHT -> Color(0xFF0D3B48)
+    bgMode == RepinavBgMode.CYAN_DARK -> Color(0xFFF0FDFF)
+    bgMode == RepinavBgMode.WHITE || lightMode -> Color(0xFF1E293B)
+    else -> Color(0xFFDDECF8)
+  }
+  val closeCol = when {
+    bgMode == RepinavBgMode.CYAN_DARK -> Color(0xFF8AD8E6)
+    bgMode != null || lightMode -> Color(0xFF64748B)
+    else -> Color(0xFF94A3B8)
+  }
+  val shownDist = when {
+    distanceText.isNotBlank() && distanceText != "--" -> distanceText.replace('.', ',')
+    distanceMeters > 0 -> formatGoogleNavDistance(distanceMeters)
+    else -> "--"
+  }
+  val navTextSize = if (compact) 11.5.sp else 13.sp
 
   Surface(
     shape = RoundedCornerShape(if (compact) 11.dp else 14.dp),
@@ -270,16 +308,17 @@ fun DarkMapTurnBottomPill(
           horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 6.dp),
         ) {
           Text(
-            text = if (distanceMeters > 0) formatGoogleNavDistance(distanceMeters) else "--",
+            text = shownDist,
             color = distCol,
-            fontFamily = SpaceGroteskFont,
-            fontWeight = FontWeight.ExtraBold,
-            fontSize = if (compact) 12.5.sp else 14.sp,
+            fontFamily = BeVietnamProFont,
+            fontWeight = FontWeight.Bold,
+            fontSize = navTextSize,
             maxLines = 1,
           )
           Text(
             text = maneuver.labelVi,
             color = labelCol,
+            fontFamily = BeVietnamProFont,
             fontWeight = FontWeight.Medium,
             fontSize = if (compact) 10.5.sp else 12.sp,
             maxLines = 1,
@@ -289,8 +328,9 @@ fun DarkMapTurnBottomPill(
         Text(
           text = streetText.ifBlank { "Đang chờ lộ trình..." },
           color = streetCol,
+          fontFamily = BeVietnamProFont,
           fontWeight = FontWeight.Bold,
-          fontSize = if (compact) 11.5.sp else 13.sp,
+          fontSize = navTextSize,
           maxLines = 1,
           modifier = Modifier
             .fillMaxWidth()
@@ -373,21 +413,32 @@ fun DarkCompactSpeedChip(
   overSpeed: Boolean,
   modifier: Modifier = Modifier,
   lightMode: Boolean = false,
+  bgMode: RepinavBgMode? = null,
 ) {
   val bg = when {
     overSpeed -> Color(0xE6DC2626)
-    lightMode -> Color(0xF7FFFFFF)
+    bgMode == RepinavBgMode.CYAN_LIGHT -> Color(0xF5C5F0F6)
+    bgMode == RepinavBgMode.CYAN_DARK -> Color(0xE60D4755)
+    bgMode == RepinavBgMode.WHITE || lightMode -> Color(0xF7FFFFFF)
     else -> Color(0xE60B1526)
   }
   val borderCol = when {
     overSpeed -> Color(0xFFFCA5A5)
-    lightMode -> Color(0xFFB4C5CC)
+    bgMode == RepinavBgMode.CYAN_LIGHT -> Color(0xFF8CD3DE)
+    bgMode == RepinavBgMode.CYAN_DARK -> Color(0xFF17697C)
+    bgMode == RepinavBgMode.WHITE || lightMode -> Color(0xFFCBD5E1)
     else -> Color(0xFF2A5B85)
   }
-  val valCol = if (overSpeed || !lightMode) Color.White else Color(0xFF141D1D)
+  val valCol = when {
+    overSpeed || bgMode == RepinavBgMode.CYAN_DARK || (!lightMode && bgMode == null) -> Color.White
+    bgMode == RepinavBgMode.CYAN_LIGHT -> Color(0xFF0D3B48)
+    else -> Color(0xFF1E293B)
+  }
   val unitCol = when {
     overSpeed -> Color(0xFFFFE4E6)
-    lightMode -> Color(0xFF475569)
+    bgMode == RepinavBgMode.CYAN_DARK -> Color(0xFF8AD8E6)
+    bgMode == RepinavBgMode.CYAN_LIGHT -> Color(0xFF356270)
+    bgMode == RepinavBgMode.WHITE || lightMode -> Color(0xFF475569)
     else -> Color(0xFF93C5FD)
   }
   Surface(
@@ -597,20 +648,49 @@ fun MapHudPreviewContent(
   val effectiveCams = resolveMapCameras(hud)
   val effectiveRightSigns = resolveMapRightSigns(hud)
 
+  val mapBg = when (hud.repinavBg) {
+    RepinavBgMode.CYAN_LIGHT -> Color(0xFFDDF8FC)
+    RepinavBgMode.CYAN_DARK -> Color(0xFF062C36)
+    RepinavBgMode.WHITE -> Color.White
+  }
+  val blockFill = when (hud.repinavBg) {
+    RepinavBgMode.CYAN_LIGHT -> Color(0xFFC5F0F6)
+    RepinavBgMode.CYAN_DARK -> Color(0xFF0D4755)
+    RepinavBgMode.WHITE -> Color(0xFFEDEBE8)
+  }
+  val blockEdge = when (hud.repinavBg) {
+    RepinavBgMode.CYAN_LIGHT -> Color(0xFF8CD3DE)
+    RepinavBgMode.CYAN_DARK -> Color(0xFF17697C)
+    RepinavBgMode.WHITE -> Color(0xFFCBD5E1)
+  }
+  val roadCase = when (hud.repinavBg) {
+    RepinavBgMode.CYAN_LIGHT -> Color(0xFF88A9BE)
+    RepinavBgMode.CYAN_DARK -> Color(0xFF0E4D5C)
+    RepinavBgMode.WHITE -> Color(0xFFB4C0D0)
+  }
+  val roadMinor = when (hud.repinavBg) {
+    RepinavBgMode.CYAN_LIGHT -> Color(0xFFB2DFEA)
+    RepinavBgMode.CYAN_DARK -> Color(0xFF17697C)
+    RepinavBgMode.WHITE -> Color(0xFFDFE4EB)
+  }
+  val roadSec = if (hud.repinavBg == RepinavBgMode.CYAN_DARK) Color(0xFF216D80) else Color.White
+  val roadMainCase = if (hud.repinavBg == RepinavBgMode.CYAN_DARK) Color(0xFF17697C) else Color(0xFF8DA6BD)
+  val roadMainCore = if (hud.repinavBg == RepinavBgMode.CYAN_LIGHT) Color(0xFF0891B2) else Color(0xFF2BC696)
+  val labelText = if (hud.repinavBg == RepinavBgMode.CYAN_DARK) Color(0xFFF0FDFF) else Color(0xFF1A242D)
+  val labelHalo = if (hud.repinavBg == RepinavBgMode.CYAN_DARK) Color(0xCC062C36) else Color(0xCCFFFFFF)
+
   Box(
     modifier = Modifier
       .fillMaxSize()
-      .background(Color(0xFFEDEBE8)),
+      .background(mapBg),
   ) {
     // Zoomed-out flat 2D GOFA light vector map matching ESP32 map_hud_ui.h
     Canvas(modifier = Modifier.fillMaxSize()) {
       val w = size.width
       val h = size.height
-      drawRect(color = Color(0xFFEDEBE8), size = size)
+      drawRect(color = mapBg, size = size)
 
-      // Subtle flat light-beige city block footprints
-      val blockFill = Color(0xFFE4DED5)
-      val blockEdge = Color(0xFFD6CFC5)
+      // Subtle flat city block footprints synced to REPINAV bg
       listOf(
         Pair(Offset(w * 0.03f, h * 0.12f), Size(w * 0.21f, h * 0.22f)),
         Pair(Offset(w * 0.29f, h * 0.08f), Size(w * 0.16f, h * 0.26f)),
@@ -624,10 +704,7 @@ fun MapHudPreviewContent(
         drawRoundRect(blockEdge, tl, sz, CornerRadius(6f, 6f), style = Stroke(width = 1f))
       }
 
-      // Crisp slate/white streets + GOFA emerald-mint central arterial stripe
-      val roadCase = Color(0xFFA8B4C4)
-      val roadMinor = Color(0xFFB4C0D0)
-      val roadSec = Color(0xFFFFFFFF)
+      // Crisp streets + arterial stripe synced to REPINAV bg
       fun road(a: Offset, b: Offset, width: Float, fill: Color = roadSec, casing: Color = roadCase) {
         drawLine(casing, a, b, strokeWidth = width + 2.6f, cap = StrokeCap.Round)
         drawLine(fill, a, b, strokeWidth = width, cap = StrokeCap.Round)
@@ -638,9 +715,9 @@ fun MapHudPreviewContent(
       road(Offset(0f, h * 0.39f), Offset(w, h * 0.39f), 8f, roadSec)
       road(Offset(0f, h * 0.74f), Offset(w, h * 0.74f), 6f, roadMinor)
       road(Offset(w * 0.04f, h * 0.18f), Offset(w * 0.50f, h * 0.39f), 4.5f, roadMinor)
-      // Main GOFA emerald-mint avenue
-      drawLine(Color(0xFF8DA6BD), Offset(w * 0.50f, 0f), Offset(w * 0.50f, h), strokeWidth = 15f, cap = StrokeCap.Round)
-      drawLine(Color(0xFF2BC696), Offset(w * 0.50f, 0f), Offset(w * 0.50f, h), strokeWidth = 10.5f, cap = StrokeCap.Round)
+      // Main arterial avenue
+      drawLine(roadMainCase, Offset(w * 0.50f, 0f), Offset(w * 0.50f, h), strokeWidth = 15f, cap = StrokeCap.Round)
+      drawLine(roadMainCore, Offset(w * 0.50f, 0f), Offset(w * 0.50f, h), strokeWidth = 10.5f, cap = StrokeCap.Round)
       drawLine(Color.White, Offset(w * 0.50f, 0f), Offset(w * 0.50f, h), strokeWidth = 2.4f, cap = StrokeCap.Round)
 
       // Split Route Polyline: passed tail in GREY (Google Maps style) + active route ahead in vivid BLUE
@@ -703,22 +780,22 @@ fun MapHudPreviewContent(
       text = "Nguyễn Bá Phát",
       fontSize = 8.5.sp,
       fontWeight = FontWeight.Bold,
-      color = Color(0xFF1A242D),
+      color = labelText,
       modifier = Modifier
         .align(Alignment.TopCenter)
         .padding(top = 62.dp, start = 18.dp)
-        .background(Color(0xCCFFFFFF), RoundedCornerShape(4.dp))
+        .background(labelHalo, RoundedCornerShape(4.dp))
         .padding(horizontal = 3.dp, vertical = 1.dp),
     )
     Text(
       text = "Tự Đức",
       fontSize = 8.sp,
       fontWeight = FontWeight.Bold,
-      color = Color(0xFF1A242D),
+      color = labelText,
       modifier = Modifier
         .align(Alignment.CenterStart)
         .padding(start = 18.dp, top = 46.dp)
-        .background(Color(0xCCFFFFFF), RoundedCornerShape(4.dp))
+        .background(labelHalo, RoundedCornerShape(4.dp))
         .padding(horizontal = 3.dp, vertical = 1.dp),
     )
 
@@ -735,7 +812,12 @@ fun MapHudPreviewContent(
       if (limitIconId >= 0) {
         GofaVectorSign(id = limitIconId, size = 66.dp)
       }
-      DarkCompactSpeedChip(speedKmh = hud.speedValue, overSpeed = overSpeed, lightMode = true)
+      DarkCompactSpeedChip(
+        speedKmh = hud.speedValue,
+        overSpeed = overSpeed,
+        lightMode = hud.repinavBg != RepinavBgMode.CYAN_DARK,
+        bgMode = hud.repinavBg,
+      )
       if (effectiveCams.isNotEmpty()) {
         Spacer(Modifier.height(1.dp))
         RepinavMapLeftCameras(
@@ -757,14 +839,16 @@ fun MapHudPreviewContent(
         .padding(end = 8.dp, top = 8.dp),
     )
 
-    // Bottom: sleek light rounded turn pill ("↱  814 m  Lê Lợi")
+    // Bottom: sleek rounded turn pill synced with REPINAV bg ("↱  1,7 km  Rẽ phải  Lê Lợi")
     DarkMapTurnBottomPill(
       maneuver = hud.maneuver,
       distanceMeters = distMeters,
+      distanceText = hud.formattedDistanceVi(),
       streetText = hud.streetLabel,
       onClose = onExitMap,
       compact = true,
-      lightMode = true,
+      lightMode = hud.repinavBg != RepinavBgMode.CYAN_DARK,
+      bgMode = hud.repinavBg,
       modifier = Modifier
         .align(Alignment.BottomCenter)
         .padding(horizontal = 8.dp, vertical = 6.dp),

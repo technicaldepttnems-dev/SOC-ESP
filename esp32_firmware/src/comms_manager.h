@@ -675,6 +675,7 @@ public:
                     hud->maneuver = 0;
                     hud->distValue = 0;
                     hud->distUnit = "m";
+                    hud->distText = "";
                     hud->distProgress = 0.0f;
                     hud->street = "";
                     hud->streetVn = "";
@@ -710,6 +711,11 @@ public:
                         hud->distValue = max(0, (int)doc["d"]);
                     }
                     if (doc["du"].is<const char*>()) hud->distUnit = doc["du"].as<String>();
+                    if (doc["dt"].is<const char*>()) {
+                        hud->distText = doc["dt"].as<String>();
+                    } else if (doc["d"].is<int>()) {
+                        hud->distText = "";
+                    }
                     if (doc["dp"].is<float>() || doc["dp"].is<int>()) hud->distProgress = doc["dp"];
                     if (doc["h"].is<float>() || doc["h"].is<int>())   hud->headingDeg = doc["h"];
                     if (doc["b"].is<float>() || doc["b"].is<int>())   hud->bearingDeg = doc["b"];

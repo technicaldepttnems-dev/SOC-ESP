@@ -4,10 +4,14 @@ import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.Paint
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -191,8 +195,18 @@ fun InteractiveMapCanvas(
   onSizeChanged: (IntSize) -> Unit,
   onPan: (GeoPoint) -> Unit,
   onTapGround: (GeoPoint) -> Unit,
+  onZoomChange: ((Int) -> Unit)? = null,
 ) {
   val effectivePitch = if (is3DMode) pitchDeg.coerceIn(20f, 66f) else 0f
+  val latestCenter by rememberUpdatedState(centerPoint)
+  val latestZoom by rememberUpdatedState(zoom)
+  val latestHeading by rememberUpdatedState(vehicleHeading)
+  val latestHeadingUp by rememberUpdatedState(headingUp)
+  val latestPitch by rememberUpdatedState(effectivePitch)
+  val latestOnPan by rememberUpdatedState(onPan)
+  val latestOnTapGround by rememberUpdatedState(onTapGround)
+  val latestOnZoomChange by rememberUpdatedState(onZoomChange)
+  var pinchAccum by remember { mutableFloatStateOf(1f) }
   val tilePaint = remember {
     Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
   }
@@ -221,43 +235,61 @@ fun InteractiveMapCanvas(
   Canvas(
     modifier = modifier
       .onSizeChanged(onSizeChanged)
-      .pointerInput(zoom, headingUp, vehicleHeading, is3DMode, effectivePitch) {
-        detectDragGestures { change, dragAmount ->
-          change.consume()
+      .pointerInput(Unit) {
+        detectTransformGestures { _, pan, gestureZoom, _ ->
+          val curZoom = latestZoom
+          val curCenter = latestCenter
           val proj = Map3DProjection(
             width = size.width.toFloat(),
             height = size.height.toFloat(),
-            pitchDeg = effectivePitch,
-            headingDeg = vehicleHeading,
-            headingUp = headingUp,
+            pitchDeg = latestPitch,
+            headingDeg = latestHeading,
+            headingUp = latestHeadingUp,
           )
-          val (gx, gy) = proj.dragDeltaToGround(dragAmount.x, dragAmount.y)
-          val (cx, cy) = WebMercator.latLonToTileFrac(centerPoint.lat, centerPoint.lon, zoom)
-          onPan(
-            WebMercator.tileFracToLatLon(
-              cx - gx / WebMercator.TILE_SIZE,
-              cy - gy / WebMercator.TILE_SIZE,
-              zoom,
+          if (pan.x != 0f || pan.y != 0f) {
+            val (gx, gy) = proj.dragDeltaToGround(pan.x, pan.y)
+            val (cx, cy) = WebMercator.latLonToTileFrac(curCenter.lat, curCenter.lon, curZoom)
+            latestOnPan(
+              WebMercator.tileFracToLatLon(
+                cx - gx / WebMercator.TILE_SIZE,
+                cy - gy / WebMercator.TILE_SIZE,
+                curZoom,
+              )
             )
-          )
+          }
+          val zoomCb = latestOnZoomChange
+          if (zoomCb != null && gestureZoom != 1f) {
+            pinchAccum = (pinchAccum * gestureZoom).coerceIn(0.3f, 3.2f)
+            if (pinchAccum >= 1.35f) {
+              val next = (curZoom + 1).coerceIn(12, 21)
+              pinchAccum /= 1.35f
+              if (next != curZoom) zoomCb(next)
+            } else if (pinchAccum <= 0.74f) {
+              val next = (curZoom - 1).coerceIn(12, 21)
+              pinchAccum /= 0.74f
+              if (next != curZoom) zoomCb(next)
+            }
+          }
         }
       }
-      .pointerInput(zoom, headingUp, vehicleHeading, is3DMode, effectivePitch) {
+      .pointerInput(Unit) {
         detectTapGestures { offset ->
+          val curZoom = latestZoom
+          val curCenter = latestCenter
           val proj = Map3DProjection(
             width = size.width.toFloat(),
             height = size.height.toFloat(),
-            pitchDeg = effectivePitch,
-            headingDeg = vehicleHeading,
-            headingUp = headingUp,
+            pitchDeg = latestPitch,
+            headingDeg = latestHeading,
+            headingUp = latestHeadingUp,
           )
           val (gx, gy) = proj.screenToGroundOffset(offset.x, offset.y) ?: return@detectTapGestures
-          val (cx, cy) = WebMercator.latLonToTileFrac(centerPoint.lat, centerPoint.lon, zoom)
-          onTapGround(
+          val (cx, cy) = WebMercator.latLonToTileFrac(curCenter.lat, curCenter.lon, curZoom)
+          latestOnTapGround(
             WebMercator.tileFracToLatLon(
               cx + gx / WebMercator.TILE_SIZE,
               cy + gy / WebMercator.TILE_SIZE,
-              zoom,
+              curZoom,
             )
           )
         }
@@ -347,8 +379,28 @@ fun InteractiveMapCanvas(
           for (dx in -(tileRadiusX + extraX)..(tileRadiusX + extraX)) {
             val rawX = baseTileX + dx
             val tx = ((rawX % (maxIdx + 1)) + (maxIdx + 1)) % (maxIdx + 1)
-            val key = TileKey(layerMode, zoom, tx, ty)
-            val bmp = tileBitmaps[key] ?: continue
+            val exactKey = TileKey(layerMode, zoom, tx, ty)
+            var matchedKey: TileKey? = null
+            var bmp: Bitmap? = tileBitmaps[exactKey]
+            var cropDelta = 0
+            if (bmp != null) {
+              matchedKey = exactKey
+            } else {
+              // Fallback smoothly to parent tile when zoomed past native Esri Z19 (Z20/Z21) or still loading
+              for (d in 1..3) {
+                val pz = zoom - d
+                if (pz < 10) break
+                val pk = TileKey(layerMode, pz, tx shr d, ty shr d)
+                val pb = tileBitmaps[pk]
+                if (pb != null) {
+                  bmp = pb
+                  matchedKey = pk
+                  cropDelta = d
+                  break
+                }
+              }
+            }
+            if (bmp == null || matchedKey == null) continue
 
             val gx0 = ((rawX - centerTileX) * tilePx).toFloat() - pad
             val gy0 = ((ty - centerTileY) * tilePx).toFloat() - pad
@@ -370,10 +422,23 @@ fun InteractiveMapCanvas(
 
             val bw = bmp.width.toFloat()
             val bh = bmp.height.toFloat()
-            srcQuad[0] = 0f; srcQuad[1] = 0f
-            srcQuad[2] = bw; srcQuad[3] = 0f
-            srcQuad[4] = bw; srcQuad[5] = bh
-            srcQuad[6] = 0f; srcQuad[7] = bh
+            if (cropDelta == 0) {
+              srcQuad[0] = 0f; srcQuad[1] = 0f
+              srcQuad[2] = bw; srcQuad[3] = 0f
+              srcQuad[4] = bw; srcQuad[5] = bh
+              srcQuad[6] = 0f; srcQuad[7] = bh
+            } else {
+              val div = 1 shl cropDelta
+              val mask = div - 1
+              val sw = bw / div.toFloat()
+              val sh = bh / div.toFloat()
+              val sx0 = (tx and mask) * sw
+              val sy0 = (ty and mask) * sh
+              srcQuad[0] = sx0; srcQuad[1] = sy0
+              srcQuad[2] = sx0 + sw; srcQuad[3] = sy0
+              srcQuad[4] = sx0 + sw; srcQuad[5] = sy0 + sh
+              srcQuad[6] = sx0; srcQuad[7] = sy0 + sh
+            }
 
             dstQuad[0] = p0.first; dstQuad[1] = p0.second
             dstQuad[2] = p1.first; dstQuad[3] = p1.second
@@ -385,8 +450,8 @@ fun InteractiveMapCanvas(
             if (ok) {
               nc.drawBitmap(bmp, tileMatrix, tilePaint)
               if (layerMode == MapLayerMode.SATELLITE) {
-                overlayRoadBitmaps[key]?.let { nc.drawBitmap(it, tileMatrix, tilePaint) }
-                overlayLabelBitmaps[key]?.let { nc.drawBitmap(it, tileMatrix, tilePaint) }
+                overlayRoadBitmaps[matchedKey]?.let { nc.drawBitmap(it, tileMatrix, tilePaint) }
+                overlayLabelBitmaps[matchedKey]?.let { nc.drawBitmap(it, tileMatrix, tilePaint) }
               }
             }
           }

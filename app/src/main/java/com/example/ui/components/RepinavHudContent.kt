@@ -160,7 +160,7 @@ fun RepinavHudContent(
     label = "lane_dash",
   )
 
-  val activeNav = hud.distanceValue > 0
+  val activeNav = hud.distanceValue > 0 || hud.distanceText.isNotBlank()
   val alertLevel = speedAlertLevel(hud.speedValue, hud.speedLimit)
   var roadBlinkOn by remember { mutableStateOf(false) }
   LaunchedEffect(alertLevel) {
@@ -544,15 +544,16 @@ fun RepinavHudContent(
               modifier = Modifier.fillMaxWidth(),
             )
           } else {
+            val navBottomSize = if (fullScreen) 14.5.sp else 9.8.sp
             Row(
               verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(if (fullScreen) 6.dp else 4.dp),
             ) {
               Text(
-                text = if (activeNav) "${hud.distanceValue} ${hud.distanceUnit}" else "--",
+                text = hud.formattedDistanceVi(),
                 fontFamily = BeVietnamProFont,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = if (fullScreen) 15.sp else 10.sp,
+                fontWeight = FontWeight.Bold,
+                fontSize = navBottomSize,
                 color = pal.textMain,
                 maxLines = 1,
               )
@@ -570,7 +571,7 @@ fun RepinavHudContent(
               text = streetText ?: "Đi theo lộ trình",
               fontFamily = BeVietnamProFont,
               fontWeight = FontWeight.Bold,
-              fontSize = if (fullScreen) 14.5.sp else 9.8.sp,
+              fontSize = navBottomSize,
               color = pal.textMain,
               maxLines = 1,
               modifier = Modifier
