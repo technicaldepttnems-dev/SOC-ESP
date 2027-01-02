@@ -35,7 +35,7 @@ public:
     static constexpr uint16_t COL_ROUTE_SHN    = 0x5D5F; // #5BAEFF soft center highlight
     static constexpr uint16_t COL_ARROW_GRN    = 0x03E9; // #007F4B GOFA emerald chevron
     static constexpr uint16_t COL_ARROW_SHADE  = 0x02E6; // #005D35 shaded right wing
-    static constexpr uint16_t COL_ARROW_HALO   = 0xC6F9; // #C6DFCD pre-blended soft sage-green halo (ZERO readPixel!)
+    static constexpr uint16_t COL_ARROW_HALO   = 0xFFFF; // pure white halo around navigation arrow (zero green bleed!)
     static constexpr uint16_t COL_ARROW_SHADOW = 0x8430; // soft shadow on light map
     static constexpr uint16_t COL_CAM_RED      = 0xE907; // #EF233C camera pin dot
     static constexpr uint16_t COL_LABEL_TEXT   = 0x1925; // #1A242D crisp charcoal street name
@@ -43,6 +43,8 @@ public:
     static constexpr uint16_t COL_PILL_BG      = 0xFFFF; // clean white card background
     static constexpr uint16_t COL_PILL_BD      = 0xB639; // #B4C5CC crisp slate border
     static constexpr uint16_t COL_PILL_TEXT    = 0x10E3; // #141D1D crisp dark ink
+    static constexpr uint16_t COL_PILL_MUTED   = 0x3B0D; // #3D616C muted maneuver label matching Classic HUD
+    static constexpr uint16_t COL_GREEN_BOX    = 0x0C49; // #0F8A4D rounded green maneuver square matching Classic HUD
     static constexpr uint16_t COL_WHITE        = 0xFFFF;
     static constexpr uint16_t COL_RED          = 0xE105; // #E5222C overspeed red
     static constexpr uint16_t COL_INK          = 0x18E3;
@@ -254,42 +256,109 @@ public:
         }
     }
 
-    static void drawTurnArrow(TFT_eSPI& tft, uint8_t m, int cx, int cy, uint16_t col) {
-        auto thickLine = [&](int x0, int y0, int x1, int y1, int r) {
-            int dx = abs(x1 - x0), dy = abs(y1 - y0);
-            int steps = max(dx, dy);
-            if (steps == 0) { tft.fillCircle(x0, y0, r, col); return; }
-            for (int i = 0; i <= steps; i++) {
-                tft.fillCircle(x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps, r, col);
+    static const char* maneuverLabelVi(uint8_t m) {
+        switch (m) {
+            case 0: return "Đi thẳng";
+            case 1: return "Chếch trái";
+            case 2: return "Rẽ trái";
+            case 3: return "Ngoặt trái";
+            case 4: return "Chếch phải";
+            case 5: return "Rẽ phải";
+            case 6: return "Ngoặt phải";
+            case 7: return "Quay đầu";
+            case 8: return "Vòng xuyến";
+            case 9: return "Đến nơi";
+            default: return "Dẫn đường";
+        }
+    }
+
+    static void drawCurvedArrowTft(TFT_eSPI& tft, int cx, int cy, int r, uint8_t m, uint16_t col, uint16_t bgCol) {
+        auto tl = [&](float x0, float y0, float x1, float y1) {
+            tft.drawWideLine(x0, y0, x1, y1, 2.8f, col, bgCol);
+        };
+        auto quadCurve = [&](float x0, float y0, float ctrlX, float ctrlY, float x2, float y2) {
+            constexpr int STEPS = 8;
+            float px = x0, py = y0;
+            for (int i = 1; i <= STEPS; i++) {
+                float t = (float)i / (float)STEPS;
+                float u = 1.0f - t;
+                float qx = u * u * x0 + 2.0f * u * t * ctrlX + t * t * x2;
+                float qy = u * u * y0 + 2.0f * u * t * ctrlY + t * t * y2;
+                tft.drawWideLine(px, py, qx, qy, 2.8f, col, bgCol);
+                px = qx;
+                py = qy;
             }
         };
-        if (m == 1 || m == 2 || m == 3) {
-            thickLine(cx + 3, cy + 9, cx + 3, cy, 1);
-            thickLine(cx + 3, cy, cx - 1, cy - 4, 1);
-            thickLine(cx - 1, cy - 4, cx - 6, cy - 4, 1);
-            tft.fillTriangle(cx - 11, cy - 4, cx - 4, cy - 9, cx - 4, cy + 1, col);
-        } else if (m == 4 || m == 5 || m == 6) {
-            thickLine(cx - 3, cy + 9, cx - 3, cy, 1);
-            thickLine(cx - 3, cy, cx + 1, cy - 4, 1);
-            thickLine(cx + 1, cy - 4, cx + 6, cy - 4, 1);
-            tft.fillTriangle(cx + 11, cy - 4, cx + 4, cy - 9, cx + 4, cy + 1, col);
-        } else if (m == 7) {
-            thickLine(cx + 4, cy + 9, cx + 4, cy - 4, 1);
-            thickLine(cx + 4, cy - 4, cx - 4, cy - 4, 1);
-            thickLine(cx - 4, cy - 4, cx - 4, cy + 4, 1);
-            tft.fillTriangle(cx - 4, cy + 9, cx - 9, cy + 2, cx + 1, cy + 2, col);
-        } else if (m == 8) {
-            tft.drawCircle(cx, cy + 1, 5, col);
-            thickLine(cx, cy + 9, cx, cy + 6, 1);
-            thickLine(cx + 4, cy - 3, cx + 8, cy - 7, 1);
-            tft.fillTriangle(cx + 10, cy - 9, cx + 4, cy - 8, cx + 9, cy - 3, col);
-        } else if (m == 9) {
-            tft.fillCircle(cx, cy - 2, 5, col);
-            tft.fillTriangle(cx - 4, cy + 1, cx + 4, cy + 1, cx, cy + 9, col);
-            tft.fillCircle(cx, cy - 2, 2, COL_PILL_BG);
-        } else {
-            thickLine(cx, cy + 9, cx, cy - 3, 1);
-            tft.fillTriangle(cx, cy - 10, cx - 6, cy - 2, cx + 6, cy - 2, col);
+        auto head = [&](float tx, float ty, float angDeg, float size = 5.6f) {
+            float rad = angDeg * DEG_TO_RAD;
+            float a1 = (angDeg + 148.0f) * DEG_TO_RAD;
+            float a2 = (angDeg - 148.0f) * DEG_TO_RAD;
+            int tipX = (int)lroundf(tx + cosf(rad) * 1.2f);
+            int tipY = (int)lroundf(ty + sinf(rad) * 1.2f);
+            int b1x  = (int)lroundf(tx + cosf(a1) * size);
+            int b1y  = (int)lroundf(ty + sinf(a1) * size);
+            int b2x  = (int)lroundf(tx + cosf(a2) * size);
+            int b2y  = (int)lroundf(ty + sinf(a2) * size);
+            tft.fillTriangle(tipX, tipY, b1x, b1y, b2x, b2y, col);
+        };
+
+        float rf = (float)r;
+        float fy = (float)cy;
+        switch (m) {
+            case 0: // STRAIGHT
+                tl(cx, fy + rf - 1.0f, cx, fy - rf + 4.0f);
+                head(cx, fy - rf + 1.5f, -90.0f, 5.8f);
+                break;
+            case 1: // SLIGHT_LEFT
+                tl(cx + 3.0f, fy + rf - 1.0f, cx + 3.0f, fy + 2.0f);
+                quadCurve(cx + 3.0f, fy + 2.0f, cx + 3.0f, fy - 2.0f, cx - 2.0f, fy - 5.5f);
+                head(cx - 4.2f, fy - 7.0f, -135.0f);
+                break;
+            case 2: // LEFT
+                tl(cx + 4.2f, fy + rf - 1.0f, cx + 4.2f, fy + 1.0f);
+                quadCurve(cx + 4.2f, fy + 1.0f, cx + 4.2f, fy - 4.0f, cx - 0.5f, fy - 4.0f);
+                tl(cx - 0.5f, fy - 4.0f, cx - rf + 4.5f, fy - 4.0f);
+                head(cx - rf + 2.0f, fy - 4.0f, 180.0f);
+                break;
+            case 3: // SHARP_LEFT
+                tl(cx + 4.2f, fy + rf - 1.0f, cx + 4.2f, fy - 1.5f);
+                quadCurve(cx + 4.2f, fy - 1.5f, cx + 4.2f, fy - 7.5f, cx - 1.2f, fy - 3.0f);
+                tl(cx - 1.2f, fy - 3.0f, cx - rf + 4.5f, fy + 3.5f);
+                head(cx - rf + 2.2f, fy + 5.2f, 135.0f);
+                break;
+            case 4: // SLIGHT_RIGHT
+                tl(cx - 3.0f, fy + rf - 1.0f, cx - 3.0f, fy + 2.0f);
+                quadCurve(cx - 3.0f, fy + 2.0f, cx - 3.0f, fy - 2.0f, cx + 2.0f, fy - 5.5f);
+                head(cx + 4.2f, fy - 7.0f, -45.0f);
+                break;
+            case 5: // RIGHT
+                tl(cx - 4.2f, fy + rf - 1.0f, cx - 4.2f, fy + 1.0f);
+                quadCurve(cx - 4.2f, fy + 1.0f, cx - 4.2f, fy - 4.0f, cx + 0.5f, fy - 4.0f);
+                tl(cx + 0.5f, fy - 4.0f, cx + rf - 4.5f, fy - 4.0f);
+                head(cx + rf - 2.0f, fy - 4.0f, 0.0f);
+                break;
+            case 6: // SHARP_RIGHT
+                tl(cx - 4.2f, fy + rf - 1.0f, cx - 4.2f, fy - 1.5f);
+                quadCurve(cx - 4.2f, fy - 1.5f, cx - 4.2f, fy - 7.5f, cx + 1.2f, fy - 3.0f);
+                tl(cx + 1.2f, fy - 3.0f, cx + rf - 4.5f, fy + 3.5f);
+                head(cx + rf - 2.2f, fy + 5.2f, 45.0f);
+                break;
+            case 7: // UTURN
+                tl(cx + 4.5f, fy + rf - 1.0f, cx + 4.5f, fy - 2.0f);
+                tft.drawArc(cx, cy - 2, 5, 2, 90, 270, col, bgCol, true);
+                tl(cx - 4.5f, fy - 2.0f, cx - 4.5f, fy + 4.5f);
+                head(cx - 4.5f, fy + rf - 1.8f, 90.0f);
+                break;
+            case 8: // ROUNDABOUT
+                tft.drawArc(cx, cy, max(4, r - 2), max(2, r - 5), 0, 360, col, bgCol, true);
+                tft.fillCircle(cx - r + 4, cy - 3, 3, bgCol);
+                head(cx - 2.0f, fy - r + 3.2f, 15.0f, 5.0f);
+                break;
+            default: // ARRIVE pin
+                tft.fillSmoothCircle(cx, cy - 3, 5, col, bgCol);
+                tft.fillSmoothCircle(cx, cy - 3, 2, bgCol, col);
+                tft.fillTriangle(cx - 4, cy + 1, cx + 4, cy + 1, cx, cy + r - 1, col);
+                break;
         }
     }
 
@@ -306,11 +375,11 @@ public:
         outY = vehY - (int)lroundf(aheadM * pxPerM);
     }
 
-    // Fast GOFA emerald-green chevron arrow + pre-blended sage-green radar halo (ZERO readPixel!)
+    // Fast GOFA emerald-green chevron arrow + pure white halo border (zero green bleed!)
     static void drawGofaGreenArrow(TFT_eSprite& spr, int cx, int cy, int yOff) {
         int sy = cy - yOff;
-        if (sy < -32 || sy > spr.height() + 32) return;
-        spr.fillCircle(cx, sy, 23, COL_ARROW_HALO);
+        if (sy < -32 || sy > (int)spr.height() + 32) return;
+        spr.fillCircle(cx, sy, 22, COL_ARROW_HALO);
         spr.fillTriangle(cx, sy - 11, cx - 12, sy + 12, cx, sy + 7, COL_ARROW_SHADOW);
         spr.fillTriangle(cx, sy - 11, cx + 12, sy + 12, cx, sy + 7, COL_ARROW_SHADOW);
         spr.fillTriangle(cx, sy - 15, cx - 13, sy + 11, cx, sy + 5, COL_WHITE);
@@ -319,32 +388,47 @@ public:
         spr.fillTriangle(cx, sy - 11, cx + 9, sy + 8, cx, sy + 3, COL_ARROW_SHADE);
     }
 
+    // Classic HUD style 2-line bottom turn card: [green rounded square + white arrow] | dist + maneuver label / scrolling street name
     void drawBottomTurnPill(TFT_eSPI& tft, int w, int h, int barH, const HudData& data, int scrollPx = 0) {
-        int pillY = h - barH - 4;
-        tft.fillRect(0, pillY - 2, w, h - pillY + 2, COL_BG);
+        int pillY = h - barH - 3;
+        tft.fillRect(0, pillY - 3, w, h - pillY + 3, COL_BG);
         int bx = 8, by = pillY, bw = w - 16, bh = barH;
-        tft.fillRoundRect(bx, by, bw, bh, 10, COL_PILL_BG);
-        tft.drawRoundRect(bx, by, bw, bh, 10, COL_PILL_BD);
+        tft.fillSmoothRoundRect(bx, by, bw, bh, 11, COL_PILL_BD, COL_BG);
+        tft.fillSmoothRoundRect(bx + 1, by + 1, bw - 2, bh - 2, 10, COL_PILL_BG, COL_PILL_BD);
 
-        drawTurnArrow(tft, data.maneuver, bx + 20, by + bh / 2, COL_ARROW_GRN);
+        int boxSz = min(34, bh - 10);
+        int boxX = bx + 6;
+        int boxY = by + (bh - boxSz) / 2;
+        tft.fillSmoothRoundRect(boxX, boxY, boxSz, boxSz, 8, COL_GREEN_BOX, COL_PILL_BG);
+        drawCurvedArrowTft(tft, boxX + boxSz / 2, boxY + boxSz / 2, boxSz / 2 - 5,
+                           data.maneuver, COL_WHITE, COL_GREEN_BOX);
 
-        String distText = (data.distValue > 0)
-            ? (String(data.distValue) + " " + (data.distUnit.length() > 0 ? data.distUnit : "m"))
-            : "";
+        int midX = boxX + boxSz + 9;
+        int midMaxX = bx + bw - 8;
+        int topBaseY = by + bh / 2 - 5;
+        int botBaseY = by + bh / 2 + 13;
+
+        char dBuf[24];
+        if (data.distValue > 0) {
+            snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue,
+                     (data.distUnit.length() > 0 ? data.distUnit.c_str() : "m"));
+        } else {
+            snprintf(dBuf, sizeof(dBuf), "--");
+        }
+        String dStr = String(dBuf);
+        int dw = vnMeasureText(dStr) + 1;
+        // Crisp faux-bold distance
+        vnDrawText(tft, midX, topBaseY, midX, midMaxX, dStr, COL_PILL_TEXT, COL_PILL_BG);
+        vnDrawText(tft, midX + 1, topBaseY, midX, midMaxX, dStr, COL_PILL_TEXT, COL_PILL_BG);
+
+        if (midX + dw + 7 < midMaxX) {
+            String mLabel = String(maneuverLabelVi(data.maneuver));
+            vnDrawText(tft, midX + dw + 7, topBaseY, midX + dw + 6, midMaxX, mLabel, COL_PILL_MUTED, COL_PILL_BG);
+        }
+
         String street = (data.streetVn.length() > 0) ? data.streetVn : data.street;
         if (street.length() == 0) street = (data.distValue > 0) ? "Đi theo lộ trình" : "Chưa có lộ trình";
-
-        int textX = bx + 38;
-        int cy = by + bh / 2;
-        if (distText.length() > 0) {
-            tft.setTextDatum(ML_DATUM);
-            tft.setTextColor(COL_PILL_TEXT, COL_PILL_BG);
-            tft.drawString(distText, textX, cy, 2);
-            textX += (int)distText.length() * 9 + 10;
-        }
-        int clipX0 = textX;
-        int clipX1 = bx + bw - 8;
-        vnDrawText(tft, clipX0 - scrollPx, cy + 5, clipX0, clipX1, street, COL_PILL_TEXT, COL_PILL_BG);
+        vnDrawText(tft, midX - scrollPx, botBaseY, midX, midMaxX, street, COL_PILL_TEXT, COL_PILL_BG);
     }
 
     // Pre-projects roads, route points, and collision-free Vietnamese labels ONCE per frame
@@ -499,13 +583,13 @@ public:
             }
             if (split + 1 < projPathCount) {
                 for (uint8_t i = split; i + 1 < projPathCount; i++) {
-                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 5.9f, COL_ROUTE_BD, yOff);
+                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 4.7f, COL_ROUTE_BD, yOff);
                 }
                 for (uint8_t i = split; i + 1 < projPathCount; i++) {
-                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 4.2f, COL_ROUTE_FILL, yOff);
+                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 3.4f, COL_ROUTE_FILL, yOff);
                 }
                 for (uint8_t i = split; i + 1 < projPathCount; i++) {
-                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 1.3f, COL_ROUTE_SHN, yOff);
+                    drawSmoothSeg(spr, projPath[i].x, projPath[i].y, projPath[i + 1].x, projPath[i + 1].y, 1.0f, COL_ROUTE_SHN, yOff);
                 }
             }
         } else {
@@ -517,9 +601,9 @@ public:
 
             project2D(0.0f, 0.0f, w, mapH, ax0, ay0);
             project2D(0.0f, 190.0f, w, mapH, ax1, ay1);
-            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 5.9f, COL_ROUTE_BD, yOff);
-            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 4.2f, COL_ROUTE_FILL, yOff);
-            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 1.3f, COL_ROUTE_SHN, yOff);
+            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 4.7f, COL_ROUTE_BD, yOff);
+            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 3.4f, COL_ROUTE_FILL, yOff);
+            drawSmoothSeg(spr, ax0, ay0, ax1, ay1, 1.0f, COL_ROUTE_SHN, yOff);
         }
 
         // 3. Pre-filtered Vietnamese nearby street names (white halo, ZERO readPixel!)
@@ -690,7 +774,7 @@ public:
     }
 
     void render(TFT_eSPI& tft, TFT_eSprite& spr, int w, int h, const HudData& data, float smoothSpd) {
-        int barH = 34;
+        int barH = 44;
         int mapH = h - barH - 6;
         if (mapH < 100) mapH = 100;
 
@@ -736,10 +820,7 @@ public:
             streetScrollPx = 0;
             lastStreetScrollMs = now;
         }
-        String distText = (data.distValue > 0)
-            ? (String(data.distValue) + " " + (data.distUnit.length() > 0 ? data.distUnit : "m"))
-            : "";
-        int pillAvailW = (w - 16) - 38 - 8 - (distText.length() > 0 ? (int)distText.length() * 9 + 10 : 0);
+        int pillAvailW = (w - 16) - (6 + min(34, barH - 10) + 9) - 8;
         bool scrollDirty = false;
         int clampedScroll = 0;
         if (streetNow.length() > 0 && pillAvailW > 20) {

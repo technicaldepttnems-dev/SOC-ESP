@@ -627,10 +627,116 @@ public:
         }
     }
 
+    static const char* maneuverLabelVi(uint8_t m) {
+        switch (m) {
+            case 0: return "Đi thẳng";
+            case 1: return "Chếch trái";
+            case 2: return "Rẽ trái";
+            case 3: return "Ngoặt trái";
+            case 4: return "Chếch phải";
+            case 5: return "Rẽ phải";
+            case 6: return "Ngoặt phải";
+            case 7: return "Quay đầu";
+            case 8: return "Vòng xuyến";
+            case 9: return "Đến nơi";
+            default: return "Dẫn đường";
+        }
+    }
+
+    static void drawCurvedArrowTft(TFT_eSPI& tft, int cx, int cy, int r, uint8_t m, uint16_t col, uint16_t bgCol) {
+        auto tl = [&](float x0, float y0, float x1, float y1) {
+            tft.drawWideLine(x0, y0, x1, y1, 2.6f, col, bgCol);
+        };
+        auto quadCurve = [&](float x0, float y0, float ctrlX, float ctrlY, float x2, float y2) {
+            constexpr int STEPS = 8;
+            float px = x0, py = y0;
+            for (int i = 1; i <= STEPS; i++) {
+                float t = (float)i / (float)STEPS;
+                float u = 1.0f - t;
+                float qx = u * u * x0 + 2.0f * u * t * ctrlX + t * t * x2;
+                float qy = u * u * y0 + 2.0f * u * t * ctrlY + t * t * y2;
+                tft.drawWideLine(px, py, qx, qy, 2.6f, col, bgCol);
+                px = qx;
+                py = qy;
+            }
+        };
+        auto head = [&](float tx, float ty, float angDeg, float size = 5.2f) {
+            float rad = angDeg * DEG_TO_RAD;
+            float a1 = (angDeg + 148.0f) * DEG_TO_RAD;
+            float a2 = (angDeg - 148.0f) * DEG_TO_RAD;
+            int tipX = (int)lroundf(tx + cosf(rad) * 1.1f);
+            int tipY = (int)lroundf(ty + sinf(rad) * 1.1f);
+            int b1x  = (int)lroundf(tx + cosf(a1) * size);
+            int b1y  = (int)lroundf(ty + sinf(a1) * size);
+            int b2x  = (int)lroundf(tx + cosf(a2) * size);
+            int b2y  = (int)lroundf(ty + sinf(a2) * size);
+            tft.fillTriangle(tipX, tipY, b1x, b1y, b2x, b2y, col);
+        };
+
+        float rf = (float)r;
+        float fy = (float)cy;
+        switch (m) {
+            case 0:
+                tl(cx, fy + rf - 1.0f, cx, fy - rf + 3.8f);
+                head(cx, fy - rf + 1.4f, -90.0f, 5.4f);
+                break;
+            case 1:
+                tl(cx + 2.8f, fy + rf - 1.0f, cx + 2.8f, fy + 1.8f);
+                quadCurve(cx + 2.8f, fy + 1.8f, cx + 2.8f, fy - 1.8f, cx - 1.8f, fy - 5.0f);
+                head(cx - 3.8f, fy - 6.4f, -135.0f);
+                break;
+            case 2:
+                tl(cx + 3.8f, fy + rf - 1.0f, cx + 3.8f, fy + 1.0f);
+                quadCurve(cx + 3.8f, fy + 1.0f, cx + 3.8f, fy - 3.5f, cx - 0.5f, fy - 3.5f);
+                tl(cx - 0.5f, fy - 3.5f, cx - rf + 4.0f, fy - 3.5f);
+                head(cx - rf + 1.8f, fy - 3.5f, 180.0f);
+                break;
+            case 3:
+                tl(cx + 3.8f, fy + rf - 1.0f, cx + 3.8f, fy - 1.5f);
+                quadCurve(cx + 3.8f, fy - 1.5f, cx + 3.8f, fy - 6.8f, cx - 1.0f, fy - 2.8f);
+                tl(cx - 1.0f, fy - 2.8f, cx - rf + 4.0f, fy + 3.2f);
+                head(cx - rf + 2.0f, fy + 4.8f, 135.0f);
+                break;
+            case 4:
+                tl(cx - 2.8f, fy + rf - 1.0f, cx - 2.8f, fy + 1.8f);
+                quadCurve(cx - 2.8f, fy + 1.8f, cx - 2.8f, fy - 1.8f, cx + 1.8f, fy - 5.0f);
+                head(cx + 3.8f, fy - 6.4f, -45.0f);
+                break;
+            case 5:
+                tl(cx - 3.8f, fy + rf - 1.0f, cx - 3.8f, fy + 1.0f);
+                quadCurve(cx - 3.8f, fy + 1.0f, cx - 3.8f, fy - 3.5f, cx + 0.5f, fy - 3.5f);
+                tl(cx + 0.5f, fy - 3.5f, cx + rf - 4.0f, fy - 3.5f);
+                head(cx + rf - 1.8f, fy - 3.5f, 0.0f);
+                break;
+            case 6:
+                tl(cx - 3.8f, fy + rf - 1.0f, cx - 3.8f, fy - 1.5f);
+                quadCurve(cx - 3.8f, fy - 1.5f, cx - 3.8f, fy - 6.8f, cx + 1.0f, fy - 2.8f);
+                tl(cx + 1.0f, fy - 2.8f, cx + rf - 4.0f, fy + 3.2f);
+                head(cx + rf - 2.0f, fy + 4.8f, 45.0f);
+                break;
+            case 7:
+                tl(cx + 4.0f, fy + rf - 1.0f, cx + 4.0f, fy - 2.0f);
+                tft.drawArc(cx, cy - 2, 5, 2, 90, 270, col, bgCol, true);
+                tl(cx - 4.0f, fy - 2.0f, cx - 4.0f, fy + 4.2f);
+                head(cx - 4.0f, fy + rf - 1.6f, 90.0f);
+                break;
+            case 8:
+                tft.drawArc(cx, cy, max(4, r - 2), max(2, r - 5), 0, 360, col, bgCol, true);
+                tft.fillCircle(cx - r + 4, cy - 3, 3, bgCol);
+                head(cx - 2.0f, fy - r + 3.0f, 15.0f, 4.6f);
+                break;
+            default:
+                tft.fillSmoothCircle(cx, cy - 2, 4, col, bgCol);
+                tft.fillSmoothCircle(cx, cy - 2, 1, bgCol, col);
+                tft.fillTriangle(cx - 4, cy + 1, cx + 4, cy + 1, cx, cy + r - 1, col);
+                break;
+        }
+    }
+
     void drawBottomText(TFT_eSPI& tft, int w, int h, const HudData& data, bool activeNav, int scrollPx) {
         bool landscape = (w > h);
-        int areaX = 44;
-        int rightEdge = landscape ? 236 : 162;
+        int areaX = 46;
+        int rightEdge = landscape ? 240 : 168;
         int areaW = max(80, rightEdge - areaX);
         int areaY = h - 44;
         int clipX0 = areaX + 2;
@@ -647,17 +753,31 @@ public:
             if (sx < areaX) sx = areaX;
             drawAlpha4(tft, hx, areaY + 7, REPINAV_HINT_W, REPINAV_HINT_H, REPINAV_HINT_A4, curPal.textMain, curPal.bg);
             drawAlpha4(tft, sx, areaY + 23, REPINAV_SUB_W, REPINAV_SUB_H, REPINAV_SUB_A4, curPal.textMuted, curPal.bg);
-        } else if (hasDist && hasStreet) {
-            char dBuf[20];
-            snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
-            vnDrawText(tft, clipX0, areaY + 14, clipX0, clipX1, String(dBuf), curPal.textMain, curPal.bg);
-            vnDrawText(tft, clipX0 - scrollPx, h - 13, clipX0, clipX1, data.streetVn, curPal.textMain, curPal.bg);
-        } else if (hasDist) {
-            char dBuf[20];
-            snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue, data.distUnit.c_str());
-            gofaText(tft, String(dBuf), centerX, areaY + 20, curPal.textMain, curPal.bg);
+            return;
+        }
+
+        // Classic HUD unified bottom layout: Top = bold distance + muted maneuver label; Bottom = scrolling street name
+        char dBuf[24];
+        if (hasDist) {
+            snprintf(dBuf, sizeof(dBuf), "%ld %s", (long)data.distValue,
+                     (data.distUnit.length() > 0 ? data.distUnit.c_str() : "m"));
         } else {
-            vnDrawText(tft, clipX0 - scrollPx, h - 20, clipX0, clipX1, data.streetVn, curPal.textMain, curPal.bg);
+            snprintf(dBuf, sizeof(dBuf), "--");
+        }
+        String dStr = String(dBuf);
+        int dw = vnMeasureText(dStr) + 1;
+        int topBaseY = areaY + 14;
+        vnDrawText(tft, clipX0, topBaseY, clipX0, clipX1, dStr, curPal.textMain, curPal.bg);
+        vnDrawText(tft, clipX0 + 1, topBaseY, clipX0, clipX1, dStr, curPal.textMain, curPal.bg);
+        if (clipX0 + dw + 7 < clipX1) {
+            String mLabel = String(maneuverLabelVi(data.maneuver));
+            vnDrawText(tft, clipX0 + dw + 7, topBaseY, clipX0 + dw + 6, clipX1, mLabel, curPal.textMuted, curPal.bg);
+        }
+        if (hasStreet) {
+            vnDrawText(tft, clipX0 - scrollPx, h - 12, clipX0, clipX1, data.streetVn, curPal.textMain, curPal.bg);
+        } else {
+            String sub = "Đi theo lộ trình";
+            vnDrawText(tft, clipX0, h - 12, clipX0, clipX1, sub, curPal.textMuted, curPal.bg);
         }
     }
 
@@ -918,15 +1038,13 @@ public:
             lastSignIcon = data.signIcon;
         }
 
-        // Bottom-left green circle: LIVE turn-by-turn navigation arrow (always updates!)
+        // Bottom-left rounded green square: LIVE turn-by-turn navigation arrow matching Classic HUD
         if (data.maneuver != lastCornerMan) {
-            if (!landscape) {
-                tft.fillSmoothCircle(23, h - 25, 16, COL_GREEN, curPal.bg);
-                drawMiniArrow(tft, 23, h - 25, 9, data.maneuver, COL_WHITE, COL_GREEN);
-            } else {
-                tft.fillSmoothCircle(23, h - 23, 15, COL_GREEN, curPal.bg);
-                drawMiniArrow(tft, 23, h - 23, 9, data.maneuver, COL_WHITE, COL_GREEN);
-            }
+            int boxSz = landscape ? 32 : 34;
+            int bx = 8;
+            int by = h - boxSz - (landscape ? 8 : 9);
+            tft.fillSmoothRoundRect(bx, by, boxSz, boxSz, 8, COL_GREEN, curPal.bg);
+            drawCurvedArrowTft(tft, bx + boxSz / 2, by + boxSz / 2, boxSz / 2 - 5, data.maneuver, COL_WHITE, COL_GREEN);
             lastCornerMan = data.maneuver;
         }
 
@@ -998,7 +1116,8 @@ public:
         }
 
         if (activeNav != lastActiveNav || streetChanged || scrollDirty ||
-            (activeNav && (data.maneuver != lastManeuver || data.distValue != lastDist || data.distUnit != lastDistUnit))) {
+            data.maneuver != lastManeuver ||
+            data.distValue != lastDist || data.distUnit != lastDistUnit) {
             drawBottomText(tft, w, h, data, activeNav, clampedScroll);
             lastActiveNav = activeNav;
             lastManeuver = data.maneuver;

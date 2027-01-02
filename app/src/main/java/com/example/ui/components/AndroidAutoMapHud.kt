@@ -223,9 +223,10 @@ fun DarkMapTurnBottomPill(
 ) {
   val bg = if (lightMode) Color(0xFAFFFFFF) else Color(0xEB0B1526)
   val borderCol = if (lightMode) Color(0xFFB4C5CC) else Color(0xFF2A5B85)
-  val arrowCol = if (lightMode) Color(0xFF007F4B) else Color(0xFF47CFFF)
-  val distCol = if (lightMode) Color(0xFF141D1D) else Color.White
-  val streetCol = if (lightMode) Color(0xFF283545) else Color(0xFFDDECF8)
+  val greenBox = Color(0xFF0F8A4D)
+  val distCol = if (lightMode) Color(0xFF102A33) else Color.White
+  val labelCol = if (lightMode) Color(0xFF3D616C) else Color(0xFF9AC0E0)
+  val streetCol = if (lightMode) Color(0xFF102A33) else Color(0xFFDDECF8)
   val closeCol = if (lightMode) Color(0xFF64748B) else Color(0xFF94A3B8)
 
   Surface(
@@ -242,37 +243,60 @@ fun DarkMapTurnBottomPill(
       modifier = Modifier
         .fillMaxWidth()
         .padding(
-          horizontal = if (compact) 10.dp else 12.dp,
-          vertical = if (compact) 7.dp else 9.dp,
+          horizontal = if (compact) 7.dp else 9.dp,
+          vertical = if (compact) 6.dp else 8.dp,
         ),
     ) {
-      TurnBannerArrowGlyph(
-        maneuver = maneuver,
-        color = arrowCol,
-        modifier = Modifier.size(if (compact) 22.dp else 26.dp),
-      )
-      Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
-      if (distanceMeters > 0) {
-        Text(
-          text = formatGoogleNavDistance(distanceMeters),
-          color = distCol,
-          fontFamily = SpaceGroteskFont,
-          fontWeight = FontWeight.Bold,
-          fontSize = if (compact) 14.sp else 16.sp,
-          maxLines = 1,
-        )
-        Spacer(Modifier.width(if (compact) 7.dp else 9.dp))
-      }
-      Text(
-        text = streetText.ifBlank { "Đang chờ lộ trình..." },
-        color = streetCol,
-        fontWeight = FontWeight.Medium,
-        fontSize = if (compact) 12.5.sp else 14.sp,
-        maxLines = 1,
+      Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
-          .weight(1f)
-          .basicMarquee(iterations = Int.MAX_VALUE),
-      )
+          .size(if (compact) 34.dp else 40.dp)
+          .clip(RoundedCornerShape(if (compact) 8.dp else 10.dp))
+          .background(greenBox),
+      ) {
+        TurnBannerArrowGlyph(
+          maneuver = maneuver,
+          color = Color.White,
+          modifier = Modifier.size(if (compact) 21.dp else 25.dp),
+        )
+      }
+      Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
+      Column(
+        modifier = Modifier.weight(1f),
+        verticalArrangement = Arrangement.Center,
+      ) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 6.dp),
+        ) {
+          Text(
+            text = if (distanceMeters > 0) formatGoogleNavDistance(distanceMeters) else "--",
+            color = distCol,
+            fontFamily = SpaceGroteskFont,
+            fontWeight = FontWeight.ExtraBold,
+            fontSize = if (compact) 12.5.sp else 14.sp,
+            maxLines = 1,
+          )
+          Text(
+            text = maneuver.labelVi,
+            color = labelCol,
+            fontWeight = FontWeight.Medium,
+            fontSize = if (compact) 10.5.sp else 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+        }
+        Text(
+          text = streetText.ifBlank { "Đang chờ lộ trình..." },
+          color = streetCol,
+          fontWeight = FontWeight.Bold,
+          fontSize = if (compact) 11.5.sp else 13.sp,
+          maxLines = 1,
+          modifier = Modifier
+            .fillMaxWidth()
+            .basicMarquee(iterations = Int.MAX_VALUE),
+        )
+      }
       if (onClose != null) {
         Spacer(Modifier.width(4.dp))
         Box(
@@ -646,8 +670,8 @@ fun MapHudPreviewContent(
         drawCircle(Color.White, radius = 1.6f, center = Offset(w * 0.50f, h * 0.39f))
       }
 
-      // GOFA emerald-green chevron arrow + soft sage-green translucent radar halo
-      drawCircle(Color(0x45007F4B), radius = 24f, center = Offset(vx, vy))
+      // GOFA emerald-green chevron arrow + pure white halo border (zero green bleed!)
+      drawCircle(Color.White, radius = 22f, center = Offset(vx, vy))
       val shadowArrow = Path().apply {
         moveTo(vx, vy - 12f)
         lineTo(vx + 12f, vy + 12f)

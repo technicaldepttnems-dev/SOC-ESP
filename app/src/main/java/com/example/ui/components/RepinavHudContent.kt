@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -354,7 +355,7 @@ fun RepinavHudContent(
           }
         }
 
-        // Bottom-left green circle: Turn-by-turn arrow
+        // Bottom-left rounded green square: Turn-by-turn arrow matching Classic HUD
         Box(
           modifier = Modifier
             .align(Alignment.Start)
@@ -362,7 +363,7 @@ fun RepinavHudContent(
             .testTag(if (fullScreen) "repinav_fs_pin_btn" else "repinav_pin_btn")
             .minimumInteractiveComponentSize()
             .size(bottomBtnSize)
-            .clip(CircleShape)
+            .clip(RoundedCornerShape(if (fullScreen) 10.dp else 8.dp))
             .background(RepinavGreen)
             .clickable(onClick = onOpenMaps)
             .semantics { contentDescription = "Hướng dẫn đường: ${hud.maneuver.labelVi}" },
@@ -516,7 +517,7 @@ fun RepinavHudContent(
           modifier = Modifier
             .fillMaxWidth()
             .padding(top = 2.dp),
-          horizontalAlignment = Alignment.CenterHorizontally,
+          horizontalAlignment = Alignment.Start,
         ) {
           if (!activeNav && streetText == null) {
             Text(
@@ -527,6 +528,7 @@ fun RepinavHudContent(
               textAlign = TextAlign.Center,
               maxLines = 1,
               overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.fillMaxWidth(),
             )
             Text(
               text = when {
@@ -539,43 +541,41 @@ fun RepinavHudContent(
               color = pal.textMuted,
               textAlign = TextAlign.Center,
               maxLines = 1,
+              modifier = Modifier.fillMaxWidth(),
             )
-          } else if (activeNav && streetText != null) {
+          } else {
+            Row(
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(if (fullScreen) 6.dp else 4.dp),
+            ) {
+              Text(
+                text = if (activeNav) "${hud.distanceValue} ${hud.distanceUnit}" else "--",
+                fontFamily = BeVietnamProFont,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = if (fullScreen) 15.sp else 10.sp,
+                color = pal.textMain,
+                maxLines = 1,
+              )
+              Text(
+                text = hud.maneuver.labelVi,
+                fontFamily = BeVietnamProFont,
+                fontWeight = FontWeight.Medium,
+                fontSize = if (fullScreen) 13.sp else 8.8.sp,
+                color = pal.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
+            }
             Text(
-              text = "${hud.distanceValue} ${hud.distanceUnit}",
+              text = streetText ?: "Đi theo lộ trình",
               fontFamily = BeVietnamProFont,
-              fontWeight = FontWeight.Medium,
-              fontSize = if (fullScreen) 15.sp else 10.sp,
+              fontWeight = FontWeight.Bold,
+              fontSize = if (fullScreen) 14.5.sp else 9.8.sp,
               color = pal.textMain,
               maxLines = 1,
-            )
-            Text(
-              text = streetText,
-              fontFamily = BeVietnamProFont,
-              fontWeight = FontWeight.Medium,
-              fontSize = if (fullScreen) 15.sp else 10.sp,
-              color = pal.textMain,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
-            )
-          } else if (activeNav) {
-            Text(
-              text = "${hud.distanceValue} ${hud.distanceUnit}",
-              fontFamily = BeVietnamProFont,
-              fontWeight = FontWeight.Medium,
-              fontSize = if (fullScreen) 15.sp else 10.5.sp,
-              color = pal.textMain,
-              maxLines = 1,
-            )
-          } else if (streetText != null) {
-            Text(
-              text = streetText,
-              fontFamily = BeVietnamProFont,
-              fontWeight = FontWeight.Medium,
-              fontSize = if (fullScreen) 15.sp else 10.5.sp,
-              color = pal.textMain,
-              maxLines = 1,
-              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier
+                .fillMaxWidth()
+                .basicMarquee(iterations = Int.MAX_VALUE),
             )
           }
         }

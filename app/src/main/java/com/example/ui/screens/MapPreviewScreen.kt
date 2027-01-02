@@ -175,7 +175,7 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
   var isSearching by remember { mutableStateOf(false) }
   var searchError by remember { mutableStateOf<String?>(null) }
   var searchJob by remember { mutableStateOf<Job?>(null) }
-  var autoLinkGoogleMaps by remember { mutableStateOf(false) }
+  var autoLinkGoogleMaps by remember { mutableStateOf(true) }
 
   var canvasSize by remember { mutableStateOf(IntSize(640, 480)) }
   val tileBitmaps = remember { mutableStateMapOf<TileKey, Bitmap>() }
@@ -394,9 +394,6 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             searchError = null
             followVehicle = true
             viewModel.selectMapDestination(item.point, item.name, anchorToUserGps = true)
-            if (autoLinkGoogleMaps) {
-              launchGoogleMapsNavigation(context, item.point, item.name)
-            }
           },
           onFetchRouteFromInput = {
             focusManager.clearFocus()
@@ -404,9 +401,6 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
             if (raw.isEmpty() && destination != null) {
               followVehicle = true
               viewModel.selectMapDestination(destination, destinationLabel ?: "điểm đến", anchorToUserGps = true)
-              if (autoLinkGoogleMaps) {
-                launchGoogleMapsNavigation(context, destination, destinationLabel)
-              }
             } else if (raw.length >= 2) {
               searchJob?.cancel()
               searchJob = scope.launch {
@@ -420,9 +414,6 @@ fun MapPreviewScreen(viewModel: MainViewModel) {
                   searchQuery = target.name
                   followVehicle = true
                   viewModel.selectMapDestination(target.point, target.name, anchorToUserGps = true)
-                  if (autoLinkGoogleMaps) {
-                    launchGoogleMapsNavigation(context, target.point, target.name)
-                  }
                 } else {
                   searchError = "Không lấy được tọa độ — bấm Google Maps để mở trực tiếp."
                 }

@@ -248,7 +248,7 @@ fun MapSearchCard(
             color = MaterialTheme.colorScheme.onSurface,
           )
           Text(
-            text = "Tự chọn đường trên Google Maps & tự tính lại khi đi lệch (Vector 2.5D + ESP32 vẫn chạy song song).",
+            text = "Tự động vẽ tuyến 2.5D ngay trong ứng dụng (không mở Google Maps) & tự tính lại khi đi lệch.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )

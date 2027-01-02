@@ -452,7 +452,7 @@ void loop() {
                 if (spr.created()) {
                     mapHudRenderer.render(tft, spr, screenW, screenH, hudData, hudRenderer.smoothSpeed);
                 } else {
-                    mapHudRenderer.drawBottomTurnPill(tft, screenW, screenH, 34, hudData);
+                    mapHudRenderer.drawBottomTurnPill(tft, screenW, screenH, 44, hudData);
                 }
             } else if (settings.uiStyle == 1) {
                 if (modeChanged) repinavRenderer.invalidate();

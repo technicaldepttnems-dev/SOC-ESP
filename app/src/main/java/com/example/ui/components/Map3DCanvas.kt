@@ -621,10 +621,10 @@ fun InteractiveMapCanvas(
         val left = proj.projectGround(vgx - fX * 13f * s - rX * 13f * s, vgy - fY * 13f * s - rY * 13f * s, elevPx = if (is3DMode) 5f else 0f)
 
         if (!darkNightMode) {
-          // Soft translucent sage-green radar halo matching GOFA 2D screenshot
+          // Pure white halo border around navigation arrow (zero green bleed!)
           drawCircle(
-            color = Color(0x42007F4B),
-            radius = 44f,
+            color = Color.White,
+            radius = 42f,
             center = Offset(vCenter.x, vCenter.y),
           )
         }

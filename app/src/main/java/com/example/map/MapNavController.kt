@@ -43,7 +43,7 @@ data class MapNavState(
   val simArrived: Boolean = false,
   val simOffRouteHold: Boolean = false,
   val rerouteCount: Int = 0,
-  val syncRouteToEsp: Boolean = false,
+  val syncRouteToEsp: Boolean = true,
   val recenterToken: Int = 0,
   val focus25dToken: Int = 0,
 )
@@ -160,6 +160,9 @@ class MapNavController(
         to = dest,
         reason = if (hasRealFix) "Đang tính lộ trình từ GPS..." else "Đang tải lộ trình mẫu...",
       )
+    }
+    if (_state.value.syncRouteToEsp) {
+      ensureBleStreamRunning()
     }
   }
 
@@ -448,12 +451,10 @@ class MapNavController(
         isRouting = false,
         simArrived = false,
         simOffRouteHold = false,
-        syncRouteToEsp = false,
         recenterToken = cur.recenterToken + 1,
         routeStatus = "Chạm bất kỳ điểm nào trên bản đồ để tạo tuyến mới",
       )
     }
-    setSyncRouteToEsp(false)
   }
 
   fun setSyncRouteToEsp(enabled: Boolean) {
