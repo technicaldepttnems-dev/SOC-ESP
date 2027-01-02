@@ -599,11 +599,16 @@ class MapNavController(
     lastLabelsSent = emptyList()
     lastWidePathSent = emptyList()
     lastBgMapPushMs = 0L
+    var lastRouteJsonPushMs = 0L
+    var lastLabelPushMs = 0L
+    var lastManeuverSent: ManeuverType? = null
+    var lastStreetSent = ""
     bleStreamJob = scope.launch {
       while (_state.value.syncRouteToEsp) {
         val cur = _state.value
         val ir = cur.indexedRoute
         if (ir != null) {
+          val nowMs = System.currentTimeMillis()
           val liveSpeed = if (cur.isSimulating) cur.simSpeedKmh else getEffectiveLiveSpeedKmh()
           val prog = ir.computeProgress(
             point = cur.vehiclePoint,
@@ -611,33 +616,43 @@ class MapNavController(
             currentSpeedMps = (liveSpeed / 3.6).takeIf { it >= 2.0 },
             minStartSeg = if (cur.isSimulating) lastProgSeg else 0,
           )
-          val miniPath = buildEspMiniPath(ir.points, cur.vehiclePoint, cur.vehicleHeading)
-          onPushBleRoute(
-            prog.upcomingManeuver,
-            prog.distanceToTurnMeters,
-            prog.upcomingStreetVn,
-            prog.etaClockText,
-            prog.remainingText,
-            miniPath,
-            cur.vehiclePoint.lat,
-            cur.vehiclePoint.lon,
-            cur.vehicleHeading,
-            prog.turnProgress,
-          )
+          val routeJsonGap = if (cur.isSimulating) 420L else 750L
+          val navChanged = (prog.upcomingManeuver != lastManeuverSent || prog.upcomingStreetVn != lastStreetSent)
+          if (navChanged || nowMs - lastRouteJsonPushMs >= routeJsonGap) {
+            lastRouteJsonPushMs = nowMs
+            lastManeuverSent = prog.upcomingManeuver
+            lastStreetSent = prog.upcomingStreetVn
+            val miniPath = buildEspMiniPath(ir.points, cur.vehiclePoint, cur.vehicleHeading)
+            onPushBleRoute(
+              prog.upcomingManeuver,
+              prog.distanceToTurnMeters,
+              prog.upcomingStreetVn,
+              prog.etaClockText,
+              prog.remainingText,
+              miniPath,
+              cur.vehiclePoint.lat,
+              cur.vehiclePoint.lon,
+              cur.vehicleHeading,
+              prog.turnProgress,
+            )
+          }
           val widePath = buildEspWideMiniPath(ir.points, cur.vehiclePoint, cur.vehicleHeading)
           if (widePath.size >= 4 && widePath != lastWidePathSent) {
             lastWidePathSent = widePath
             onPushBleWidePath(widePath)
           }
           val roads = cachedRoads
-          val nowMs = System.currentTimeMillis()
-          if (roads.isNotEmpty() && nowMs - lastBgMapPushMs >= 1100L) {
+          val roadsGap = if (cur.isSimulating) 260L else 520L
+          if (roads.isNotEmpty() && nowMs - lastBgMapPushMs >= roadsGap) {
             lastBgMapPushMs = nowMs
             val nearRoads = buildEspNearbyRoads(roads, cur.vehiclePoint, cur.vehicleHeading)
             if (nearRoads.size >= 5 && nearRoads != lastRoadsSent) {
               lastRoadsSent = nearRoads
               onPushBleRoads(nearRoads)
             }
+          }
+          if (roads.isNotEmpty() && nowMs - lastLabelPushMs >= 800L) {
+            lastLabelPushMs = nowMs
             val nearLabels = buildEspNearbyLabels(roads, cur.vehiclePoint, cur.vehicleHeading)
             if (nearLabels != lastLabelsSent) {
               lastLabelsSent = nearLabels
@@ -645,7 +660,7 @@ class MapNavController(
             }
           }
         }
-        delay(if (cur.isSimulating) 500L else 900L)
+        delay(if (cur.isSimulating) 140L else 280L)
       }
     }
   }

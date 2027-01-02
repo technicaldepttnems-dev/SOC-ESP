@@ -72,6 +72,7 @@ public:
     int           streetScrollPx  = 0;
     unsigned long lastStreetScrollMs = 0;
     float         scrollPhase     = 0.0f;
+    float         drAheadM        = 0.0f; // smooth ego-motion advance between BLE map packets
     unsigned long lastAnimMs      = 0;
     unsigned long lastPushMs      = 0;
 
@@ -97,6 +98,7 @@ public:
         lastSpdInt = -999;
         lastSpeedLimit = 65535;
         lastGofaConn = 255;
+        drAheadM = 0.0f;
     }
 
     static int speedLimitToGofaIcon(uint16_t lim) {
@@ -346,15 +348,15 @@ public:
     }
 
     // Pre-projects roads, route points, and collision-free Vietnamese labels ONCE per frame
-    void prepareFrame(int w, int mapH, const HudData& data) {
+    void prepareFrame(int w, int mapH, const HudData& data, float drOffsetM) {
         // 1. Roads
         projRoadCount = 0;
         float sc = (data.mapRoadScale >= 1.0f) ? data.mapRoadScale : 3.0f;
         for (uint8_t i = 0; i < data.mapRoadCount && i < HudData::MAX_MAP_ROADS; i++) {
             const auto& seg = data.mapRoads[i];
             int x0, y0, x1, y1;
-            project2D(seg.x0 * sc, seg.y0 * sc, w, mapH, x0, y0);
-            project2D(seg.x1 * sc, seg.y1 * sc, w, mapH, x1, y1);
+            project2D(seg.x0 * sc, seg.y0 * sc - drOffsetM, w, mapH, x0, y0);
+            project2D(seg.x1 * sc, seg.y1 * sc - drOffsetM, w, mapH, x1, y1);
             if ((y0 < -18 && y1 < -18) || (y0 > mapH + 18 && y1 > mapH + 18)) continue;
             if ((x0 < -18 && x1 < -18) || (x0 > w + 18 && x1 > w + 18)) continue;
             projRoads[projRoadCount++] = {(int16_t)x0, (int16_t)y0, (int16_t)x1, (int16_t)y1, seg.cls};
@@ -366,14 +368,14 @@ public:
             float zsc = (data.miniPathZScale >= 1.0f) ? data.miniPathZScale : 3.0f;
             for (uint8_t i = 0; i < data.miniPathZCount && i < HudData::MAX_MINI_PATH_PTS; i++) {
                 int px, py;
-                project2D(data.miniPathZX[i] * zsc, -data.miniPathZY[i] * zsc, w, mapH, px, py);
+                project2D(data.miniPathZX[i] * zsc, -data.miniPathZY[i] * zsc - drOffsetM, w, mapH, px, py);
                 projPath[projPathCount++] = {(int16_t)px, (int16_t)py};
             }
         } else {
             constexpr float MPATH_M_PER_UNIT = 4.545f;
             for (uint8_t i = 0; i < data.miniPathCount && i < HudData::MAX_MINI_PATH_PTS; i++) {
                 int px, py;
-                project2D(data.miniPathX[i] * MPATH_M_PER_UNIT, -data.miniPathY[i] * MPATH_M_PER_UNIT, w, mapH, px, py);
+                project2D(data.miniPathX[i] * MPATH_M_PER_UNIT, -data.miniPathY[i] * MPATH_M_PER_UNIT - drOffsetM, w, mapH, px, py);
                 projPath[projPathCount++] = {(int16_t)px, (int16_t)py};
             }
         }
@@ -401,7 +403,7 @@ public:
                 const auto& lb = data.mapLabels[i];
                 if (lb.name[0] == '\0') continue;
                 int lx, ly;
-                project2D(lb.x * lsc, lb.y * lsc, w, mapH, lx, ly);
+                project2D(lb.x * lsc, lb.y * lsc - drOffsetM, w, mapH, lx, ly);
                 if (ly < 14 || ly > mapH - 14) continue;
                 int tw = vnMeasureText(String(lb.name));
                 int x0 = constrain(lx - tw / 2, 4, max(4, w - 4 - tw)) - 3;
@@ -699,8 +701,18 @@ public:
         String streetNow = (data.streetVn.length() > 0) ? data.streetVn : data.street;
 
         bool hasLiveMap = (data.mapRoadCount > 0 || data.miniPathCount >= 2 || data.miniPathZCount >= 2);
+        bool freshGeo = (data.mapRoadSeq != lastRoadSeq || data.miniPathZSeq != lastPathZSeq || data.miniPathSeq != lastPathSeq);
         if (!hasLiveMap && smoothSpd >= 2.0f) {
             scrollPhase = fmodf(scrollPhase + (smoothSpd / 3.6f) * dt, 22000.0f);
+            drAheadM = 0.0f;
+        } else if (hasLiveMap) {
+            if (freshGeo) {
+                drAheadM = 0.0f;
+            } else if (smoothSpd >= 2.0f) {
+                drAheadM = min(10.0f, drAheadM + (smoothSpd / 3.6f) * dt);
+            } else if (drAheadM > 0.0f) {
+                drAheadM = max(0.0f, drAheadM - dt * 6.0f);
+            }
         }
 
         uint8_t curGofaConn = data.gofaConnected ? 1 : 0;
@@ -754,13 +766,14 @@ public:
             streetChanged ||
             scrollDirty;
 
-        // Dirty-gated throttling stops SPI saturation so BLE callbacks & animation stay silky smooth!
-        unsigned long minInterval = hasLiveMap ? 55UL : 80UL;
+        // Dirty-gated throttling stops SPI saturation while gliding smoothly at ~25 FPS while moving!
+        bool wantLiveMotion = (hasLiveMap && smoothSpd >= 2.0f && drAheadM < 9.9f);
+        unsigned long minInterval = hasLiveMap ? 40UL : 70UL;
         bool wantFallbackAnim = (!hasLiveMap && spdInt >= 2);
-        bool doMapPush = (needsFullRedraw || ((stateDirty || wantFallbackAnim) && (now - lastPushMs >= minInterval)));
+        bool doMapPush = (needsFullRedraw || ((stateDirty || wantLiveMotion || wantFallbackAnim) && (now - lastPushMs >= minInterval)));
 
         if (doMapPush && spr.created()) {
-            prepareFrame(w, mapH, data);
+            prepareFrame(w, mapH, data, drAheadM);
             int stripH = spr.height();
             for (int yOff = 0; yOff < mapH; yOff += stripH) {
                 int drawH = min(stripH, mapH - yOff);

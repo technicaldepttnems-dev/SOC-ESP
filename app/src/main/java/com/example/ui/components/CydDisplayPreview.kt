@@ -11,6 +11,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -72,11 +73,13 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.model.CydTouchPage
 import com.example.model.Esp32Protocol
+import com.example.model.GofaIcons
 import com.example.model.HudLayoutMode
 import com.example.model.HudState
 import com.example.model.HudThemePreset
 import com.example.model.ManeuverType
 import com.example.model.RoadSignType
+import com.example.ui.theme.BeVietnamProFont
 import com.example.ui.theme.BezelFrame
 import com.example.ui.theme.BezelHighlight
 import com.example.ui.theme.GoldPin
@@ -173,13 +176,23 @@ fun CydDisplayPreview(
 
         // Inner TFT LCD Glass Screen (dimmed realistically according to brightness slider)
         val dimAlpha = 0.55f + (hud.brightness / 100f) * 0.45f
+        val screenBg = if (page == CydTouchPage.HUD && hud.layoutMode == HudLayoutMode.CLASSIC) {
+          Color(0xFFE3F5F7)
+        } else {
+          hud.themePreset.bg
+        }
+        val screenBorder = if (page == CydTouchPage.HUD && hud.layoutMode == HudLayoutMode.CLASSIC) {
+          Color(0xFF8CD3DE)
+        } else {
+          hud.themePreset.border
+        }
         Box(
           modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(if (landscape) 4f / 3f else 3f / 4f)
             .clip(RoundedCornerShape(12.dp))
-            .background(hud.themePreset.bg)
-            .border(1.dp, hud.themePreset.border, RoundedCornerShape(12.dp))
+            .background(screenBg)
+            .border(1.dp, screenBorder, RoundedCornerShape(12.dp))
             .alpha(dimAlpha),
         ) {
           AnimatedContent(
@@ -241,8 +254,14 @@ fun CydDisplayPreview(
         }
 
         Spacer(Modifier.height(6.dp))
+        val hintText = when {
+          page == CydTouchPage.HUD && hud.layoutMode == HudLayoutMode.CLASSIC ->
+            "Chạm chấm trạng thái góc trái để mở Cài đặt cảm ứng CYD"
+          else ->
+            "Chạm biểu tượng bánh răng trên màn hình để mở Cài đặt cảm ứng CYD"
+        }
         Text(
-          text = "Chạm biểu tượng bánh răng trên màn hình để mở Cài đặt cảm ứng CYD",
+          text = hintText,
           style = MaterialTheme.typography.labelSmall,
           color = Color(0xFF7D93B2),
           maxLines = 1,
@@ -262,173 +281,504 @@ private fun CydHudContent(
   onToggleLayout: () -> Unit,
   onOpenSettings: () -> Unit,
 ) {
-  val th = hud.themePreset
-  Column(modifier = Modifier.fillMaxSize()) {
-    // Glass Status Bar
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .height(28.dp)
-        .background(th.surface)
-        .padding(horizontal = 8.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        MiniDotLabel("BLE", if (bleConnected) th.primary else th.textMuted)
-        MiniDotLabel("GPS", if (hud.gpsLive) th.secondary else th.warning)
-      }
-      Text(
-        text = hud.clockText,
-        fontFamily = SpaceGroteskFont,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 11.sp,
-        color = th.textMain,
-      )
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-      ) {
-        Box(
-          modifier = Modifier
-            .testTag("cyd_preview_layers_btn")
-            .minimumInteractiveComponentSize()
-            .size(width = 30.dp, height = 22.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(Color(0xFF0F8A4D))
-            .clickable(onClick = onToggleLayout)
-            .semantics { contentDescription = "Chuyển sang giao diện REPINAV" },
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Layers,
-            contentDescription = "Chuyển sang giao diện REPINAV",
-            tint = Color.White,
-            modifier = Modifier.size(14.dp),
-          )
-        }
-        Box(
-          modifier = Modifier
-            .testTag("cyd_preview_settings_btn")
-            .minimumInteractiveComponentSize()
-            .size(width = 32.dp, height = 22.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(th.surfaceAlt)
-            .border(0.8.dp, th.border, RoundedCornerShape(6.dp))
-            .clickable(onClick = onOpenSettings)
-            .semantics { contentDescription = "Mở cài đặt cảm ứng ESP32" },
-          contentAlignment = Alignment.Center,
-        ) {
-          Icon(
-            imageVector = Icons.Rounded.Settings,
-            contentDescription = stringResource(R.string.cd_open_touch_settings),
-            tint = th.primary,
-            modifier = Modifier.size(14.dp),
-          )
-        }
-      }
-    }
-    Box(
-      modifier = Modifier
-        .fillMaxWidth()
-        .height(1.dp)
-        .background(th.border),
-    )
+  val bgCyan = Color(0xFFE3F5F7)
+  val cardBg = Color(0xFFC8EDF2)
+  val cardBorder = Color(0xFF8CD3DE)
+  val greenBox = Color(0xFF0F8A4D)
+  val inkDark = Color(0xFF102A33)
+  val inkMuted = Color(0xFF3D616C)
+  val crimson = Color(0xFFE11D48)
+  val orange = Color(0xFFEA580C)
+  val yellow = Color(0xFFFACC15)
 
+  val alertLevel = speedAlertLevel(hud.speedValue, hud.speedLimit)
+  val speedColor = when (alertLevel) {
+    SpeedAlertLevel.RED -> crimson
+    SpeedAlertLevel.ORANGE -> orange
+    else -> inkDark
+  }
+  val cams = remember(hud.leftCameras, hud.cameraAlert, hud.cameraDistanceMeters, hud.camIcon, hud.roadSign) {
+    resolveMapCameras(hud)
+  }
+  val rightSigns = remember(hud.rightSigns, hud.roadSign, hud.signDistanceMeters, hud.signIcon) {
+    resolveMapRightSigns(hud)
+  }
+  val limitIconId = remember(hud.speedLimit) { GofaIcons.speedIcon(hud.speedLimit) }
+
+  Box(
+    modifier = Modifier
+      .fillMaxSize()
+      .background(bgCyan),
+  ) {
     if (landscape) {
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+          .padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
       ) {
-        // Hero Next-Turn Widget
-        NextTurnWidget(
-          hud = hud,
-          modifier = Modifier
-            .fillMaxWidth()
-            .weight(0.42f),
-        )
-        // Bottom Row: Road Sign Alert + Max Speed Limit Sign
+        // Main 3-column upper zone (maximized vertical space, no header clutter)
         Row(
           modifier = Modifier
             .fillMaxWidth()
-            .weight(0.58f),
-          horizontalArrangement = Arrangement.spacedBy(7.dp),
+            .weight(1f),
+          verticalAlignment = Alignment.CenterVertically,
         ) {
-          RoadSignWidgetCard(
-            hud = hud,
+          // Left column: live speed + KM/H + enlarged camera alert icon(s)
+          Column(
             modifier = Modifier
-              .weight(1f)
-              .fillMaxHeight(),
-          )
-          SpeedLimitWidgetCard(
-            hud = hud,
+              .weight(0.27f)
+              .fillMaxHeight()
+              .padding(top = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+          ) {
+            Text(
+              text = "${hud.speedValue}",
+              fontFamily = SpaceGroteskFont,
+              fontWeight = FontWeight.ExtraBold,
+              fontSize = if (hud.speedValue >= 100) 30.sp else 38.sp,
+              lineHeight = 38.sp,
+              color = speedColor,
+              maxLines = 1,
+            )
+            Text(
+              text = "KM/H",
+              fontFamily = SpaceGroteskFont,
+              fontWeight = FontWeight.Bold,
+              fontSize = 10.sp,
+              letterSpacing = 0.6.sp,
+              color = inkMuted,
+              maxLines = 1,
+            )
+            if (cams.isNotEmpty()) {
+              Spacer(Modifier.height(4.dp))
+              if (cams.size == 1) {
+                val c = cams.first()
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                  GofaIconImage(id = c.iconId, size = 56.dp)
+                  if (c.distanceMeters > 0) {
+                    Spacer(Modifier.height(1.dp))
+                    Text(
+                      text = formatGofaDistance(c.distanceMeters),
+                      fontFamily = SpaceGroteskFont,
+                      fontWeight = FontWeight.Bold,
+                      fontSize = 10.sp,
+                      color = crimson,
+                      maxLines = 1,
+                    )
+                  }
+                }
+              } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                  cams.take(2).forEach { c ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                      GofaIconImage(id = c.iconId, size = 40.dp)
+                      if (c.distanceMeters > 0) {
+                        Text(
+                          text = formatGofaDistance(c.distanceMeters),
+                          fontFamily = SpaceGroteskFont,
+                          fontWeight = FontWeight.Bold,
+                          fontSize = 8.5.sp,
+                          color = crimson,
+                          maxLines = 1,
+                        )
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          // Center column: ENLARGED max speed-limit sign + overspeed status pill
+          Column(
             modifier = Modifier
-              .weight(1f)
+              .weight(0.46f)
               .fillMaxHeight(),
-          )
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+          ) {
+            ClassicCenterSpeedSign(
+              speedLimit = hud.speedLimit,
+              limitIconId = limitIconId,
+              size = 128.dp,
+            )
+            if (alertLevel != SpeedAlertLevel.NONE) {
+              Spacer(Modifier.height(4.dp))
+              val (pillText, pillBg, pillFg) = when (alertLevel) {
+                SpeedAlertLevel.RED -> Triple("QUÁ TỐC ĐỘ", crimson, Color.White)
+                SpeedAlertLevel.ORANGE -> Triple("SÁT TỐC ĐỘ", orange, Color.White)
+                else -> Triple("GẦN TỐC ĐỘ", yellow, inkDark)
+              }
+              Surface(
+                shape = RoundedCornerShape(7.dp),
+                color = pillBg,
+              ) {
+                Text(
+                  text = pillText,
+                  fontFamily = SpaceGroteskFont,
+                  fontWeight = FontWeight.ExtraBold,
+                  fontSize = 10.5.sp,
+                  letterSpacing = 0.3.sp,
+                  color = pillFg,
+                  maxLines = 1,
+                  modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                )
+              }
+            }
+          }
+
+          // Right column: enlarged borderless stacked non-camera traffic signs
+          Column(
+            modifier = Modifier
+              .weight(0.27f)
+              .fillMaxHeight(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(
+              space = if (rightSigns.size >= 3) 3.dp else 5.dp,
+              alignment = Alignment.CenterVertically,
+            ),
+          ) {
+            val iconSize = when (rightSigns.size) {
+              1 -> 74.dp
+              2 -> 58.dp
+              else -> 46.dp
+            }
+            rightSigns.take(3).forEach { s ->
+              Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                GofaIconImage(id = s.iconId, size = iconSize)
+                if (s.distanceMeters > 0 && rightSigns.size <= 2) {
+                  Text(
+                    text = formatGofaDistance(s.distanceMeters),
+                    fontFamily = SpaceGroteskFont,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.sp,
+                    color = inkMuted,
+                    maxLines = 1,
+                  )
+                }
+              }
+            }
+          }
         }
+
+        Spacer(Modifier.height(5.dp))
+
+        // Bottom rounded icy-cyan turn-by-turn navigation card
+        ClassicBottomTurnCard(
+          hud = hud,
+          cardBg = cardBg,
+          cardBorder = cardBorder,
+          greenBox = greenBox,
+          inkDark = inkDark,
+          inkMuted = inkMuted,
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp),
+        )
       }
     } else {
+      // Portrait 240x320 layout
       Column(
         modifier = Modifier
           .fillMaxSize()
-          .padding(8.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
+          .padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+        horizontalAlignment = Alignment.CenterHorizontally,
       ) {
-        NextTurnWidget(
-          hud = hud,
-          modifier = Modifier
-            .fillMaxWidth()
-            .weight(0.36f),
-        )
-        Row(
-          modifier = Modifier
-            .fillMaxWidth()
-            .weight(0.5f),
-          horizontalArrangement = Arrangement.spacedBy(7.dp),
+        Spacer(Modifier.height(8.dp))
+        Column(
+          horizontalAlignment = Alignment.CenterHorizontally,
+          verticalArrangement = Arrangement.Center,
         ) {
-          RoadSignWidgetCard(
-            hud = hud,
-            modifier = Modifier
-              .weight(1f)
-              .fillMaxHeight(),
+          ClassicCenterSpeedSign(
+            speedLimit = hud.speedLimit,
+            limitIconId = limitIconId,
+            size = 126.dp,
           )
-          SpeedLimitWidgetCard(
-            hud = hud,
-            modifier = Modifier
-              .weight(1f)
-              .fillMaxHeight(),
-          )
+          if (alertLevel != SpeedAlertLevel.NONE) {
+            Spacer(Modifier.height(6.dp))
+            val (pillText, pillBg, pillFg) = when (alertLevel) {
+              SpeedAlertLevel.RED -> Triple("QUÁ TỐC ĐỘ", crimson, Color.White)
+              SpeedAlertLevel.ORANGE -> Triple("SÁT TỐC ĐỘ", orange, Color.White)
+              else -> Triple("GẦN TỐC ĐỘ", yellow, inkDark)
+            }
+            Surface(
+              shape = RoundedCornerShape(7.dp),
+              color = pillBg,
+            ) {
+              Text(
+                text = pillText,
+                fontFamily = SpaceGroteskFont,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 10.5.sp,
+                color = pillFg,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+              )
+            }
+          }
         }
+
         Row(
           modifier = Modifier
             .fillMaxWidth()
-            .weight(0.14f)
-            .clip(RoundedCornerShape(10.dp))
-            .background(th.surface)
-            .border(1.dp, th.border, RoundedCornerShape(10.dp))
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 4.dp),
+          horizontalArrangement = Arrangement.SpaceAround,
           verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
         ) {
+          Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+              text = "${hud.speedValue}",
+              fontFamily = SpaceGroteskFont,
+              fontWeight = FontWeight.ExtraBold,
+              fontSize = 34.sp,
+              lineHeight = 34.sp,
+              color = speedColor,
+              maxLines = 1,
+            )
+            Text(
+              text = "KM/H",
+              fontFamily = SpaceGroteskFont,
+              fontWeight = FontWeight.Bold,
+              fontSize = 10.sp,
+              color = inkMuted,
+            )
+          }
+          cams.firstOrNull()?.let { c ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              GofaIconImage(id = c.iconId, size = 54.dp)
+              if (c.distanceMeters > 0) {
+                Text(
+                  text = formatGofaDistance(c.distanceMeters),
+                  fontFamily = SpaceGroteskFont,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 9.5.sp,
+                  color = crimson,
+                )
+              }
+            }
+          }
+          rightSigns.firstOrNull()?.let { s ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              GofaIconImage(id = s.iconId, size = 58.dp)
+              if (s.distanceMeters > 0) {
+                Text(
+                  text = formatGofaDistance(s.distanceMeters),
+                  fontFamily = SpaceGroteskFont,
+                  fontWeight = FontWeight.Bold,
+                  fontSize = 9.5.sp,
+                  color = inkMuted,
+                )
+              }
+            }
+          }
+        }
+
+        ClassicBottomTurnCard(
+          hud = hud,
+          cardBg = cardBg,
+          cardBorder = cardBorder,
+          greenBox = greenBox,
+          inkDark = inkDark,
+          inkMuted = inkMuted,
+          modifier = Modifier
+            .fillMaxWidth()
+            .height(60.dp),
+        )
+      }
+    }
+
+    // Top-left: GOFA connection status dot + current time (no vehicle/heading text, no speaker/settings buttons)
+    Row(
+      modifier = Modifier
+        .align(Alignment.TopStart)
+        .padding(start = 6.dp, top = 4.dp)
+        .testTag("cyd_preview_gofa_dot")
+        .minimumInteractiveComponentSize()
+        .clickable(onClick = onOpenSettings)
+        .semantics {
+          contentDescription = if (bleConnected) {
+            "GOFA đã kết nối lúc ${hud.clockText}. Chạm để mở cài đặt cảm ứng ESP32"
+          } else {
+            "GOFA chưa kết nối lúc ${hud.clockText}. Chạm để mở cài đặt cảm ứng ESP32"
+          }
+        },
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+      RepinavMapStatusDot(
+        connected = bleConnected,
+        dotSize = 9.dp,
+        haloPadding = 2.5.dp,
+      )
+      if (hud.clockText.isNotBlank()) {
+        Text(
+          text = hud.clockText,
+          fontFamily = BeVietnamProFont,
+          fontWeight = FontWeight.Medium,
+          fontSize = 10.5.sp,
+          color = Color(0xFF1E293B),
+          maxLines = 1,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun ClassicCenterSpeedSign(
+  speedLimit: Int,
+  limitIconId: Int,
+  size: Dp,
+) {
+  if (limitIconId >= 0) {
+    GofaIconImage(
+      id = limitIconId,
+      size = size,
+      modifier = Modifier.semantics {
+        contentDescription = "Tốc độ tối đa $speedLimit km/h"
+      },
+    )
+  } else {
+    val hasLimit = speedLimit > 0
+    Box(
+      modifier = Modifier
+        .size(size)
+        .clip(CircleShape)
+        .background(Color.White)
+        .border(
+          width = 10.dp,
+          color = if (hasLimit) Color(0xFFE52548) else Color(0xFF8CD3DE),
+          shape = CircleShape,
+        )
+        .semantics {
+          contentDescription = if (hasLimit) "Tốc độ tối đa $speedLimit km/h" else "Chưa rõ tốc độ tối đa"
+        },
+      contentAlignment = Alignment.Center,
+    ) {
+      Text(
+        text = if (hasLimit) "$speedLimit" else "--",
+        fontFamily = SpaceGroteskFont,
+        fontWeight = FontWeight.ExtraBold,
+        fontSize = if (speedLimit >= 100) 34.sp else 44.sp,
+        color = if (hasLimit) Color(0xFF111827) else Color(0xFF64748B),
+        maxLines = 1,
+      )
+    }
+  }
+}
+
+@Composable
+private fun ClassicBottomTurnCard(
+  hud: HudState,
+  cardBg: Color,
+  cardBorder: Color,
+  greenBox: Color,
+  inkDark: Color,
+  inkMuted: Color,
+  modifier: Modifier = Modifier,
+) {
+  val hasEta = hud.etaText.isNotBlank() && hud.etaText != "--:--" && hud.etaText != "00:00"
+  val rightTime = if (hasEta) hud.etaText else hud.clockText
+  val rightRemain = hud.remainingText.takeIf { it.isNotBlank() && it != "--" }.orEmpty()
+  val street = hud.streetLabel.trim().ifBlank { "Sẵn sàng dẫn đường" }
+  val distText = if (hud.distanceValue > 0) "${hud.distanceValue} ${hud.distanceUnit}" else "--"
+
+  Row(
+    modifier = modifier
+      .clip(RoundedCornerShape(14.dp))
+      .background(cardBg)
+      .border(1.dp, cardBorder, RoundedCornerShape(14.dp))
+      .padding(horizontal = 9.dp, vertical = 7.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    // Rounded green square with white curved maneuver arrow
+    Box(
+      modifier = Modifier
+        .size(42.dp)
+        .clip(RoundedCornerShape(10.dp))
+        .background(greenBox),
+      contentAlignment = Alignment.Center,
+    ) {
+      ManeuverArrowCanvas(
+        maneuver = hud.maneuver,
+        color = Color.White,
+        bgColor = greenBox,
+        size = 28.dp,
+      )
+    }
+
+    Spacer(Modifier.width(10.dp))
+
+    // Middle: distance + maneuver label on top, full Vietnamese street name below
+    Column(
+      modifier = Modifier.weight(1f),
+      verticalArrangement = Arrangement.Center,
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Text(
+          text = distText,
+          fontFamily = SpaceGroteskFont,
+          fontWeight = FontWeight.ExtraBold,
+          fontSize = 14.sp,
+          lineHeight = 16.sp,
+          color = inkDark,
+          maxLines = 1,
+        )
+        Text(
+          text = hud.maneuver.labelVi,
+          fontFamily = SpaceGroteskFont,
+          fontWeight = FontWeight.Medium,
+          fontSize = 11.5.sp,
+          lineHeight = 14.sp,
+          color = inkMuted,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      Spacer(Modifier.height(1.dp))
+      Text(
+        text = street,
+        fontFamily = SpaceGroteskFont,
+        fontWeight = FontWeight.Bold,
+        fontSize = 12.5.sp,
+        lineHeight = 15.sp,
+        color = inkDark,
+        maxLines = 1,
+        modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+      )
+    }
+
+    if (rightTime.isNotBlank() || rightRemain.isNotBlank()) {
+      Spacer(Modifier.width(8.dp))
+      Column(
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.Center,
+      ) {
+        Text(
+          text = rightTime,
+          fontFamily = JetBrainsMonoFont,
+          fontWeight = FontWeight.Bold,
+          fontSize = 12.sp,
+          lineHeight = 14.sp,
+          color = inkDark,
+          maxLines = 1,
+        )
+        if (rightRemain.isNotBlank()) {
+          Spacer(Modifier.height(2.dp))
           Text(
-            text = "ETA ${hud.etaText}",
+            text = rightRemain,
             fontFamily = SpaceGroteskFont,
-            fontWeight = FontWeight.Bold,
-            fontSize = 12.sp,
-            color = th.secondary,
-          )
-          Text(
-            text = hud.remainingText,
-            fontFamily = SpaceGroteskFont,
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 12.sp,
-            color = th.textMain,
+            fontWeight = FontWeight.Medium,
+            fontSize = 10.5.sp,
+            lineHeight = 12.sp,
+            color = inkMuted,
+            maxLines = 1,
           )
         }
       }

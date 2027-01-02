@@ -53,9 +53,9 @@ static inline void gofaDrawIconSprite(TFT_eSprite& spr, int id, int cx, int cy, 
     const uint16_t* pal = GOFA_PAL[id];
 
     if (d >= 40) {
-        // Fast zero-division 1x lookup (96px source -> 40..96px destination stays razor sharp & 4x faster!)
-        uint8_t sxLut[128];
-        int maxD = (d < 128) ? d : 128;
+        // Fast zero-division 1x lookup (96px source -> 40..159px destination stays razor sharp & 4x faster!)
+        uint8_t sxLut[160];
+        int maxD = (d < 160) ? d : 160;
         for (int x = xStart; x < xEnd && x < maxD; x++) {
             sxLut[x] = (uint8_t)((x * GOFA_ICON_SRC + GOFA_ICON_SRC / 2) / d);
             if (sxLut[x] >= GOFA_ICON_SRC) sxLut[x] = GOFA_ICON_SRC - 1;

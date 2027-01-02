@@ -212,15 +212,8 @@ public:
                 }
                 return false;
             }
-            // Classic HUD: green Layers button switches back to REPINAV (90 deg)
-            if (inRect(tx, ty, w - 82, 0, 44, 40)) {
-                cfg.uiStyle = 1;
-                cfg.rotation = 1;
-                if (onRotate) onRotate(1);
-                return true;
-            }
-            // Classic HUD: Top-right gear opens settings
-            if (tx >= w - 38 && ty < 42) {
+            // Classic HUD: top-left GOFA status dot opens Settings (top-right buttons removed)
+            if (inRect(tx, ty, 0, 0, 56, 48)) {
                 currentScreen = SCR_SETTINGS;
                 return false;
             }

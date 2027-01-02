@@ -12,6 +12,7 @@
 #include <XPT2046_Touchscreen.h>
 #include <Preferences.h>
 #include "hud_ui.h"
+#include "classic_hud_ui.h"
 #include "repinav_ui.h"
 #include "map_hud_ui.h"
 #include "comms_manager.h"
@@ -40,6 +41,7 @@ Preferences prefs;
 DeviceSettings settings;
 HudData hudData;
 HudUiRenderer hudRenderer;
+ClassicHudUiRenderer classicHudRenderer;
 RepinavUiRenderer repinavRenderer;
 MapHudUiRenderer mapHudRenderer;
 CommsManager comms;
@@ -148,8 +150,8 @@ void loadSettings() {
     // Default REPINAV orientation = 90 deg (Landscape 320x240)
     settings.rotation = prefs.getUChar("rot", 1);
     settings.autoDim = prefs.getBool("autoDim", false);
-    // Always start in REPINAV mode (uiStyle = 1) on every power-up/reset
-    settings.uiStyle = 1;
+    // Restore last display mode selected from APK (default REPINAV = 1 on first boot)
+    settings.uiStyle = constrain((int)prefs.getUChar("uiStyle", 1), 0, 2);
     settings.voiceMuted = prefs.getBool("voiceMute", false);
     settings.bleEnabled = prefs.getBool("bleEn", true);
     settings.touchEnabled = prefs.getBool("touchEn", true);
@@ -232,14 +234,15 @@ void applyRotation(uint8_t rot) {
         screenW = tft.width();
         screenH = tft.height();
     }
-    // Keep existing sprite untouched when on REPINAV (uiStyle == 1) to avoid Map<->REPINAV heap churn!
-    if (touchUi.currentScreen == SCR_HUD && settings.uiStyle == 2) {
+    // Share the same 16-bit strip sprite for Classic (0) and Map (2); leave untouched on REPINAV (1)
+    if (touchUi.currentScreen == SCR_HUD && (settings.uiStyle == 2 || settings.uiStyle == 0)) {
         ensureMapSprite16();
-    } else if (touchUi.currentScreen != SCR_HUD || settings.uiStyle == 0) {
-        ensureSpriteMatchesScreen(settings.uiStyle == 0 && touchUi.currentScreen == SCR_HUD);
+    } else if (touchUi.currentScreen != SCR_HUD) {
+        ensureSpriteMatchesScreen(false);
     }
     repinavRenderer.invalidate();
     hudRenderer.invalidateClassic();
+    classicHudRenderer.invalidate();
     mapHudRenderer.invalidate();
     lastUiStyle = 255;
 }
@@ -274,6 +277,7 @@ void handleTouchInput() {
     bool dirty = touchUi.handleTouch(tx, ty, screenW, screenH, settings, comms, applyRotation);
     if (touchUi.currentScreen != prevScreen || settings.uiStyle != prevUi) {
         repinavRenderer.invalidate();
+        classicHudRenderer.invalidate();
         mapHudRenderer.invalidate();
         lastUiStyle = 255;
     }
@@ -386,6 +390,7 @@ void loop() {
         touchUi.currentScreen = pendingScreenIsSettings ? SCR_SETTINGS : SCR_HUD;
         repinavRenderer.invalidate();
         hudRenderer.invalidateClassic();
+        classicHudRenderer.invalidate();
         mapHudRenderer.invalidate();
         lastUiStyle = 255;
     }
@@ -401,6 +406,7 @@ void loop() {
         applyBacklight();
         repinavRenderer.invalidate();
         hudRenderer.invalidateClassic();
+        classicHudRenderer.invalidate();
         mapHudRenderer.invalidate();
         lastUiStyle = 255;
         saveSettings();
@@ -427,6 +433,7 @@ void loop() {
         if (popupDone) {
             repinavRenderer.invalidate();
             hudRenderer.invalidateClassic();
+            classicHudRenderer.invalidate();
             mapHudRenderer.invalidate();
             modeChanged = true;
         }
@@ -452,18 +459,17 @@ void loop() {
                 repinavRenderer.render(tft, screenW, screenH, hudData,
                                        hudRenderer.smoothSpeed, settings.voiceMuted, settings.repinavBg);
             } else {
-                ensureSpriteMatchesScreen(true);
-                if (spr.created() && sprIs16Bit) {
-                    hudRenderer.renderHud16(tft, spr, screenW, screenH, hudData,
-                                            settings.theme, comms.bleConnected, modeChanged || themeChanged);
-                } else if (spr.created()) {
-                    if (modeChanged || themeChanged) {
-                        tft.setSwapBytes(false);
-                        tft.fillScreen(HUD_THEMES[settings.theme % 4].bg);
-                    }
-                    hudRenderer.renderHud(spr, screenW, screenH, hudData,
-                                          settings.theme, comms.bleConnected);
-                    spr.pushSprite(0, 0);
+                tft.setSwapBytes(false);
+                if (modeChanged || themeChanged) {
+                    ensureMapSprite16();
+                    tft.fillScreen(ClassicHudUiRenderer::COL_BG);
+                    classicHudRenderer.invalidate();
+                } else if (!spr.created() || !sprIs16Bit || curSprW != screenW) {
+                    ensureMapSprite16();
+                    classicHudRenderer.invalidate();
+                }
+                if (spr.created()) {
+                    classicHudRenderer.render(tft, spr, screenW, screenH, hudData, hudRenderer.smoothSpeed);
                 }
                 lastClassicTheme = settings.theme;
             }

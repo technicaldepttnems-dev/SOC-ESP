@@ -503,6 +503,23 @@ class Esp32BleClient(private val context: Context) {
     connectInternal(deviceItem.name, deviceItem.address)
   }
 
+  fun canSendSinglePacket(byteLen: Int): Boolean =
+    gatt != null && rxCharacteristic != null && negotiatedMtu >= byteLen + 3
+
+  /** Sends a compact single-MTU binary frame (magic 0xA5) using WRITE_TYPE_NO_RESPONSE. */
+  fun sendBinaryPacket(bytes: ByteArray): Boolean {
+    if (!canSendSinglePacket(bytes.size)) return false
+    synchronized(writeQueue) {
+      if (writeQueue.size > 16) {
+        writeQueue.clear()
+        isWriting = false
+      }
+      writeQueue.addLast(bytes)
+    }
+    drainNextWrite()
+    return true
+  }
+
   fun sendJson(json: String): Boolean {
     if (gatt == null || rxCharacteristic == null) return false
     val framed = if (json.endsWith("\n")) json else "$json\n"
@@ -511,7 +528,7 @@ class Esp32BleClient(private val context: Context) {
 
     synchronized(writeQueue) {
       // Keep queue bounded so rapid GPS updates never lag behind
-      if (writeQueue.size > 12) {
+      if (writeQueue.size > 16) {
         writeQueue.clear()
         isWriting = false
       }

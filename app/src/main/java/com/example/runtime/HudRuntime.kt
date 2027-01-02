@@ -152,6 +152,9 @@ object HudRuntime {
   @Volatile
   private var lastInAppRoutePushMs = 0L
 
+  @Volatile
+  private var lastLocalUiSelectMs = 0L
+
   private var simLimitIdx = 0
   private var simCamIdx = 0
 
@@ -276,6 +279,12 @@ object HudRuntime {
       prefsRepo.settingsFlow.collect { stored ->
         _settings.value = stored
         val vehMode = VehicleMode.fromCode(stored.vehicleModeCode)
+        val storedLayout = HudLayoutMode.fromCode(stored.hudLayoutCode)
+        _espMapMode.value = when (storedLayout) {
+          HudLayoutMode.REPINAV -> 0
+          HudLayoutMode.CLASSIC -> 1
+          HudLayoutMode.MAP -> 2
+        }
         _hudState.update { cur ->
           cur.copy(
             speedUnit = if (stored.useMph) "mph" else "km/h",
@@ -284,7 +293,7 @@ object HudRuntime {
             brightness = stored.hudBrightness,
             rotation = stored.hudRotation,
             autoDimLdr = stored.hudAutoDim,
-            layoutMode = HudLayoutMode.fromCode(stored.hudLayoutCode),
+            layoutMode = storedLayout,
             voiceMuted = stored.hudVoiceMuted,
             touchEnabled = stored.hudTouchEnabled,
             repinavBg = RepinavBgMode.fromCode(stored.repinavBgCode),
@@ -497,19 +506,27 @@ object HudRuntime {
           val br = obj.optInt("br", _hudState.value.brightness)
           val rt = obj.optInt("rt", _hudState.value.rotation)
           val ad = obj.optInt("ad", if (_hudState.value.autoDimLdr) 1 else 0) == 1
-          val ui = obj.optInt("ui", _hudState.value.layoutMode.code)
+          val rawAckUi = obj.optInt("ui", _hudState.value.layoutMode.code)
+          val ignoreStaleUi = (System.currentTimeMillis() - lastLocalUiSelectMs) < 1800L
+          val ui = if (ignoreStaleUi) _hudState.value.layoutMode.code else rawAckUi
           val vm = obj.optInt("vm", if (_hudState.value.voiceMuted) 1 else 0) == 1
           val tc = obj.optInt("tc", if (_hudState.value.touchEnabled) 1 else 0) == 1
           val rb = obj.optInt("rb", _hudState.value.repinavBg.code)
           val vh = obj.optInt("vh", _hudState.value.vehicleMode.code).coerceIn(0, 1)
           val vehMode = VehicleMode.fromCode(vh)
+          val resolvedMode = HudLayoutMode.fromCode(ui)
+          _espMapMode.value = when (resolvedMode) {
+            HudLayoutMode.REPINAV -> 0
+            HudLayoutMode.CLASSIC -> 1
+            HudLayoutMode.MAP -> 2
+          }
           _hudState.update { cur ->
             cur.copy(
               themePreset = HudThemePreset.fromCode(th),
               brightness = br,
               rotation = rt,
               autoDimLdr = ad,
-              layoutMode = HudLayoutMode.fromCode(ui),
+              layoutMode = resolvedMode,
               voiceMuted = vm,
               touchEnabled = tc,
               repinavBg = RepinavBgMode.fromCode(rb),
@@ -1370,8 +1387,14 @@ object HudRuntime {
   }
 
   fun setHudLayoutMode(mode: HudLayoutMode) {
-    // Both REPINAV & Classic HUD use 90° (320x240 landscape) by default
+    // Both REPINAV, Classic HUD & Map use 90° (320x240 landscape) by default
     val targetRot = 1
+    lastLocalUiSelectMs = System.currentTimeMillis()
+    _espMapMode.value = when (mode) {
+      HudLayoutMode.REPINAV -> 0
+      HudLayoutMode.CLASSIC -> 1
+      HudLayoutMode.MAP -> 2
+    }
     _hudState.update { it.copy(layoutMode = mode, rotation = targetRot) }
     scope.launch {
       prefsRepo.updateHudLayout(mode.code, _hudState.value.voiceMuted)
@@ -1729,8 +1752,12 @@ object HudRuntime {
   /** Immediately switches the ESP32 display to REPINAV. */
   fun switchEspDisplayToRepinav() {
     if (!initialized || otaBusy) return
+    lastLocalUiSelectMs = System.currentTimeMillis()
     _espMapMode.value = 0
     _hudState.update { it.copy(layoutMode = HudLayoutMode.REPINAV) }
+    scope.launch {
+      prefsRepo.updateHudLayout(HudLayoutMode.REPINAV.code, _hudState.value.voiceMuted)
+    }
     val bleConnected = isConnected()
     sendRawPayload("{\"t\":\"cfg\",\"ui\":1}", silent = true)
     _toastMessage.value = if (bleConnected) {
@@ -1751,18 +1778,32 @@ object HudRuntime {
     setHudLayoutMode(mode)
   }
 
-  /** Streams up to 20 street-level route points (`mpathz`, 3 m/unit) for ESP32 Map 2D Z17 mode. */
+  /** Streams up to 20 street-level route points (`mpathz`, 3 m/unit) via compact binary BLE (JSON fallback). */
   fun sendWidePathToEsp(wideFlat: List<Int>) {
     if (!initialized || otaBusy || wideFlat.size < 4) return
     val pairs = (wideFlat.size / 2).coerceAtMost(20)
-    val arr = org.json.JSONArray()
     var splitIdx = 0
     for (i in 0 until pairs) {
       val px = wideFlat[i * 2].coerceIn(-120, 120)
       val py = wideFlat[i * 2 + 1].coerceIn(-120, 120)
-      arr.put(px)
-      arr.put(py)
       if (px == 0 && py == 0) splitIdx = i
+    }
+    val pkt = ByteArray(5 + pairs * 2)
+    pkt[0] = 0xA5.toByte()
+    pkt[1] = 0x02.toByte()
+    pkt[2] = 3.toByte()
+    pkt[3] = pairs.toByte()
+    pkt[4] = splitIdx.toByte()
+    for (i in 0 until pairs) {
+      pkt[5 + i * 2] = wideFlat[i * 2].coerceIn(-120, 120).toByte()
+      pkt[5 + i * 2 + 1] = wideFlat[i * 2 + 1].coerceIn(-120, 120).toByte()
+    }
+    if (bleClient.sendBinaryPacket(pkt)) return
+
+    val arr = org.json.JSONArray()
+    for (i in 0 until pairs) {
+      arr.put(wideFlat[i * 2].coerceIn(-120, 120))
+      arr.put(wideFlat[i * 2 + 1].coerceIn(-120, 120))
     }
     val json = JSONObject().apply {
       put("t", "mpathz")
@@ -1773,11 +1814,28 @@ object HudRuntime {
     sendRawPayload(json, silent = true)
   }
 
-  /** Streams up to 20 nearest OSM road segments (meters / 3) relative to vehicle over pure BLE. */
+  /** Streams up to 20 nearest OSM road segments (meters / 3) via compact binary BLE (JSON fallback). */
   fun sendMapRoadsToEsp(roadsFlat: List<Int>) {
     if (!initialized || otaBusy || roadsFlat.size < 5) return
+    val segs = (roadsFlat.size / 5).coerceAtMost(20)
+    val pkt = ByteArray(4 + segs * 5)
+    pkt[0] = 0xA5.toByte()
+    pkt[1] = 0x01.toByte()
+    pkt[2] = 3.toByte()
+    pkt[3] = segs.toByte()
+    for (i in 0 until segs) {
+      val off = 4 + i * 5
+      val src = i * 5
+      pkt[off + 0] = roadsFlat[src + 0].coerceIn(-120, 120).toByte()
+      pkt[off + 1] = roadsFlat[src + 1].coerceIn(-120, 120).toByte()
+      pkt[off + 2] = roadsFlat[src + 2].coerceIn(-120, 120).toByte()
+      pkt[off + 3] = roadsFlat[src + 3].coerceIn(-120, 120).toByte()
+      pkt[off + 4] = roadsFlat[src + 4].coerceIn(0, 4).toByte()
+    }
+    if (bleClient.sendBinaryPacket(pkt)) return
+
     val arr = org.json.JSONArray()
-    roadsFlat.take(20 * 5).forEach { arr.put(it) }
+    roadsFlat.take(segs * 5).forEach { arr.put(it) }
     val json = JSONObject().apply {
       put("t", "mroad")
       put("s", 3)

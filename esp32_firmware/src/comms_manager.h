@@ -283,6 +283,17 @@ public:
     volatile int rxTail = 0;
     String rxAccum = "";
 
+    // Zero-alloc compact binary map buffers (0xA5 header bypasses ArduinoJson & String allocs!)
+    //   0xA5 0x01 <scale:u8> <count:u8> [x0,y0,x1,y1,cls] * count  (max 104 bytes)
+    //   0xA5 0x02 <scale:u8> <count:u8> <split:u8> [x,y] * count   (max 45 bytes)
+    portMUX_TYPE binMux = portMUX_INITIALIZER_UNLOCKED;
+    uint8_t binRoadBuf[4 + HudData::MAX_MAP_ROADS * 5] = {0};
+    uint8_t binRoadLen = 0;
+    volatile bool binRoadPending = false;
+    uint8_t binPathZBuf[5 + HudData::MAX_MINI_PATH_PTS * 2] = {0};
+    uint8_t binPathZLen = 0;
+    volatile bool binPathZPending = false;
+
     DeviceSettings* settings = nullptr;
     HudData* hud = nullptr;
     void (*onSettingsChanged)() = nullptr;
@@ -382,7 +393,28 @@ public:
             std::string raw = pChar->getValue();
             if (raw.empty()) return;
 
-            for (size_t i = 0; i < raw.size(); i++) {
+            // Fast zero-alloc binary packet path (magic 0xA5)
+            const uint8_t* bytes = reinterpret_cast<const uint8_t*>(raw.data());
+            size_t rlen = raw.size();
+            if (mgr->rxAccum.length() == 0 && rlen >= 4 && bytes[0] == 0xA5) {
+                if (bytes[1] == 0x01 && rlen <= sizeof(mgr->binRoadBuf)) {
+                    portENTER_CRITICAL(&mgr->binMux);
+                    memcpy(mgr->binRoadBuf, bytes, rlen);
+                    mgr->binRoadLen = (uint8_t)rlen;
+                    mgr->binRoadPending = true;
+                    portEXIT_CRITICAL(&mgr->binMux);
+                    return;
+                } else if (bytes[1] == 0x02 && rlen >= 5 && rlen <= sizeof(mgr->binPathZBuf)) {
+                    portENTER_CRITICAL(&mgr->binMux);
+                    memcpy(mgr->binPathZBuf, bytes, rlen);
+                    mgr->binPathZLen = (uint8_t)rlen;
+                    mgr->binPathZPending = true;
+                    portEXIT_CRITICAL(&mgr->binMux);
+                    return;
+                }
+            }
+
+            for (size_t i = 0; i < rlen; i++) {
                 char c = raw[i];
                 if (c == '\r') continue;
                 if (c == '\n') {
@@ -745,7 +777,10 @@ public:
             if (doc["br"].is<int>()) settings->brightness = (uint8_t)constrain((int)doc["br"], 10, 100);
             if (doc["rt"].is<int>()) settings->rotation = (uint8_t)constrain((int)doc["rt"], 0, 3);
             if (doc["ad"].is<int>()) settings->autoDim = ((int)doc["ad"] == 1);
-            if (doc["ui"].is<int>()) settings->uiStyle = (uint8_t)constrain((int)doc["ui"], 0, 2);
+            if (doc["ui"].is<int>()) {
+                settings->uiStyle = (uint8_t)constrain((int)doc["ui"], 0, 2);
+                if (onScreenRequest) onScreenRequest("hud");
+            }
             if (doc["vm"].is<int>()) settings->voiceMuted = ((int)doc["vm"] == 1);
             if (doc["tc"].is<int>()) settings->touchEnabled = ((int)doc["tc"] == 1);
             if (doc["rb"].is<int>()) settings->repinavBg = (uint8_t)constrain((int)doc["rb"], 0, 2);
@@ -1114,6 +1149,78 @@ public:
             Serial.printf("[BLE] DISCONNECT active=%u\n", activeClients);
         }
         gofaBle.tick();
+
+        // Apply zero-alloc binary map frames on Core 1 before JSON queue
+        if (binRoadPending && hud) {
+            uint8_t local[4 + HudData::MAX_MAP_ROADS * 5];
+            uint8_t blen = 0;
+            portENTER_CRITICAL(&binMux);
+            if (binRoadPending) {
+                blen = binRoadLen;
+                memcpy(local, binRoadBuf, blen);
+                binRoadPending = false;
+            }
+            portEXIT_CRITICAL(&binMux);
+            if (blen >= 4) {
+                float sc = constrain((float)local[2], 1.0f, 100.0f);
+                uint8_t cnt = min<uint8_t>(local[3], HudData::MAX_MAP_ROADS);
+                uint8_t avail = (blen >= 4) ? (uint8_t)((blen - 4) / 5) : 0;
+                uint8_t n = min(cnt, avail);
+                hud->mapRoadScale = sc;
+                for (uint8_t i = 0; i < n; i++) {
+                    size_t off = 4 + (size_t)i * 5;
+                    hud->mapRoads[i].x0 = (int8_t)constrain((int)(int8_t)local[off + 0], -120, 120);
+                    hud->mapRoads[i].y0 = (int8_t)constrain((int)(int8_t)local[off + 1], -120, 120);
+                    hud->mapRoads[i].x1 = (int8_t)constrain((int)(int8_t)local[off + 2], -120, 120);
+                    hud->mapRoads[i].y1 = (int8_t)constrain((int)(int8_t)local[off + 3], -120, 120);
+                    hud->mapRoads[i].cls = (uint8_t)constrain((int)local[off + 4], 0, 4);
+                }
+                hud->mapRoadCount = n;
+                hud->mapRoadSeq++;
+            }
+        }
+        if (binPathZPending && hud) {
+            uint8_t local[5 + HudData::MAX_MINI_PATH_PTS * 2];
+            uint8_t blen = 0;
+            portENTER_CRITICAL(&binMux);
+            if (binPathZPending) {
+                blen = binPathZLen;
+                memcpy(local, binPathZBuf, blen);
+                binPathZPending = false;
+            }
+            portEXIT_CRITICAL(&binMux);
+            if (blen >= 5) {
+                float sc = constrain((float)local[2], 1.0f, 200.0f);
+                uint8_t cnt = min<uint8_t>(local[3], HudData::MAX_MINI_PATH_PTS);
+                uint8_t avail = (uint8_t)((blen - 5) / 2);
+                uint8_t n = min(cnt, avail);
+                uint8_t splitIdx = (n > 0) ? min<uint8_t>(local[4], (uint8_t)(n - 1)) : 0;
+                hud->miniPathZScale = sc;
+                bool changed = (n != hud->miniPathZCount) || (splitIdx != hud->miniPathZSplit);
+                if (!changed) {
+                    for (uint8_t i = 0; i < n; i++) {
+                        int8_t nx = (int8_t)constrain((int)(int8_t)local[5 + i * 2], -120, 120);
+                        int8_t ny = (int8_t)constrain((int)(int8_t)local[5 + i * 2 + 1], -120, 120);
+                        if (nx != hud->miniPathZX[i] || ny != hud->miniPathZY[i]) {
+                            changed = true;
+                            break;
+                        }
+                    }
+                }
+                if (changed) {
+                    for (uint8_t i = 0; i < n; i++) {
+                        hud->miniPathZX[i] = (int8_t)constrain((int)(int8_t)local[5 + i * 2], -120, 120);
+                        hud->miniPathZY[i] = (int8_t)constrain((int)(int8_t)local[5 + i * 2 + 1], -120, 120);
+                    }
+                    hud->miniPathZCount = n;
+                    hud->miniPathZSplit = splitIdx;
+                    hud->miniPathZSeq++;
+                }
+                if (n >= 2) {
+                    hud->lastApkNavMs = millis();
+                }
+            }
+        }
 
         String msg;
         int processed = 0;
